@@ -223,7 +223,7 @@ function describe() {
     [label(key), f.parts[key] || 0, ...change(f.parts[key] || 0, before?.parts[key] || 0)]))
   table('Abilities', Object.keys(f.stats).filter(key => f.stats[key] || before?.stats[key]).map(key =>
     [label(key), f.stats[key], ...change(f.stats[key], before?.stats[key])]))
-  table('Mind and DNA', [['Neurons', f.neurons, ...change(f.neurons, before?.neurons)], ['Genes', f.genes, ...change(f.genes, before?.genes)]])
+  table('Nerves and DNA', [['Neurons', f.neurons, ...change(f.neurons, before?.neurons)], ['Genes', f.genes, ...change(f.genes, before?.genes)]])
   if (older) say('p', 'The last column compares it with its nearest found ancestor.', 'dim')
 }
 

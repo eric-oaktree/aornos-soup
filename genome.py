@@ -27,12 +27,12 @@ STRUCTURAL_RATES = {
     'insert': 0.05,
 }
 
-# Genes whose 'kind' is below this build the brain instead of the body.
+# Genes whose 'kind' is below this build the nervous system instead of the body.
 NERVE_BELOW = 1 / 12
 # In a nerve gene these values say what is plugged into what. Any nudge there replugs a
 # wire at random instead of adjusting it, so they change less often than the rest, as do
 # whole nerve genes. Without this almost half of all children are born with a miswired
-# brain, and brains decay faster than selection can repair them.
+# brain, and wiring decays faster than selection can repair them.
 WIRING = {FIELDS.index('kind'), FIELDS.index('attach'), FIELDS.index('position')}
 WIRING_RATE = 0.1
 NERVE_RUN_RATE = 0.3
@@ -94,7 +94,7 @@ def _pick_run(genes, rng):
 
 
 def _spared(genes, start, end, rng):
-    """Whether a run is left alone for holding brain genes. The first gene is never one."""
+    """Whether a run is left alone for holding nerve genes. The first gene is never one."""
     return any(is_nerve(g) for g in genes[max(start, 1):end]) and rng.random() >= NERVE_RUN_RATE
 
 

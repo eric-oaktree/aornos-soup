@@ -1,8 +1,8 @@
 """Watch creatures evolve, or breed them by eye.
 
-    python3 viewer.py            open the world in a browser
-    python3 viewer.py --port N   use another port
-    python3 viewer.py --classic  start with ready-made plants and animals
+    uv run viewer.py            open the world in a browser
+    uv run viewer.py --port N   use another port
+    uv run viewer.py --classic  start with ready-made plants and animals
 
 The world is at /world, its fossils at /museum and the breeder at /. The world only runs while a page
 is open on it.
@@ -24,10 +24,10 @@ from urllib.parse import parse_qs, urlparse
 import chronicle
 import museum
 from body import KINDS, body_plan, grow, stats
-from brain import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, Brain
+from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, with_instinct
 from drawing import decode, encode, frame, svg
-from genome import mutability, mutate, random_dna, split
+from genome import mutability, random_dna, split
 from terrain import COLUMNS, HEIGHT, ROWS, WIDTH
 from world import World
 
@@ -69,10 +69,10 @@ def describe(plan):
     return ', '.join(f'{n} {kind}' for n, kind in zip(plan, KINDS) if n) or 'nothing'
 
 
-def network(brain):
-    """Draw the brain: senses in use on the left, neurons in the middle, actions on the right."""
-    used = sorted({s for s, _, _ in brain.wires if s < len(SENSES)})
-    slots = sorted(brain.neurons)
+def network(nerves):
+    """Draw the nervous system: senses in use on the left, neurons in the middle, actions on the right."""
+    used = sorted({s for s, _, _ in nerves.wires if s < len(SENSES)})
+    slots = sorted(nerves.neurons)
     rows = max(len(used), len(ACTIONS), len(slots))
     height = rows * 18 + 8
 
@@ -87,7 +87,7 @@ def network(brain):
         start[len(SENSES) + slot] = end[len(ACTIONS) + slot] = spot
 
     shapes = []
-    for s, t, w in brain.wires:
+    for s, t, w in nerves.wires:
         (x1, y1), (x2, y2) = start[s], end[t]
         look = f'class="{"plus" if w > 0 else "minus"}" stroke-width="{0.5 + abs(w) * 0.6:.1f}"'
         if s >= len(SENSES) and t - len(ACTIONS) == s - len(SENSES):
@@ -100,24 +100,22 @@ def network(brain):
         shapes.append(f'<text x="226" y="{end[t][1] + 3:.0f}">{name}</text>')
     for slot in slots:
         x, y = start[len(SENSES) + slot]
-        bias, activation = brain.neurons[slot]
+        bias, activation = nerves.neurons[slot]
         shapes.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="5" class="neuron">'
                       f'<title>{NEURONS[slot]}: {activation}, bias {bias:+.1f}</title></circle>')
     return (f'<svg class="brain" viewBox="0 0 285 {height}" role="img" '
-            f'aria-label="Brain wiring, listed in full below">{"".join(shapes)}</svg>')
+            f'aria-label="Nerve wiring, listed in full below">{"".join(shapes)}</svg>')
 
 
 def wiring(dna):
-    """The brain as a picture, with every number in a list folded away underneath."""
-    brain = Brain(dna)
-    if not brain.wires:
-        return '<h3>Brain</h3><div class="note">No wiring, so it makes no choices.</div>'
+    """The nervous system as a picture, with every number in a list folded away underneath."""
+    nerves = NervousSystem(dna)
     lines = [f'{NEURONS[slot]}: {activation}, bias {bias:+.1f}'
-             for slot, (bias, activation) in sorted(brain.neurons.items())]
+             for slot, (bias, activation) in sorted(nerves.neurons.items())]
     lines += [f'{SOURCES[s]} → {TARGETS[t]} {w:+.1f}'
-              for s, t, w in sorted(brain.wires, key=lambda wire: -abs(wire[2]))]
-    neurons = f'{len(brain.neurons)} neuron{"" if len(brain.neurons) == 1 else "s"}'
-    return (f'<h3>Brain: {neurons}, {len(brain.wires)} wires</h3>{network(brain)}'
+              for s, t, w in sorted(nerves.wires, key=lambda wire: -abs(wire[2]))]
+    neurons = f'{len(nerves.neurons)} neuron{"" if len(nerves.neurons) == 1 else "s"}'
+    return (f'<h3>Nervous system: {neurons}, {len(nerves.wires)} wires</h3>{network(nerves)}'
             f'<div class="note"><span class="key plus"></span> encourages '
             f'<span class="key minus"></span> discourages</div>'
             f'<details><summary>Every number</summary><div class="note">{"<br>".join(lines)}</div></details>')
@@ -147,7 +145,7 @@ def breed_page(dna, rng=random):
     parts = grow(dna)
     plan = body_plan(parts)
     rows = ''.join(f'<tr><td>{k.replace("_", " ")}</td><td>{v:.1f}</td></tr>' for k, v in stats(parts).items())
-    litter = ''.join(card(mutate(dna, rng), plan) for _ in range(LITTER))
+    litter = ''.join(card(inherit(dna, rng), plan) for _ in range(LITTER))
     return page('Pick the next parent', _links(encode(dna)),
                 f'<main><div class="card">{svg(parts)}<strong>Parent</strong>'
                 f'<div class="note">{len(split(dna))} genes: {describe(plan)}</div><table>{rows}</table>{wiring(dna)}'
@@ -163,7 +161,7 @@ def drift_page(dna, rng=random):
     plan = body_plan(grow(dna))
     for step in range(DRIFT_STEPS):
         if step:
-            dna = mutate(dna, rng)
+            dna = inherit(dna, rng)
         cards.append(card(dna, plan, f'Gen {step}: '))
         plan = body_plan(grow(dna))
     links = [('Drift again', f'/drift?dna={code}'), ('Back to breeding', f'/?dna={code}')]
@@ -254,13 +252,15 @@ class Simulation:
                 'origins': self.world.origins,
                 'arrivals': self.world.arrivals[-3:],
                 'ground': id(self.world.terrain),
+                'sea': round(self.world.terrain.sea, 3),
             }
 
     def ground(self):
         with self.lock:
             t = self.world.terrain
-            return {'ground': id(t), 'width': WIDTH, 'height': HEIGHT, 'columns': COLUMNS, 'rows': ROWS,
-                    'depth': [round(v, 2) for v in t.depth], 'rock': [int(v) for v in t.rock],
+            return {'ground': id(t), 'water': t.water, 'heights': [round(v, 3) for v in t.height],
+                    'width': WIDTH, 'height': HEIGHT, 'columns': COLUMNS, 'rows': ROWS,
+                    'rock': [int(v) for v in t.rock],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
 
     def inspect(self, creature_id):
@@ -268,7 +268,7 @@ class Simulation:
             c = next((c for c in self.world.creatures if c.id == creature_id), None)
             if c is None:
                 return {'html': '<span class="dim">That creature has died.</span>'}
-            facts = [('Generation', c.generation), ('Age', c.age), ('Children', c.children),
+            facts = [('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
@@ -282,7 +282,7 @@ class Simulation:
                 facts.append(('Young to care for', len(c.young)))
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
                       for name in ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
-                                   'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots',
+                                   'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison',
                                    'vision_range', 'vision_angle', 'smell_range')
                       if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)

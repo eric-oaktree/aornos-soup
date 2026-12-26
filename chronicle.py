@@ -4,14 +4,14 @@ The museum holds what could be dug up. The chronicle keeps the truth beside it: 
 over time, when each new ability first appeared, and the record holders, most of which
 never became fossils.
 
-    python3 chronicle.py                   report on the latest saved run
-    python3 chronicle.py RUN --fossils     another run, with only what the fossils show
+    uv run chronicle.py                   report on the latest saved run
+    uv run chronicle.py RUN --fossils     another run, with only what the fossils show
 """
 import argparse
 from collections import defaultdict
 
 from body import KINDS, body_plan
-from brain import SOURCES, TARGETS
+from nerves import SOURCES, TARGETS
 from creatures import MIXED, ROLES, WAYS
 from drawing import encode
 
@@ -33,8 +33,12 @@ ABILITIES = {
     'a sense of smell': lambda c: c.vitals['smell_range'] > 0,
     'spikes': lambda c: c.vitals['attack'] > 0,
     'armor': lambda c: c.vitals['armor'] > 0,
-    'a brain that moves the body': lambda c: c.can_act and c.brain.goes,
-    'a brain that works the mouth': lambda c: c.brain.bites and c.vitals['bite'] > 0,
+    'wood': lambda c: c.vitals['woody'] > 0,
+    'scales': lambda c: c.vitals['scales'] > 0,
+    'poison': lambda c: c.vitals['poison'] > 0,
+    'a kind that lives 5,000 ticks': lambda c: c.longevity >= 5000,
+    'nerves of its own that move the body': lambda c: c.can_act and c.nerves.steers,
+    'nerves of its own that work the mouth': lambda c: c.nerves.bites and c.vitals['bite'] > 0,
     **{f'a {title}': lambda c, role=role: c.role == role for role, title in WAYS.items() if role != 'plant'},
 }
 FEATS = {
@@ -51,8 +55,9 @@ def parts_of(creature):
     return {kind: n for kind, n in zip(KINDS, body_plan(creature.parts)) if n}
 
 
-def wiring(brain):
-    return [f'{SOURCES[s]} -> {TARGETS[t]} {w:+.1f}' for s, t, w in brain.wires]
+def wiring(nerves):
+    """What its genes added. Everything also has the innate wiring in nerves.py."""
+    return [f'{SOURCES[s]} -> {TARGETS[t]} {w:+.1f}' for s, t, w in nerves.grown]
 
 
 def diet(creature):
@@ -103,7 +108,7 @@ class Chronicle:
             'leafless': sum(c.vitals['bite'] > 0 and not c.vitals['light'] for c in living),
             'swimmers': sum(c.vitals['swim'] > 0.3 for c in living),
             'rooted': sum(c.vitals['roots'] > 0 for c in living),
-            'brains': sum(c.can_act for c in living),
+            'steering': sum(c.can_act and c.nerves.steers for c in living),
             'mean mass': mean(c.vitals['mass'] for c in living),
             'mean genes': mean(len(c.dna) / 9 for c in living),
             **{f'% from {source}': round(100 * v / total, 1) for source, v in earned.items()},
@@ -111,6 +116,11 @@ class Chronicle:
             'fertility': mean(world.terrain.fertility),
             'plant spacing': mean(c.spacing for c in plants),
             'seed range': mean(c.seed_range for c in plants),
+            'rooted lifespan': round(mean(c.longevity for c in plants if c.vitals['roots'])),
+            'other lifespan': round(mean(c.longevity for c in living if not c.vitals['roots'])),
+            'woody': sum(c.vitals['woody'] > 0 for c in living),
+            'scaly': sum(c.vitals['scales'] > 0 for c in living),
+            'poisonous': sum(c.vitals['poison'] > 0 for c in living),
         }
 
     def consider(self, creature, tick, name):
@@ -123,7 +133,7 @@ class Chronicle:
                 'score': score, 'id': creature.id, 'name': name(creature), 'role': creature.role,
                 'born': creature.line.born, 'last seen': tick, 'generation': creature.generation,
                 'children': creature.children, 'mass': round(creature.vitals['mass'], 1),
-                'parts': parts_of(creature), 'diet': diet(creature), 'wiring': wiring(creature.brain),
+                'parts': parts_of(creature), 'diet': diet(creature), 'wiring': wiring(creature.nerves),
                 'dna': encode(creature.dna)})
             holders.sort(key=lambda h: -h['score'])
             del holders[CHAMPIONS:]
@@ -188,7 +198,7 @@ def report(run, record, truth=True):
     fossils = [n for n in nodes if n['kind'] == 'fossil']
     out = [f'# Evolution run {run}', f"""
 This is a record of simulated life after {record['tick']:,} ticks. Nothing here was designed or scored:
-creatures grow from DNA, and spread only by gathering enough energy to breed. A typical life is up to 1,500 ticks.
+creatures grow from DNA, and spread only by gathering enough energy to breed. Lifespan evolves; the first creatures lived about 1,500 ticks.
 
 **If you are asked to summarize it:** pick out the most interesting and most successful creatures, tell the story
 of how they came about, and cite ids and ticks. {'Compare what the fossils suggest with what really happened. ' if truth else ''}
@@ -215,8 +225,8 @@ favored, and the newborn never do. At most 400 are kept, so in a long run many o
         'id': n['id'], 'way of life': n['fossil']['role'], 'generation': n['fossil']['generation'],
         'children': n['fossil']['children'], 'living descendants': total[n['id']], 'died': n['fossil']['cause'],
         'energy from': ', '.join(f'{100 * v:.0f}% {k}' for k, v in n['fossil'].get('diet', {}).items()),
-        'brain wiring': '; '.join(n['fossil'].get('wiring', []))} for n in fossils],
-        ('id', 'way of life', 'generation', 'children', 'living descendants', 'died', 'energy from', 'brain wiring'))]
+        'own nerve wiring': '; '.join(n['fossil'].get('wiring', []))} for n in fossils],
+        ('id', 'way of life', 'generation', 'children', 'living descendants', 'died', 'energy from', 'own nerve wiring'))]
     if not known:
         out.append('\nThis run was saved before the chronicle existed, so there is no history or list of record holders.')
         return '\n'.join(out) + '\n'
@@ -241,7 +251,7 @@ favored, and the newborn never do. At most 400 are kept, so in a long run many o
         out += [f"- **{h['score']}**: {h['name']} (id {h['id']}, {h['role']}, generation {h['generation']}, "
                 f"lived {h['born']}-{h['last seen']}, {h['children']} children, mass {h['mass']}). "
                 f"Parts: {_list(h['parts'])}. Energy: {', '.join(f'{100 * v:.0f}% {k}' for k, v in h['diet'].items())}. "
-                f"Brain: {'; '.join(h['wiring']) or 'none'}. {'Fossilized.' if h['id'] in found else 'Left no fossil.'} "
+                f"Own nerve wiring: {'; '.join(h['wiring']) or 'none'}. {'Fossilized.' if h['id'] in found else 'Left no fossil.'} "
                 f"DNA: `{h['dna']}`" for h in holders] or ['- Nobody.']
     if known['arrivals']:
         out.append('\n## Rescues\n\nWhen a way of life died out, a few wanderers were added: ' + ', '.join(

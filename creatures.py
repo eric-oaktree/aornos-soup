@@ -7,7 +7,7 @@ import itertools
 import math
 
 from body import HUE_BINS, grow, sight_table, stats
-from brain import Brain, nerve_genes, neuron, wire
+from nerves import INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
 
 SCALE = 0.25            # world units per body unit
@@ -21,6 +21,8 @@ MOVE_COST = 0.004       # energy per unit of mass per unit moved
 KIN_DIET = 0.25         # and whose ability to digest flesh is this close
 BITE_STRENGTH = 0.05
 SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
+BIG_GUARD = 2.0         # how fast a bite weakens on bigger flesh: twice the size, 1 / 2 ** BIG_GUARD the damage
+SPIKE_REACH = 0.5       # each unit of spike lets a hunter tackle flesh this much bigger, in multiples of itself
 RAM_STRENGTH = 0.01     # damage per unit of mass when defending
 ATTACK_MEMORY = 30      # ticks an attacker is remembered
 MAX_HEAP = 12           # radius of the largest pile of remains
@@ -29,13 +31,20 @@ FEED_RESERVE = 0.5      # a parent stops feeding below this multiple of its buil
 FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
-ABSORB = 1.0            # how fast a mouth feeds with no brain to work it, compared with biting
+ABSORB = 1.0            # how fast a mouth feeds with no nerves to work it, compared with biting
 LEAFY_GUT = 0.5         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
                         # gets the best of both lives and nothing ever gives up its leaves
 PROVEN = 0.5            # energy it must earn, in multiples of its build cost, before its own diet
                         # says what it is; until then it counts as whatever its parent was
 SPROUT_GAP = 30         # typical space a seed needs from the nearest plant
 SCATTER = 70            # typical distance a newborn can land from its parent
+LIFESPAN = 1500         # typical, in ticks
+LIFE_REACH = 10         # the longest-lived kinds live this many times longer, and the shortest shorter
+REPAIR = 0.4            # how steeply upkeep rises with lifespan: 10 times the life costs 10 ** REPAIR times
+WOOD_LASTS = 0.6        # how much of that rise a body all of wood is spared
+ROOTS_LAST = 0.6        # and how much one that is all underground is
+POISON_STRENGTH = 0.1   # damage per unit of poison to whatever bites
+SCALE_ARMOR = 0.3       # protection from scales, compared with armor
 SEED_REACH = 7          # the best seed throwers reach this many times further than typical
 KIN_HUE = 0.08          # creatures whose trunks are this close in color look like family
 
@@ -49,7 +58,9 @@ def _instinct(prey, avoid, pace=0.9, wobble=0.4, appetite='always'):
         + wire('neuron 1', 'turn', 1.2)
         + wire('noise', 'turn', wobble)
         + wire(avoid, 'turn', 3.5)
-        + wire('always', 'go', pace)
+        + wire('always', 'go', pace - INNATE_GO)
+        + wire('mood', 'go', REST)         # they know where to go, so mood neither slows them
+        + wire('always', 'tumble', -1.5)   # nor makes them tumble
         + wire('taste', 'go', -2.5)
         + wire(appetite, 'bite', 1.0)
         + wire('always', 'bite family', -1.0)
@@ -100,19 +111,21 @@ WATER_PLANT = (
     + gene(kind=0.96, attach=0.1, position=0.2, angle=0.6, length=0.7, width=0.3, mirror=0.8, repeat=0.7, hue=0.42)
 )
 
-# The simplest thing that can live: a speck in the water with two small leaves, and a gill so
-# that its children can give up the leaves without drowning. No mouth, limbs or brain.
+# The simplest thing that can live: a speck in the water with two small leaves, a gill so
+# that its children can give up the leaves without drowning, and a flagellum that barely
+# moves it. No mouth or limbs, and only the nerves that everything is born with.
 GERM = (
     gene(length=0.1, width=0.05, repeat=0.1, hue=0.4)
     + gene(kind=0.96, attach=0.1, position=0.2, length=0.3, width=0.3, repeat=0.1, hue=0.42)
     + gene(kind=0.64, attach=0.4, position=0.6, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.5)
+    + gene(kind=0.275, attach=0.1, position=0, angle=0, length=0.3, width=0.3, mirror=0, repeat=0.1, hue=0.4)
 )
 
 ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger'}     # by main source of energy
 WAYS = {'plant': 'plant', 'mixed': 'mixed feeder', 'grazer': 'grazer', 'hunter': 'hunter', 'scavenger': 'scavenger'}
 MIXED = 0.1             # share of its energy a creature living on light gets by eating before it is no mere plant
 
-_POSITION, _MIRROR = FIELDS.index('position'), FIELDS.index('mirror')
+_KIND, _POSITION, _MIRROR = (FIELDS.index(name) for name in ('kind', 'position', 'mirror'))
 _ids = itertools.count(1)
 
 
@@ -124,7 +137,7 @@ def bounds(parts):
 
 
 def with_instinct(dna):
-    """Give DNA from before brains existed the starting instinct, so it can act."""
+    """Give DNA from before nerves existed the starting instinct, so it can act."""
     return list(dna) if nerve_genes(dna) else list(dna) + INSTINCT
 
 
@@ -140,18 +153,27 @@ class Creature:
         self.children = 0
         self.eaten = dict.fromkeys(ROLES, 0.0)
         self.lost = 0.0         # share of its body that has been eaten and not healed
-        self.clinging = False   # feeding with no brain, so not drifting
+        self.held = False       # rooted in the ground, so part of it is out of reach
+        self.clinging = False   # feeding by reflex, so not drifting
         self.habit = None       # its parent's role
-        # Two values that mean nothing for a root trunk set how a plant spreads: the space
+        # Some values that mean nothing for a root trunk set how a plant spreads: the space
         # its seeds need, and how far they fly.
         self.spacing = 2 * SPROUT_GAP * dna[_POSITION] if dna else SPROUT_GAP
         self.seed_range = SCATTER * SEED_REACH ** (2 * dna[_MIRROR] - 1) if dna else SCATTER
+        # A third sets how long it can live. A longer life needs constant repair.
+        years = LIFE_REACH ** (2 * dna[_KIND] - 1) if dna else 1.0
+        self.longevity = LIFESPAN * years
 
         self.parts = grow(dna)
         self.vitals = stats(self.parts)
         self.sight = sight_table(self.parts)
-        self.brain = Brain(dna)
-        self.can_act = bool(self.brain.wires) and any(self.vitals[k] for k in ('speed', 'swim', 'bite'))
+        self.nerves = NervousSystem(dna)
+        self.can_act = bool(self.vitals['speed'] or self.vitals['swim'] or self.nerves.grown and self.vitals['bite'])
+        # With only innate nerves and no nose, all it can feel is how it is doing.
+        self.simple = not self.nerves.grown and not self.vitals['smell_range']
+        self.flow = 0.0         # which way the water is carrying it, in degrees
+        self.earned = 0.0       # all it had ever eaten by the last tick
+        self.income = self.usual_income = 0.0   # what it earns per tick, over a few ticks and over many
         self.last_moved = -MOTION_MEMORY    # its age when it last moved
         self.water = self.vitals['tank']
         self.last_smell = 0.0
@@ -168,7 +190,9 @@ class Creature:
         self.build_cost = self.vitals['mass'] * BUILD_COST
         mass = self.vitals['mass']
         self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + self.vitals['upkeep'] * UPKEEP_RATE
-                       + self.brain.cost * NERVE_UPKEEP)
+                       + self.nerves.cost * NERVE_UPKEEP)
+        spared = min(1, WOOD_LASTS * self.vitals['woody'] + ROOTS_LAST * self.vitals['buried']) if years > 1 else 0
+        self.upkeep *= years ** (REPAIR * (1 - spared))
         self.health = self.last_health = self.vitals['health']
         self.energy = self.build_cost if energy is None else energy
 
@@ -193,6 +217,12 @@ class Creature:
     def lives_on_light(self):
         """Mainly, at least. Such creatures need room to grow and spread by seed."""
         return self.role in ('plant', 'mixed')
+
+    @property
+    def above(self):
+        """The share of what grows above ground that is still there. Roots regrow the rest."""
+        safe = self.vitals['buried'] if self.held else 0.0
+        return max(0.0, self.health / self.vitals['health'] - safe) / (1 - safe)
 
     @property
     def moving(self):
@@ -250,31 +280,53 @@ class Creature:
         return (self.sight is not None
                 and distance <= self.sight[color][int(direction - self.facing) % 360])
 
+    def hold(self, other):
+        """How much of its bite tells on `other`, 0 to 1. Big animals are hard for small ones to hurt.
+
+        Plants can be nibbled at any size, and the dead don't resist. Spikes help with big prey.
+        """
+        if other.is_plant or isinstance(other, Remains):
+            return 1.0
+        size = other.vitals['mass'] / (self.vitals['mass'] * (1 + SPIKE_REACH * self.vitals['attack']))
+        if size <= 1:
+            return 1.0
+        leafy = other.vitals['leafiness']
+        return leafy + (1 - leafy) * size ** -BIG_GUARD
+
     def bite_damage(self, other):
         """Damage per tick to `other`. Spikes help, but it takes a mouth to eat."""
         if not self.vitals['bite']:
             return 0.0
         strength = self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
-        return strength / (1 + other.vitals['armor'])
+        return strength / (1 + other.protection) * self.hold(other)
+
+    @property
+    def protection(self):
+        return self.vitals['armor'] + self.vitals['scales'] * SCALE_ARMOR
 
     def digestion(self, other):
         """The share of `other`'s energy it could keep."""
+        if other.above < 0.01:
+            return 0.0      # eaten to the ground
         # A plant's stem and roots are plant food too, not flesh.
         leafy = 1.0 if other.is_plant else other.vitals['leafiness']
-        gut = 1 - LEAFY_GUT * self.vitals['leafiness']
+        gut = (1 - LEAFY_GUT * self.vitals['leafiness']) * (1 - other.vitals['woody'])     # nothing digests wood
         return gut * (self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy))
 
     def bite(self, other, strength=1.0):
         """Take a bite. The share of health removed is the share of energy gained."""
-        damage = min(self.bite_damage(other) * strength, other.health)
+        # What a rooted plant has underground is out of reach.
+        safe = other.vitals['buried'] * other.vitals['health'] if other.held else 0.0
+        damage = min(self.bite_damage(other) * strength, max(0.0, other.health - safe))
         share = damage / other.vitals['health']
         other.health -= damage
         other.lost += share
         other.bitten_by, other.bitten_at = self, other.age
         stored = other.energy * share
         other.energy -= stored
-        # Being spiky hurts whoever is biting.
-        self.health -= strength * other.vitals['attack'] * BITE_STRENGTH / (1 + self.vitals['armor'])
+        # Being spiky hurts whoever is biting, and so does poison unless the biter is as poisonous.
+        self.health -= strength * other.vitals['attack'] * BITE_STRENGTH / (1 + self.protection)
+        self.health -= strength * max(0.0, other.vitals['poison'] - self.vitals['poison']) * POISON_STRENGTH
         return other.build_cost * share + stored
 
     @property
@@ -288,7 +340,7 @@ class Creature:
         """Hurt an attacker without eating it. Works without a mouth, but spikes help a lot."""
         strength = (self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
                     + self.vitals['mass'] * RAM_STRENGTH)
-        other.health -= strength / (1 + other.vitals['armor'])
+        other.health -= strength / (1 + other.protection)
 
     def feed(self, child):
         """Pass some energy to a child, keeping enough to live on. Some is lost on the way."""
@@ -305,7 +357,9 @@ class Remains:
     It has just enough of a creature's attributes to be seen, smelled and bitten like one.
     """
     role = 'remains'
-    lives_on_light = False
+    lives_on_light = held = False
+    protection = 0.0
+    above = 1.0
     moving = can_act = False
     age = 0
 
@@ -317,9 +371,10 @@ class Remains:
         self.build_cost = creature.build_cost
         self.energy = max(0.0, creature.energy)
         self.health = v['health'] * max(0.0, 1 - creature.lost)
-        # Nothing takes remains for family: no living thing digests flesh this well.
+        # Poison breaks down but wood stays wood. Nothing takes remains for family: no
+        # living thing digests flesh this well.
         self.vitals = {'health': v['health'], 'mass': v['mass'], 'leafiness': v['leafiness'],
-                       'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
+                       'woody': v['woody'], 'poison': 0.0, 'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
         self.lost = creature.lost
         self.bitten_by, self.bitten_at = None, 0
 
@@ -332,6 +387,8 @@ class Remains:
         """Pile another body onto this one."""
         mine, both = self.vitals, self.health + other.health
         leafy = [1.0 if r.is_plant else r.vitals['leafiness'] for r in (self, other)]
+        weights = [r.vitals['mass'] * r.left for r in (self, other)]
+        mine['woody'] = sum(r.vitals['woody'] * w for r, w in zip((self, other), weights)) / (sum(weights) or 1)
         # What has already gone from either is left out, so the pile starts whole.
         self.build_cost = sum(r.build_cost * r.left for r in (self, other))
         mine['mass'] = sum(r.vitals['mass'] * r.left for r in (self, other))

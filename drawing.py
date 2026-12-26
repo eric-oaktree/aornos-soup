@@ -4,7 +4,8 @@ import math
 from creatures import bounds
 from genome import GENE_SIZE, MAX_GENES
 
-DRAW_ORDER = ('root', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'gill', 'armor', 'antenna', 'mouth', 'eye')
+DRAW_ORDER = ('flagellum', 'root', 'wood', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'scales', 'gland', 'gill', 'armor',
+              'antenna', 'mouth', 'eye')
 
 
 def encode(dna):
@@ -66,6 +67,26 @@ def _shape(part):
         mx, my = part.along(0.5)
         return (f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 3:.1f} {my + ny * 3:.1f} {tx:.1f} {ty:.1f}" fill="none" '
                 f'stroke="#8a6844" stroke-width="{part.width * .6:.1f}" stroke-linecap="round"/>')
+    if part.kind == 'flagellum':
+        # A whip, waving from side to side.
+        dx, dy = tx - x, ty - y
+        wave = ''.join(f'Q{x + dx * (t - .125) + s * nx * 6:.1f} {y + dy * (t - .125) + s * ny * 6:.1f} '
+                       f'{x + dx * t:.1f} {y + dy * t:.1f}' for t, s in ((.25, 1), (.5, -1), (.75, 1), (1, -1)))
+        return f'<path d="M{x:.1f} {y:.1f}{wave}" fill="none" stroke="{dark}" stroke-width="1.3" stroke-linecap="round"/>'
+    if part.kind == 'wood':
+        # A log with its grain showing.
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="#5b4028" stroke-width="{part.width:.1f}"/>'
+                f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="#94704a" '
+                f'stroke-width="{part.width * .35:.1f}" stroke-dasharray="7 2"/>')
+    if part.kind == 'scales':
+        # Overlapping plates along the body.
+        r = part.width / 2
+        return ''.join(f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="{r:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".8"/>'
+                       for sx, sy in (part.along(t) for t in (0.8, 0.55, 0.3, 0.05)))
+    if part.kind == 'gland':
+        cx, cy = part.along(0.5)
+        return (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{(part.length + part.width) / 4:.1f}" fill="#b8d432" '
+                f'stroke="#5a6a10"/><circle cx="{cx:.1f}" cy="{cy:.1f}" r="1.3" fill="#5a6a10"/>')
     if part.kind == 'antenna':
         return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
                 f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')

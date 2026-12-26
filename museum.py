@@ -25,7 +25,7 @@ ANIMAL_BONUS = 6
 MIN_AGE = 60            # newborns that starve at once would fill the museum
 
 STATS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite', 'digest_leaf',
-         'digest_flesh', 'armor', 'light', 'roots', 'vision_range', 'vision_angle', 'smell_range')
+         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'vision_range', 'vision_angle', 'smell_range')
 COLORS = ('ruber', 'aurantius', 'flavus', 'viridis', 'cyaneus', 'caeruleus', 'violaceus', 'roseus')
 
 
@@ -40,13 +40,22 @@ class Line:
         self.origin = parent.origin if parent else origin
 
 
+def is_amphibian(creature):
+    """Whether it is an animal that can breathe and get about both in water and on land."""
+    v = creature.vitals
+    return (not creature.is_plant and min(v['breathe_air'], v['breathe_water']) > 0.8
+            and min(v['speed'], v['swim']) > 0.3)
+
+
 def name(creature):
     """A mock-Latin name from its most striking feature, way of life and color."""
     v = creature.vitals
     legs = body_plan(creature.parts)[KINDS.index('limb')]
     water = v['breathe_water'] > v['breathe_air']
     features = (
-        (v['armor'] > 2, 'Theco'), (v['attack'] > 5, 'Acantho'), (v['grip'] > 0.3, 'Onycho'),
+        (is_amphibian(creature), 'Amphi'),
+        (v['woody'] > 0.25, 'Dendro'), (v['poison'] > 1, 'Toxo'), (v['armor'] > 2, 'Theco'),
+        (v['sealed'] > 0.25, 'Lepido'), (v['attack'] > 5, 'Acantho'), (v['grip'] > 0.3, 'Onycho'),
         (v['smell_range'] > 0, 'Kerato'), (legs > 7, 'Myria'), (legs > 3, 'Poly'),
         (v['vision_range'] > 130, 'Mega'), (v['attack'] > 0, 'Oxy'), (v['roots'] > 4, 'Rhizo'),
         (v['light'] > 45, 'Macro'), (v['mass'] > 20, 'Titano'), (v['mass'] < 4, 'Micro'))
@@ -105,11 +114,12 @@ class Museum:
             'cause': cause_of_death(creature, depth),
             'generation': creature.generation,
             'children': creature.children,
+            'longevity': round(creature.longevity),
             'genes': len(split(creature.dna)),
-            'neurons': len(creature.brain.neurons),
+            'neurons': len(creature.nerves.neurons),
             'parts': parts_of(creature),
             'diet': diet(creature),
-            'wiring': wiring(creature.brain),
+            'wiring': wiring(creature.nerves),
             'stats': {key: round(creature.vitals[key], 2) for key in STATS},
             'dna': encode(creature.dna),
             'svg': svg(creature.parts),

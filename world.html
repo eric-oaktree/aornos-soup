@@ -73,7 +73,7 @@ function addSprite({id, svg, side}) {
 }
 
 // The ground is painted one pixel per tile, then stretched smoothly over the map.
-let ground = null, wet = '', rich = '', storms = [], fetching = false
+let ground = null, sea = null, wet = '', rich = '', storms = [], fetching = false
 const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 
@@ -94,6 +94,8 @@ function tileColor(i, view) {
 
 function paintGround() {
   if (!ground || !wet) return
+  // The tide moves the shore, so depth is worked out as in terrain.py.
+  ground.depth = ground.heights.map(h => h < sea ? Math.min(1, 1.6 * (sea - h) / ground.water) : 0)
   soil.width = ground.columns; soil.height = ground.rows
   const image = soilPen.createImageData(ground.columns, ground.rows), view = el('view').value
   for (let i = 0; i < wet.length; i++) image.data.set([...tileColor(i, view), 255], i * 4)
@@ -195,7 +197,7 @@ async function advance(ticks) {
     storms = s.storms
     remains = s.remains
     el('museum').textContent = `Museum (${s.fossils} fossil${s.fossils === 1 ? '' : 's'})`
-    if (wet !== s.moisture || rich !== s.fertility) { wet = s.moisture; rich = s.fertility; paintGround() }
+    if (wet !== s.moisture || rich !== s.fertility || sea !== s.sea) { wet = s.moisture; rich = s.fertility; sea = s.sea; paintGround() }
     if (ground?.ground !== s.ground) loadGround()
     el('news').textContent = s.arrivals.map(([tick, role, water]) =>
       `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')

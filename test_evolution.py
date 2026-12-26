@@ -1,5 +1,7 @@
-"""Run with: python3 -m unittest"""
+"""Run with: uv run python -m unittest"""
+import gc
 import json
+import math
 import random
 import tempfile
 import unittest
@@ -8,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from body import MAX_PARTS, Part, body_plan, color_match, eye_reach, grow, sight_table, stats
-from brain import SENSES, TARGETS, Brain, neuron, wire
+from nerves import FEELS, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
 from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, WATER_PLANT, Creature, Remains, with_instinct
 import chronicle
 import museum
@@ -32,7 +34,7 @@ class EvolutionTest(unittest.TestCase):
         dna = list(ANCESTOR)
         for _ in range(3000):
             before = list(dna)
-            child = mutate(dna, rng)
+            child = inherit(dna, rng)
             self.assertEqual(dna, before)
             self.assertTrue(all(0 <= v < 1 for v in child))
             self.assertEqual(len(child) % GENE_SIZE, 0)
@@ -49,21 +51,84 @@ class EvolutionTest(unittest.TestCase):
 
     def test_most_children_keep_their_parents_wiring_but_weights_still_vary(self):
         rng = random.Random(4)
-        def wiring(brain):
-            return sorted((source, target) for source, target, _ in brain.wires)
-        parent = Brain(ANCESTOR)
-        children = [Brain(mutate(ANCESTOR, rng, 0.3)) for _ in range(600)]
+        def wiring(nerves):
+            return sorted((source, target) for source, target, _ in nerves.grown)
+        parent = NervousSystem(ANCESTOR)
+        children = [NervousSystem(inherit(ANCESTOR, rng, 0.3)) for _ in range(600)]
         rewired = sum(wiring(c) != wiring(parent) for c in children)
-        tuned = sum(wiring(c) == wiring(parent) and c.wires != parent.wires for c in children)
+        tuned = sum(wiring(c) == wiring(parent) and c.grown != parent.grown for c in children)
         self.assertLess(rewired, 90)
         self.assertGreater(rewired, 10)     # new wiring must still turn up
         self.assertGreater(tuned, 90)
+
+    EYE = gene(kind=0.7, attach=0.1, length=0.5, width=0.5, mirror=0, repeat=0.1)
+
+    def test_a_first_eye_comes_with_one_weak_wire_that_could_do_anything(self):
+        eyed, ways = GERM + self.EYE, set()
+        with mock.patch('nerves.mutate', lambda dna, rng, rate: eyed):
+            for seed in range(300):
+                nerves = NervousSystem(inherit(GERM, random.Random(seed), 0))
+                (source, target, weight), = nerves.grown
+                self.assertIn(SOURCES[source], FEELS['eye'])
+                self.assertIn(TARGETS[target], ('turn', 'go', 'tumble', 'mood'))
+                self.assertLessEqual(abs(weight), 1)
+                ways.add((source, target, weight > 0))
+            self.assertEqual(len(ways), 7 * 4 * 2)
+            self.assertEqual(inherit(eyed, random.Random(1), 0), eyed)      # only the first
+            wired = eyed + wire('still side', 'turn', 2)
+        with mock.patch('nerves.mutate', lambda dna, rng, rate: wired):
+            self.assertEqual(inherit(GERM, random.Random(1), 0), wired)     # and only if it needs one
+
+    def test_most_new_wires_join_things_the_body_has(self):
+        def useful(source, target):
+            before = GERM
+            child = GERM + wire(source, target, 1)
+            hits = 0
+            with mock.patch('nerves.mutate', lambda dna, rng, rate: child):
+                for seed in range(300):
+                    grown = NervousSystem(inherit(before, random.Random(seed), 0)).grown
+                    hits += any(SOURCES[s] not in FEELS['eye'] + FEELS['mouth'] for s, _, _ in grown)
+            return hits / 300
+        for source, target in (('still near', 'turn'), ('hunger', 'neuron 9'), ('neuron 4', 'go')):
+            self.assertAlmostEqual(useful(source, target), 0.75, delta=0.1)
+        self.assertEqual(useful('hunger', 'turn'), 1)
+        old = GERM + wire('still near', 'turn', 1)      # inherited wires are left alone
+        with mock.patch('nerves.mutate', lambda dna, rng, rate: dna):
+            self.assertEqual(inherit(old, random.Random(1), 0), old)
+
+    def test_a_neuron_grown_inside_a_wire_hardly_changes_anything(self):
+        dna = GERM + wire('hunger', 'turn', 2) + neuron('neuron 5') + wire('pain', 'neuron 5', 1) + wire('neuron 5', 'go', 1)
+        with mock.patch('nerves.mutate', lambda dna, rng, rate: dna), mock.patch('nerves.SPLIT_RATE', 1000), \
+                mock.patch('nerves.WITHER_RATE', 0):
+            for seed in range(40):
+                child = inherit(dna, random.Random(seed))
+                before, after = NervousSystem(dna), NervousSystem(child)
+                self.assertEqual(len(after.neurons), len(before.neurons) + 1)
+                self.assertEqual(len(after.grown), len(before.grown) + 1)
+                senses = [0.0] * len(SENSES)
+                senses[SENSES.index('hunger')], senses[SENSES.index('pain')] = 0.3, 0.3
+                for old, new in zip(before.think(senses), after.think(senses)):
+                    self.assertAlmostEqual(old, new, delta=0.05)
+            for seed in range(60):
+                dna = inherit(dna, random.Random(seed))
+            self.assertEqual(len(NervousSystem(dna).neurons), len(NEURONS))
+            self.assertLessEqual(len(dna), MAX_GENES * GENE_SIZE)
+
+    def test_dna_does_not_bloat_with_nothing_selecting(self):
+        lengths = []
+        for seed in range(12):
+            rng, dna = random.Random(seed), GERM
+            for _ in range(500):
+                dna = inherit(dna, rng, 0.3)
+            lengths.append(len(dna) / GENE_SIZE)
+        self.assertLess(sum(lengths) / len(lengths), 22)
 
     def test_part_grows_on_every_copy_of_its_host(self):
         trunk = gene(repeat=0)
         legs = gene(kind=0.25, attach=0, angle=0.75, mirror=0.9, repeat=0.7)   # 3 pairs
         spikes = gene(kind=0.4, attach=0, position=0.9, mirror=0, repeat=0)
-        self.assertEqual(body_plan(grow(trunk + legs + spikes)), (1, 6, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        plan = body_plan(grow(trunk + legs + spikes))
+        self.assertEqual((plan[:3], sum(plan)), ((1, 6, 6), 13))
 
     def test_mirrored_body_is_symmetric(self):
         trunk = gene(repeat=0)
@@ -172,19 +237,19 @@ class MindTest(unittest.TestCase):
         dna = gene(repeat=0) + wire('touch', 'go', 1.0) + wire('touch', 'bite', -1.0)
         self.assertEqual(sum(body_plan(grow(dna))), 1)
         senses = [0.0] * len(SENSES)
-        self.assertEqual(Brain(dna).think(senses), (0, 0, False, False, False, False))
+        self.assertEqual(NervousSystem(dna, innate=False).think(senses), (0, 0, False, False, False, False, 0))
         senses[SENSES.index('touch')] = 1.0
-        turn, go, bite, *_ = Brain(dna).think(senses)
+        turn, go, bite, *_ = NervousSystem(dna, innate=False).think(senses)
         self.assertAlmostEqual(go, 1.0)
         self.assertFalse(bite)
 
     def run_on_touch(self, dna, touches):
-        """How hard the brain says 'go' on each tick, given touch on each tick."""
-        brain, speeds = Brain(gene() + dna), []
+        """How hard the nerves say 'go' on each tick, given touch on each tick."""
+        nerves, speeds = NervousSystem(gene() + dna, innate=False), []
         for touch in touches:
             senses = [0.0] * len(SENSES)
             senses[SENSES.index('touch')] = float(touch)
-            speeds.append(round(brain.think(senses)[1], 1))
+            speeds.append(round(nerves.think(senses)[1], 1))
         return speeds
 
     def test_layers_act_at_once_and_backward_wires_wait_a_tick(self):
@@ -202,10 +267,10 @@ class MindTest(unittest.TestCase):
     def test_bias_and_missing_neurons(self):
         self.assertEqual(self.run_on_touch(
             neuron('neuron 1', bias=1, activation='ramp') + wire('neuron 1', 'go', 1), [0]), [1])
-        self.assertEqual(Brain(gene() + wire('touch', 'neuron 3', 1)).wires, [])
+        self.assertEqual(NervousSystem(gene() + wire('touch', 'neuron 3', 1), innate=False).wires, [])
 
     def test_old_dna_gets_an_instinct_only_if_it_has_none(self):
-        self.assertTrue(Brain(with_instinct(gene())).wires)
+        self.assertTrue(NervousSystem(with_instinct(gene())).grown)
         self.assertEqual(with_instinct(ANCESTOR), ANCESTOR)
 
     def test_antenna_smells_plants_behind_it(self):
@@ -250,7 +315,7 @@ class CareTest(unittest.TestCase):
 
     def test_founders_do_not_care_for_young(self):
         for dna in (ANCESTOR, FISH, HUNTER):
-            targets = {TARGETS[t] for _, t, _ in Brain(dna).wires}
+            targets = {TARGETS[t] for _, t, _ in NervousSystem(dna).grown}
             self.assertFalse(targets & {'feed young', 'defend'})
 
 
@@ -267,16 +332,89 @@ class OriginsTest(unittest.TestCase):
             world.step()
         return eater, food
 
-    def test_a_mouth_feeds_without_a_brain_but_only_in_origins(self):
+    def test_a_mouth_feeds_by_reflex_but_only_in_origins(self):
         eater, food = self.touching(GERM + self.MOUTH)
         self.assertGreater(eater.eaten['plants'], 0)
         self.assertLess(food.health, food.vitals['health'])
         self.assertEqual(self.touching(GERM + self.MOUTH, origins=False)[0].eaten['plants'], 0)
         self.assertEqual(self.touching(GERM)[0].eaten['plants'], 0)
 
-    def test_a_brain_that_controls_the_mouth_can_keep_it_shut(self):
+    def test_nerves_that_control_the_mouth_can_keep_it_shut(self):
         eater, _ = self.touching(GERM + self.MOUTH + wire('always', 'bite', -1))
         self.assertEqual(eater.eaten['plants'], 0)
+
+    FINS = gene(kind=0.31, attach=0.1, position=0.4, angle=0.7, length=0.1, width=0.3, mirror=0.8, repeat=0.1)
+
+    def test_everything_is_born_with_the_mood_habit(self):
+        nerves = NervousSystem(GERM)
+        self.assertEqual((nerves.wires, nerves.grown, nerves.cost), (list(INNATE), [], 0))
+        def tumble(**felt):
+            senses = [0.0] * len(SENSES)
+            for sense, value in {'always': 1.0, **felt}.items():
+                senses[SENSES.index(sense)] = value
+            return NervousSystem(GERM).think(senses)[-1]
+        self.assertEqual(tumble(gaining=0.5), 0)
+        self.assertGreater(tumble(gaining=-0.5), 0.8)
+        self.assertGreater(tumble(choking=1), 0.8)
+        self.assertLess(tumble(), 0.2)
+
+    def test_genes_build_on_mood(self):
+        senses = [0.0] * len(SENSES)
+        senses[SENSES.index('gaining')] = 1.0
+        calm = NervousSystem(GERM).think(senses)
+        moved = NervousSystem(GERM + wire('mood', 'go', 2) + wire('hunger', 'mood', 1)).think(senses)
+        self.assertEqual(calm[1], 0)     # 'always' is off in this test
+        self.assertGreater(moved[1], 0.9)
+        self.assertFalse(NervousSystem(GERM + wire('gaining', 'mood', -4)).think(senses)[-1] == calm[-1])
+
+    def test_only_what_can_move_is_moved_by_mood(self):
+        tailless = GERM[:-GENE_SIZE]
+        self.assertFalse(Creature(tailless).can_act)
+        self.assertFalse(Creature(tailless + self.MOUTH).can_act)
+        self.assertTrue(Creature(GERM).can_act)
+
+    def test_a_flagellum_suits_specks_in_water_and_fins_suit_big_bodies(self):
+        tail = GERM[-GENE_SIZE:]
+        self.assertGreater(Creature(GERM).top_speed(1, 0), 0)
+        self.assertEqual(Creature(GERM).top_speed(0, 0), 0)
+        def push(body, extra):
+            return Creature(body + extra).vitals['swim'] - Creature(body).vitals['swim']
+        speck, big = GERM[:-GENE_SIZE], gene(length=0.9, width=0.9, repeat=0.1)
+        self.assertGreater(push(speck, tail), push(speck, self.FINS) / 2)   # for a tenth of the weight
+        self.assertLess(push(big, tail), push(big, self.FINS) / 5)
+
+    def test_the_short_cut_for_simple_nerves_agrees_with_the_full_network(self):
+        self.assertTrue(Creature(GERM).simple)
+        self.assertFalse(Creature(GERM + wire('mood', 'go', 1)).simple)
+        for gaining, pain, choking in ((0, 0, 0), (0.02, 0, 0), (-0.1, 0, 0.1), (0.4, 0.2, 0), (-1, 1, 1)):
+            senses = [0.0] * len(SENSES)
+            for sense, value in (('always', 1), ('gaining', gaining), ('pain', pain), ('choking', choking)):
+                senses[SENSES.index(sense)] = value
+            _, go, *_, tumble = NervousSystem(GERM).think(senses)
+            short = NervousSystem(GERM).reflex(gaining, pain, choking)
+            self.assertAlmostEqual(go, short[0])
+            self.assertAlmostEqual(tumble, short[1])
+
+    def test_fins_and_mood_find_the_good_water(self):
+        """Swimmers that feel their income should gather where it is best; a deaf mood should not."""
+        def closeness(dna, seed):
+            world = World(seed=seed, founders=())
+            world.terrain.depth = [1.0] * len(world.terrain.depth)
+            swimmers = [world.add(dna) for _ in range(40)]
+            for c in swimmers:
+                c.x, c.y = world.rng.uniform(400, 1000), world.rng.uniform(200, 800)
+            total = 0.0
+            for tick in range(1500):
+                for c in swimmers:
+                    # Food falls thickest at the middle.
+                    c.eaten['light'] += math.exp(-math.hypot(c.x - 700, c.y - 500) / 100)
+                    world._act(c, {})
+                    if tick >= 1000:
+                        total += math.hypot(c.x - 700, c.y - 500)
+            return total / 40 / 500
+        fast = GERM + self.FINS * 3
+        deaf = fast + wire('gaining', 'mood', -3)
+        self.assertLess(closeness(fast, 1), closeness(deaf, 1) * 0.75)
 
     def test_specks_drift_but_stay_in_the_water(self):
         world = World(seed=3)
@@ -458,6 +596,133 @@ class TradeOffTest(unittest.TestCase):
         self.assertAlmostEqual(old.eaten['light'] - before[0], young.eaten['light'] - before[1], delta=0.1)
 
 
+class TissueTest(unittest.TestCase):
+    WOOD, SCALES, GLAND, ROOT = (gene(kind=kind, attach=0.1, repeat=0.1, mirror=mirror) for kind, mirror in
+                                 ((0.875, 0), (0.83, 0.8), (0.99, 0), (0.9, 0)))
+
+    @staticmethod
+    def lived(dna, kind):
+        return Creature([kind] + dna[1:])
+
+    def test_a_longer_life_costs_more_and_starts_later(self):
+        short, usual, long = (self.lived(GERM, kind) for kind in (0.1, 0.5, 0.9))
+        self.assertEqual(round(usual.longevity), 1500)
+        self.assertGreater(long.longevity, 5 * usual.longevity)
+        self.assertLess(short.longevity, usual.longevity / 5)
+        self.assertGreater(long.upkeep, usual.upkeep * 1.8)
+        self.assertLess(short.upkeep, usual.upkeep * 0.6)
+        world = World(seed=1, founders=(), plain=True)
+        for c in (usual, long):
+            world._welcome(c)
+        self.assertGreater(long.next_breeding, usual.next_breeding)
+
+    def test_big_animals_are_hard_for_small_ones_to_bite(self):
+        def animal(size, *extras):
+            """A leafless trunk with a mouth."""
+            return Creature(gene(length=size, width=size, repeat=0.1)
+                            + gene(kind=0.56, attach=0.1, repeat=0.1) + [v for e in extras for v in e])
+        small, big = animal(0.05), animal(0.9)
+        self.assertGreater(big.vitals['mass'], 4 * small.vitals['mass'])
+        self.assertEqual(big.hold(small), 1)
+        self.assertEqual(small.hold(animal(0.05)), 1)
+        self.assertLess(small.hold(big), 0.1)
+        self.assertAlmostEqual(small.bite_damage(big), small.vitals['bite'] * 0.05 * small.hold(big))
+        spike = gene(kind=0.45, attach=0.1, length=0.9, repeat=0.1)
+        self.assertGreater(animal(0.05, spike).hold(big), 2 * small.hold(big))
+        # Size is no help to plants, or to the dead, and only some to a leafy animal.
+        self.assertEqual(small.hold(Creature(gene(length=0.9, width=0.9) + PLANT[GENE_SIZE:])), 1)
+        self.assertEqual(small.hold(Remains(big)), 1)
+        leafy = animal(0.9, gene(kind=0.94, attach=0.1, length=0.3, width=0.3, repeat=0.1))
+        self.assertGreater(leafy.vitals['leafiness'], 0)
+        self.assertGreaterEqual(small.hold(leafy), leafy.vitals['leafiness'])
+
+    def test_a_rooted_plant_eaten_to_the_ground_grows_back(self):
+        def graze(held):
+            plant, eater = Creature(PLANT), Creature(ANCESTOR)
+            plant.held = held
+            for _ in range(500):
+                eater.bite(plant)
+            return plant, eater
+        plant, eater = graze(True)
+        self.assertTrue(plant.alive)
+        self.assertAlmostEqual(plant.above, 0)
+        self.assertEqual(eater.digestion(plant), 0)     # nothing left worth staying for
+        self.assertFalse(graze(False)[0].alive)         # adrift, its roots are eaten too
+        world = World(seed=1, founders=(), plain=True)
+        stump = world.add(PLANT)
+        stump.age, stump.lifespan, stump.next_breeding = 1000, 10**6, 10**6
+        stump.held, stump.health = True, plant.health
+        stump.energy = stump.build_cost * 0.5
+        for _ in range(600):
+            world.step()
+        self.assertTrue(stump.alive)
+        self.assertGreater(stump.above, 0.9)
+
+    def test_bigger_roots_keep_more_safe_and_make_long_life_cheaper(self):
+        small, big = GERM + self.ROOT, GERM + self.ROOT * 3
+        self.assertGreater(Creature(big).vitals['buried'], Creature(small).vitals['buried'])
+        def rise(dna):
+            return self.lived(dna, 0.9).upkeep / Creature(dna).upkeep
+        self.assertLess(rise(big), rise(small))
+        self.assertLess(rise(small), rise(GERM))
+
+    def test_wood_makes_a_long_life_cheaper(self):
+        def rise(dna):
+            return self.lived(dna, 0.9).upkeep / Creature(dna).upkeep
+        self.assertLess(rise(GERM + self.WOOD), rise(GERM))
+
+    def test_trees_shade_their_neighbors_but_only_when_rooted(self):
+        world = World(seed=3, founders=())
+        world.terrain.depth = [0.0] * len(world.terrain.depth)
+        def lead(extra):
+            tree, herb = Creature(GERM + self.WOOD + extra), Creature(GERM + self.ROOT)
+            tree.age = herb.age = 1000
+            world._shine({(0, 0): [tree, herb]})
+            return tree.eaten['light'] / herb.eaten['light']
+        self.assertGreater(lead(self.ROOT), 1.5)
+        self.assertAlmostEqual(lead([]), 1, delta=0.05)
+        self.assertGreater(Creature(GERM + self.WOOD).build_cost, Creature(GERM).build_cost * 1.5)
+
+    def test_wood_is_hard_to_digest_even_when_dead(self):
+        eater, soft, tree = Creature(ANCESTOR), Creature(PLANT), Creature(PLANT + self.WOOD)
+        self.assertLess(eater.digestion(tree), eater.digestion(soft) * 0.8)
+        heap = Remains(tree)
+        self.assertAlmostEqual(eater.digestion(heap), eater.digestion(tree))
+        heap.add(Remains(soft))
+        self.assertGreater(eater.digestion(heap), eater.digestion(tree))
+        self.assertLess(eater.digestion(heap), eater.digestion(soft))
+
+    def test_scales_hold_water_in_and_oxygen_out(self):
+        world = World(seed=3, founders=())
+        world.terrain.depth = [0.0] * len(world.terrain.depth)
+        world.terrain.moisture = [0.0] * len(world.terrain.depth)
+        bare, scaly = Creature(ANCESTOR), Creature(ANCESTOR + self.SCALES)
+        for _ in range(100):
+            world._dry(bare)
+            world._dry(scaly)
+        self.assertLess(bare.water, scaly.water)
+        self.assertGreater(scaly.protection, bare.protection)
+        self.assertLess(Creature(GERM + self.SCALES * 3).breath(0.1), 1)
+        for _ in range(1000):
+            world._dry(bare)
+        self.assertLess(bare.health, bare.vitals['health'])
+        world.terrain.depth = [1.0] * len(world.terrain.depth)
+        world._dry(bare)
+        self.assertEqual(bare.water, bare.vitals['tank'])
+
+    def test_poison_hurts_whoever_bites_unless_they_have_it_too(self):
+        def harm(eater, meal):
+            before = eater.health
+            eater.bite(meal)
+            return before - eater.health
+        toxic = PLANT + self.GLAND
+        self.assertEqual(harm(Creature(ANCESTOR), Creature(PLANT)), 0)
+        self.assertGreater(harm(Creature(ANCESTOR), Creature(toxic)), 0)
+        self.assertEqual(harm(Creature(ANCESTOR + self.GLAND), Creature(toxic)), 0)
+        self.assertGreater(Creature(toxic).upkeep, Creature(PLANT).upkeep)
+        self.assertEqual(harm(Creature(ANCESTOR), Remains(Creature(toxic))), 0)
+
+
 class FertilityTest(unittest.TestCase):
     def test_rotting_feeds_the_ground_and_growing_uses_it(self):
         world = World(seed=4)
@@ -548,6 +813,7 @@ class MuseumTest(unittest.TestCase):
     def test_dead_ends_are_forgotten(self):
         world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True, origins=False)
         line = weakref.ref(self.child(world, world.creatures[0], 5).line)
+        gc.collect()        # PyPy doesn't free things at once
         self.assertIsNone(line())
 
 
@@ -598,6 +864,49 @@ class HabitatTest(unittest.TestCase):
         self.assertLess(land.breath(1), 0.1)
         self.assertLess(fish.breath(0), 0.6)
         self.assertGreater(land.breath(0.1), land.breath(0.4))   # shallows are survivable
+
+    def test_a_few_gills_make_an_amphibian_and_many_a_fish(self):
+        def with_gills(size, repeat):
+            return Creature(ANCESTOR + gene(kind=0.64, attach=0.1, position=0.5, length=size, width=size,
+                                            mirror=0.8, repeat=repeat))
+        both, fish = with_gills(0, 0.3), with_gills(0.6, 0.6)
+        self.assertGreater(min(both.breath(0), both.breath(1)), 0.8)
+        self.assertLess(both.breath(0) * both.breath(1), 1)     # never perfect in both
+        self.assertTrue(museum.is_amphibian(both))
+        self.assertTrue(museum.name(both).startswith('Amphi'))
+        self.assertLess(fish.breath(0), 0.6)
+        for other in (fish, Creature(ANCESTOR), Creature(FISH), Creature(GERM)):
+            self.assertFalse(museum.is_amphibian(other))
+
+    def test_tides_bare_and_cover_the_shore(self):
+        terrain = World(seed=3, founders=()).terrain
+        wet = []
+        for _ in range(50):
+            terrain.weather()
+            wet.append(sum(d > 0 for d in terrain.depth) / len(terrain.depth))
+        self.assertAlmostEqual(max(wet), 0.84, places=2)
+        self.assertAlmostEqual(min(wet), 0.76, places=2)
+        self.assertAlmostEqual(wet[-1], 0.8, places=2)
+        self.assertFalse(any(r and d for r, d in zip(terrain.rock, terrain.depth)))
+        still = World(seed=3, founders=(), origins=False).terrain
+        before = list(still.depth)
+        still.weather()
+        self.assertEqual(before, still.depth)
+
+    def test_land_is_brighter_but_only_with_water(self):
+        world = World(seed=3, founders=())
+        grown = []
+        for depth in (0.0, 0.01):
+            world.terrain.depth = [depth] * len(world.terrain.depth)
+            plant = Creature(GERM)
+            world._shine({(0, 0): [plant]})
+            grown.append(plant.eaten['light'])
+        self.assertAlmostEqual(grown[0] / grown[1], 1.5, delta=0.05)
+        world.terrain.depth = [0.0] * len(world.terrain.depth)
+        world.terrain.moisture = [0.0] * len(world.terrain.depth)
+        plant.water, before = 0.0, plant.eaten['light']
+        world._shine({(0, 0): [plant]})
+        self.assertEqual(plant.eaten['light'], before)
 
     def test_plants_breathe_anywhere_but_one_leaf_is_not_enough(self):
         self.assertEqual((Creature(PLANT).breath(0), Creature(PLANT).breath(1)), (1, 1))

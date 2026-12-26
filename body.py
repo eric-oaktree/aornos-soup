@@ -11,25 +11,33 @@ from dataclasses import dataclass
 
 from genome import FIELDS, NERVE_BELOW, is_nerve, split
 
-KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna', 'fin', 'claw', 'gill', 'root')
+KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna', 'fin', 'claw', 'gill', 'root',
+         'wood', 'scales', 'gland', 'flagellum')
 STRUCTURAL = ('trunk', 'limb')  # the kinds other parts can grow from
 MAX_PARTS = 120
 # Which part a gene's 'kind' value makes: the first whose limit is above the value.
-# Neighbours turn into each other by small mutations, so legs can become fins, and
-# roots leaves.
+# Neighbours turn into each other by small mutations, so tails can become fins, roots
+# wood or leaves, and leaves poison glands.
 KIND_LIMITS = (
-    (1 / 6, 'trunk'), (0.285, 'limb'), (1 / 3, 'fin'), (0.38, 'claw'), (0.5, 'spike'),
-    (0.62, 'mouth'), (2 / 3, 'gill'), (0.78, 'eye'), (5 / 6, 'antenna'),
-    (0.885, 'armor'), (11 / 12, 'root'), (1.0, 'leaf'),
+    (1 / 6, 'trunk'), (0.265, 'limb'), (0.285, 'flagellum'), (1 / 3, 'fin'), (0.38, 'claw'), (0.5, 'spike'),
+    (0.62, 'mouth'), (2 / 3, 'gill'), (0.78, 'eye'), (0.815, 'antenna'),
+    (0.84, 'scales'), (0.863, 'armor'), (0.885, 'wood'), (11 / 12, 'root'), (0.975, 'leaf'), (1.0, 'gland'),
 )
 MAX_REPEAT = 5
 HUE_BINS = 12
 LEAF_SCENT = 0.3
 EYE_POWER = 150         # scales how far every eye sees
+BREATH = 1.9            # above 1, so a body can breathe fully with only part of its lungs or gills
+GILL_HALF = 0.15        # gill area, per unit of mass, that leaves half the room for lungs
 SKIN = 3.0              # how well a body of mass 1 breathes through its skin; falls with mass squared
 LEAF_DRAG = 1.0         # how much a unit of leaf area slows a body, where a unit of mass is 2
 WATER_STORE = 6.0       # water held per unit of trunk mass
 MAX_STEPS_BACK = 4
+WOOD_HALF = 4.0         # wood that takes a plant half as high as any can grow
+LASH = 2.0              # thrust of a flagellum per unit of length, on a weightless body
+LASH_MASS = 3.0         # mass at which that has halved. Bigger bodies need fins
+BURIED_HALF = 0.3       # weight of roots, per unit of mass, that keeps half a plant safe underground
+SCALE_HALF = 1.0        # scales, per unit of mass, that halve what passes through the skin
 
 # (min length, max length, min width, max width)
 SIZES = {
@@ -45,12 +53,18 @@ SIZES = {
     'claw': (4, 14, 2, 5),
     'gill': (6, 20, 3, 10),
     'root': (8, 40, 1, 4),
+    'wood': (10, 40, 4, 16),
+    'scales': (8, 30, 4, 14),
+    'gland': (4, 14, 4, 12),
+    'flagellum': (10, 40, 1, 2),
 }
 DENSITY = {'trunk': 1.0, 'limb': 1.0, 'spike': 1.2, 'mouth': 1.0, 'eye': 1.0, 'armor': 2.5,
-           'leaf': 0.2, 'antenna': 1.0, 'fin': 0.5, 'claw': 1.2, 'gill': 0.4, 'root': 0.8}
+           'leaf': 0.2, 'antenna': 1.0, 'fin': 0.5, 'claw': 1.2, 'gill': 0.4, 'root': 0.8,
+           'wood': 1.2, 'scales': 0.6, 'gland': 0.8, 'flagellum': 0.2}
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 5.0, 'eye': 6.0, 'armor': 0.4,
-          'leaf': 4.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0}
+          'leaf': 4.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0,
+          'wood': 0.1, 'scales': 0.4, 'gland': 6.0, 'flagellum': 4.0}
 
 
 @dataclass
@@ -82,7 +96,7 @@ def _scale(value, low, high):
     return low + value * (high - low)
 
 
-def _kind(value):
+def kind_of(value):
     return next(kind for limit, kind in KIND_LIMITS if value < limit)
 
 
@@ -110,7 +124,7 @@ def grow(dna):
         if hosts and is_nerve(values):
             continue
         g = dict(zip(FIELDS, values))
-        kind = _kind(g['kind']) if hosts else 'trunk'
+        kind = kind_of(g['kind']) if hosts else 'trunk'
         min_len, max_len, min_wid, max_wid = SIZES[kind]
         length = _scale(g['length'], min_len, max_len)
         width = _scale(g['width'], min_wid, max_wid)
@@ -218,16 +232,21 @@ def stats(parts):
     limbs = _push([(p, p.length) for p in by_kind['limb']])
     paddles = _push([(p, p.length * p.width / 5) for p in by_kind['fin']]
                     + [(p, p.length * 0.3) for p in by_kind['limb']])
+    # One is enough to push straight ahead, wherever it grows, but it does nothing on land.
+    paddles += LASH / (1 + (mass / LASH_MASS) ** 2) * sum(p.length for p in by_kind['flagellum'])
     claws = sum(p.length for p in by_kind['claw'])
     leaves, gills = area('leaf'), area('gill')
     drag = 10 + 2 * mass + LEAF_DRAG * leaves
 
-    # Gills work instead of lungs, not as well as them: the more a body has, the less
-    # air it can breathe. Leaves make their own oxygen, but only a real plant has enough.
-    gilled = gills / (gills + 0.1 * mass)
+    # Gills take the place of lungs: the more a body has, the less air it can breathe. An
+    # amphibian has a few and gets by in both, but never quite perfectly. Leaves make their own oxygen, but only a real plant has enough.
+    gilled = gills / (gills + GILL_HALF * mass)
     leaf_air = 0.2 * leaves / mass
     # Specks need neither lungs nor gills: enough oxygen soaks in through the skin.
-    skin = SKIN / max(mass, 1.0) ** 2
+    # Scales seal the skin, which keeps water in and oxygen out.
+    scales, wood = area('scales'), area('wood')
+    sealed = scales / (scales + SCALE_HALF * mass)
+    skin = SKIN / max(mass, 1.0) ** 2 * (1 - sealed)
 
     # Long narrow jaws suit flesh and short broad ones suit leaves.
     mouths = by_kind['mouth']
@@ -241,8 +260,8 @@ def stats(parts):
         'speed': limbs / drag,
         'swim': paddles / drag,
         'grip': claws / (claws + 15),
-        'breathe_air': min(1.0, 1.25 * (1 - gilled) + leaf_air + skin),
-        'breathe_water': min(1.0, 1.25 * gilled + leaf_air + skin),
+        'breathe_air': min(1.0, BREATH * (1 - gilled) + leaf_air + skin),
+        'breathe_water': min(1.0, BREATH * gilled + leaf_air + skin),
         'attack': sum(p.length for p in by_kind['spike']) / 10,
         'bite': area('mouth'),
         'digest_leaf': 0.1 + 0.6 * (1 - flesh_eater),
@@ -251,6 +270,12 @@ def stats(parts):
         'light': leaves,
         'leafiness': leaves / (leaves + mass),  # near 1 for plants, 0 for most animals
         'roots': area('root'),
+        'buried': (below := sum(p.mass for p in by_kind['root'])) / (below + BURIED_HALF * mass),
+        'height': wood / (wood + WOOD_HALF),
+        'woody': sum(p.mass for p in by_kind['wood']) / mass,
+        'scales': scales,
+        'sealed': sealed,
+        'poison': area('gland'),
         'tank': sum(p.mass for p in by_kind['trunk']) * WATER_STORE,
         'vision_range': max((eye_reach(e)[0] for e in eyes), default=0),
         'vision_angle': len(field_of_view(eyes)),

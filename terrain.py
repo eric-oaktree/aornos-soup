@@ -1,6 +1,7 @@
 """The ground: lakes, rocks, soil and weather, on a grid of small tiles.
 
-Depth, rock and rainfall are fixed when the world is made. Moisture and fertility change.
+Height, rock and rainfall are fixed when the world is made. Moisture and fertility change,
+and where there are tides, so does depth: the shore is covered and laid bare by turns.
 Storms wet the ground, more often where rainfall is high, and it dries out in between.
 Plants use fertility up and the rotting dead give it back, on land and in water; water
 also spreads it around. Left alone, each place slowly returns to its natural level.
@@ -20,6 +21,7 @@ STORM_CHANCE = 0.35     # chance of a new storm per update
 RENEWAL = 0.01          # share of the way back to its natural fertility a place goes per update
 MIXING = 0.2            # share of its fertility a water tile trades with its neighbors per update
 STORM_WETS = 0.12       # moisture a storm adds per update
+TIDE_EVERY = 500        # ticks from one high tide to the next, about three in a lifetime
 
 
 def _ranked(values):
@@ -46,9 +48,15 @@ def _smooth_field(rng, waves, finest):
 
 
 class Terrain:
-    def __init__(self, rng, plain=False, water=WATER_SHARE):
-        """`water` is the share under water. `plain` makes flat, damp, fertile land, for tests."""
+    def __init__(self, rng, plain=False, water=WATER_SHARE, tide=0.0):
+        """`water` is the share under water, and `tide` how much more or less at high and low tide.
+
+        `plain` makes flat, damp, fertile land, for tests.
+        """
         self.rng = rng
+        self.water, self.tide = water, 0.0 if plain else tide
+        self.updates = 0
+        self.sea = water    # height the water comes up to now
         self.plain = plain
         self.storms = []    # [x, y, radius, updates left]
         tiles = COLUMNS * ROWS
@@ -58,11 +66,10 @@ class Terrain:
             self.natural, self.waters = [1.0] * tiles, []
             self.moisture = self.seep = [1.0] * tiles
             return
-        height = _smooth_field(rng, 12, 4)
-        # Shores are shallow: depth rises gradually from the water's edge.
-        self.depth = [min(1.0, 1.6 * (water - h) / water) if h < water else 0.0 for h in height]
+        self.height = height = _smooth_field(rng, 12, 4)
+        self._flood()
         rough = _smooth_field(rng, 14, 5)
-        self.rock = [1.0 if r > 1 - ROCK_SHARE and not d else 0.0 for r, d in zip(rough, self.depth)]
+        self.rock = [1.0 if r > 1 - ROCK_SHARE and h >= water + tide else 0.0 for r, h in zip(rough, height)]
         soil = _smooth_field(rng, 8, 2)
         self.fertility = [f * 0.15 if r else f for f, r in zip(soil, self.rock)]
         self.natural = list(self.fertility)     # what each place returns to if left alone
@@ -84,6 +91,10 @@ class Terrain:
         return [row * COLUMNS + (column + 1) % COLUMNS, row * COLUMNS + (column - 1) % COLUMNS,
                 (row + 1) % ROWS * COLUMNS + column, (row - 1) % ROWS * COLUMNS + column]
 
+    def _flood(self):
+        """Work out how deep the water is. Shores are shallow: it deepens gradually from the edge."""
+        self.depth = [min(1.0, 1.6 * (self.sea - h) / self.water) if h < self.sea else 0.0 for h in self.height]
+
     def enrich(self, tile, amount):
         """Add fertility to a tile, or take it away."""
         self.fertility[tile] = min(1.0, max(0.0, self.fertility[tile] + amount))
@@ -101,9 +112,14 @@ class Terrain:
         if self.plain:
             return
         self._renew()
+        self.updates += 1
+        if self.tide:
+            self.sea = self.water + self.tide * math.sin(math.tau * self.updates * WEATHER_EVERY / TIDE_EVERY)
+            self._flood()
         rng = self.rng
-        self.moisture = [max(seep, wet * (DRYING - 0.05 if rock else DRYING))
-                         for seep, wet, rock in zip(self.seep, self.moisture, self.rock)]
+        # Ground the tide has left starts out soaked.
+        self.moisture = [1.0 if deep else max(seep, wet * (DRYING - 0.05 if rock else DRYING))
+                         for deep, seep, wet, rock in zip(self.depth, self.seep, self.moisture, self.rock)]
         if rng.random() < STORM_CHANCE:
             x, y = rng.uniform(0, WIDTH), rng.uniform(0, HEIGHT)
             if rng.random() < self.rainfall[self.tile(x, y)]:

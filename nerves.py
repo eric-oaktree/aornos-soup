@@ -1,0 +1,292 @@
+"""Nervous systems: a small neural network, part of it innate and the rest grown from DNA.
+
+Everything is born with one neuron, 'mood', which says whether things are getting better
+or worse, and one habit: carry on gently while they get better, and hurry and tumble about
+when they don't. That is how bacteria find food, and needs no idea of where the food is.
+It is no use to a creature that can't move.
+
+Two kinds of nerve gene build on that. A neuron gene adds a hidden neuron, with its own
+bias and activation, or retunes mood. A wire gene connects a sense or neuron to a neuron
+or action, with a weight, and adds to whatever is wired there already. So evolution can
+feed mood new senses, use it for new ends, or drown it out.
+
+Neurons sit in numbered slots and fire in order. A wire to a later slot acts at once,
+which is how layers form; a wire to the same or an earlier slot arrives on the next
+tick, which is how memory forms.
+
+`inherit` makes a child's DNA. On top of the usual mutations it plugs a new sense organ
+in, keeps most new wires to things the body has, and grows neurons inside wires.
+"""
+import math
+import random
+
+from body import is_nerve, kind_of
+from genome import FIELDS, MAX_GENES, join, mutability, mutate, split
+
+# Related senses sit side by side, because small mutations move to a neighbour.
+SENSES = (
+    'always',           # constantly 1, so a wire from it gives an action a bias
+    'noise',            # random, different every tick
+    'hunger',           # 0 full to 1 starving
+    'pain',             # health lost recently
+    'touch',            # 1 when touching a creature that isn't family
+    'taste',            # how well I could eat what I'm touching, 0 to 1
+    'still near',       # nearest stranger that hasn't moved lately: closeness, 0 to 1
+    'still side',       # and its direction: negative left, positive right, 0 ahead
+    'moving near',      # nearest moving stranger
+    'moving side',
+    'moving size',      # -1 much smaller than me, 1 much bigger
+    'family near',      # nearest creature of my own color
+    'family side',
+    'young near',       # my nearest young child: closeness, 0 to 1
+    'young side',
+    'young hungry',     # how hungry it is, 0 to 1
+    'young hurt',       # 1 if any of my young was just bitten
+    'attacker side',    # direction of whatever last bit me or my young
+    'parent near',      # my parent, while I am young
+    'parent side',
+    'smell',            # strength of scent, 0 to 1
+    'smell change',     # whether it is getting stronger or weaker
+    'choking',          # 0 breathing well to 1 not at all
+    'in water',         # depth here, 0 to 1
+    'deeper ahead',     # how much deeper the water is in front
+    'shallower ahead',  # how much shallower
+    'rock ahead',       # 1 if the ground in front is rock
+    'gaining',          # whether food or light is coming in faster than it was, -1 to 1
+)
+ACTIONS = ('turn', 'go', 'bite', 'bite family', 'feed young', 'defend', 'tumble')
+NEURONS = ('mood', *(f'neuron {i + 1}' for i in range(12)))
+SLOTS = len(NEURONS)
+SOURCES = SENSES + NEURONS
+TARGETS = ACTIONS + NEURONS
+_MOVES = tuple(ACTIONS.index(action) for action in ('turn', 'go', 'tumble'))
+_BITES = (ACTIONS.index('bite'), ACTIONS.index('bite family'))
+
+ACTIVATIONS = {
+    'smooth': math.tanh,
+    'ramp': lambda v: min(max(v, 0.0), 3.0),
+    'switch': lambda v: 1.0 if v > 0 else 0.0,
+}
+MAX_WEIGHT = 4.0
+MAX_BIAS = 2.0
+# What each sense organ feels. The other senses need no organ.
+FEELS = {
+    'eye': ('still near', 'still side', 'moving near', 'moving side', 'moving size', 'family near', 'family side'),
+    'antenna': ('smell', 'smell change'),
+    'mouth': ('touch', 'taste'),
+}
+SENSE_ORGANS = ('eye', 'antenna')       # these arrive plugged in; a mouth has its own reflex
+MOVERS = {'limb', 'fin', 'flagellum'}
+FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
+SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
+SPLIT_RATE = 0.015      # chance per offspring of a neuron growing in the middle of a wire
+# Chance per offspring of losing each nerve gene. It keeps nervous systems from growing
+# just because they can: with nothing selecting, DNA stays about as long as without splits.
+WITHER_RATE = 0.01
+
+NEURON_BELOW = 1 / 36   # the bottom third of the nerve range makes neurons, the rest wires
+
+INNATE_GO = 0.2         # how hard limbs work with nothing else wired to them, in a neutral mood
+REST = 0.6              # how much a good mood slows it down, and a bad one speeds it up
+FROM_GAIN, FROM_HARM = 3.0, 2.0     # how much doing better lifts mood, and pain lowers it
+RESTLESS = 0.1          # tumbling when mood is neither good nor bad
+INNATE = tuple((SOURCES.index(source), TARGETS.index(target), weight) for source, target, weight in (
+    ('gaining', 'mood', FROM_GAIN),
+    ('smell change', 'mood', 3.0),
+    ('pain', 'mood', -FROM_HARM),
+    ('choking', 'mood', -FROM_HARM),
+    ('always', 'go', INNATE_GO),
+    ('mood', 'go', -REST),
+    ('always', 'tumble', RESTLESS),
+    ('mood', 'tumble', -1.0),
+))
+
+_KIND, _ATTACH, _POSITION, _LENGTH, _WIDTH = (
+    FIELDS.index(f) for f in ('kind', 'attach', 'position', 'length', 'width'))
+
+
+def _choose(value, options):
+    return int(value * len(options))
+
+
+def _aim(index, options):
+    return (index + 0.5) / len(options)
+
+
+def neuron(name, bias=0.0, activation='smooth'):
+    """Build a neuron gene."""
+    values = [0.5] * len(FIELDS)
+    values[_KIND] = 0.014
+    values[_POSITION] = _aim(NEURONS.index(name), NEURONS)
+    values[_LENGTH] = bias / MAX_BIAS / 2 + 0.5
+    values[_WIDTH] = _aim(list(ACTIVATIONS).index(activation), ACTIVATIONS)
+    return values
+
+
+def wire(source, target, weight):
+    """Build a wire gene."""
+    values = [0.5] * len(FIELDS)
+    values[_KIND] = 0.055
+    values[_ATTACH] = _aim(SOURCES.index(source), SOURCES)
+    values[_POSITION] = _aim(TARGETS.index(target), TARGETS)
+    values[_LENGTH] = weight / MAX_WEIGHT / 2 + 0.5
+    return values
+
+
+def nerve_genes(dna):
+    """The first gene is always the root trunk, so it is never a nerve."""
+    return [g for g in split(dna)[1:] if is_nerve(g)]
+
+
+def _ends(g):
+    """(source, target) of a wire gene."""
+    return _choose(g[_ATTACH], SOURCES), _choose(g[_POSITION], TARGETS)
+
+
+def _is_wire(g):
+    return is_nerve(g) and g[_KIND] >= NEURON_BELOW
+
+
+def _slots(genes):
+    """The neurons there are, mood included."""
+    return {0} | {_choose(g[_POSITION], NEURONS) for g in genes[1:] if g[_KIND] < NEURON_BELOW}
+
+
+def _organs(genes):
+    return {kind_of(g[_KIND]) for g in genes[1:] if not is_nerve(g)}
+
+
+def inherit(dna, rng=random, rate=1.0):
+    """DNA for a child: mutated, with its nerves kept in step with its body."""
+    before, genes = split(dna), split(mutate(dna, rng, rate))
+    _plug_in(before, genes, rng)
+    _make_sense(before, genes, rng)
+    rate *= mutability(dna)
+    genes = [g for i, g in enumerate(genes) if not i or not is_nerve(g) or rng.random() >= WITHER_RATE * rate]
+    if rng.random() < SPLIT_RATE * rate:
+        _split_wire(genes, rng)
+    return join(genes)
+
+
+def _plug_in(before, genes, rng):
+    """Give the first eye or antenna a weak wire to moving or mood, for better or worse.
+
+    What it feels, what that does and which way are all chance, so nothing is born knowing
+    what an eye is for. The mouth is left out, as a wire there replaces its reflex.
+    """
+    had = _organs(before)
+    for organ in SENSE_ORGANS:
+        feels = [SOURCES.index(sense) for sense in FEELS[organ]]
+        if (organ in had or organ not in _organs(genes) or len(genes) >= MAX_GENES
+                or any(_is_wire(g) and _ends(g)[0] in feels for g in genes[1:])):
+            continue
+        target = rng.choice([*_MOVES, len(ACTIONS)] if _organs(genes) & MOVERS else [len(ACTIONS)])
+        new = wire(SOURCES[rng.choice(feels)], TARGETS[target], rng.uniform(-FIRST_WEIGHT, FIRST_WEIGHT))
+        at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == organ)
+        genes.insert(at + 1, new)       # next to the organ, so the two tend to be copied together
+
+
+def _make_sense(before, genes, rng):
+    """Replug most new wires that would join up with nothing in this body."""
+    old = {_ends(g) for g in before[1:] if _is_wire(g)}
+    fresh = [g for g in genes[1:] if _is_wire(g) and _ends(g) not in old]
+    if not fresh:
+        return
+    organs = _organs(genes)
+    neurons = _slots(genes)
+    useless = {sense for organ, senses in FEELS.items() if organ not in organs for sense in senses}
+    sources = [i for i, name in enumerate(SENSES) if name not in useless] + [len(SENSES) + n for n in neurons]
+    moves = _MOVES if organs & MOVERS else ()
+    # New wires can still land on the mouth by chance, but aren't sent there, as they replace its reflex.
+    targets = [*moves, *(len(ACTIONS) + n for n in neurons)]
+    dead = set(range(len(ACTIONS), len(TARGETS))) - set(targets)
+    if not moves:
+        dead |= set(_MOVES)
+    if 'mouth' not in organs:
+        dead |= set(_BITES)
+    for g in fresh:
+        source, target = _ends(g)
+        if (source not in sources or target in dead) and rng.random() < SENSIBLE:
+            if source not in sources:
+                g[_ATTACH] = _aim(rng.choice(sources), SOURCES)
+            if target in dead:
+                g[_POSITION] = _aim(rng.choice(targets), TARGETS)
+
+
+def _split_wire(genes, rng):
+    """Put a new neuron in the middle of a wire. It passes on nearly what the wire did, so little changes at first."""
+    neurons = _slots(genes)
+    free = [slot for slot in range(SLOTS) if slot not in neurons]
+    wires = [i for i, g in enumerate(genes) if i and _is_wire(g)
+             and all(end < 0 or end in neurons
+                     for end in (_ends(g)[0] - len(SENSES), _ends(g)[1] - len(ACTIONS)))]
+    if not free or not wires or len(genes) + 2 > MAX_GENES:
+        return
+    at = rng.choice(wires)
+    source, target = _ends(genes[at])
+    first, last = source - len(SENSES), target - len(ACTIONS)
+    # Between the two in firing order if there's room, so that the signal isn't held up.
+    prompt = [slot for slot in free if slot > first and (last < 0 or slot < last)]
+    name = NEURONS[rng.choice(prompt or free)]
+    onward = list(genes[at])
+    onward[_ATTACH] = _aim(SOURCES.index(name), SOURCES)
+    genes[at:at + 1] = [neuron(name), wire(SOURCES[source], name, 1.0), onward]
+
+
+class NervousSystem:
+    def __init__(self, dna, innate=True):
+        """Leave out the innate part to test what the genes do alone."""
+        genes = nerve_genes(dna)
+        self.cost = len(genes)
+        self.neurons = {0: (0.0, 'smooth')} if innate else {}   # slot -> (bias, activation name); a later gene replaces an earlier one
+        for g in genes:
+            if g[_KIND] < NEURON_BELOW:
+                self.neurons[_choose(g[_POSITION], NEURONS)] = (
+                    (g[_LENGTH] - 0.5) * 2 * MAX_BIAS, list(ACTIVATIONS)[_choose(g[_WIDTH], ACTIVATIONS)])
+
+        self.grown = []     # (source, target, weight) from genes, only those whose ends exist
+        for g in genes:
+            if g[_KIND] >= NEURON_BELOW:
+                source, target = _choose(g[_ATTACH], SOURCES), _choose(g[_POSITION], TARGETS)
+                if self._exists(source - len(SENSES)) and self._exists(target - len(ACTIONS)):
+                    self.grown.append((source, target, (g[_LENGTH] - 0.5) * 2 * MAX_WEIGHT))
+
+        self.wires = [*(INNATE if innate else ()), *self.grown]
+
+        # Everything needed to fire, in firing order: neurons by slot.
+        self._plan = [(slot, bias, ACTIVATIONS[name],
+                       [(s, w) for s, t, w in self.wires if t == slot + len(ACTIONS)])
+                      for slot, (bias, name) in sorted(self.neurons.items())]
+        self._outputs = [(s, t, w) for s, t, w in self.wires if t < len(ACTIONS)]
+        self.bites = any(t in _BITES for _, t, _ in self.grown)     # whether genes control the mouth
+        self.steers = any(t in _MOVES for _, t, _ in self.grown)    # and whether they move it
+        self.state = [0.0] * SLOTS
+
+    def _exists(self, slot):
+        return slot < 0 or slot in self.neurons
+
+    @staticmethod
+    def reflex(gaining, pain, choking):
+        """(go, tumble) as `think` would have them with only the innate wiring, and nothing smelled."""
+        mood = math.tanh(FROM_GAIN * gaining - FROM_HARM * (pain + choking))
+        return NervousSystem.innate_go(mood), min(max(RESTLESS - mood, 0.0), 1.0)
+
+    @staticmethod
+    def innate_go(mood):
+        return min(max(INNATE_GO - REST * mood, 0.0), 1.0)
+
+    def think(self, senses):
+        """Turn senses (in SENSES order) into actions (in ACTIONS order).
+
+        Turn is -1 to 1, and go and tumble are 0 to 1. The rest are yes or no, and no without a wire.
+        """
+        values = senses + self.state
+        for slot, bias, activation, inputs in self._plan:
+            values[len(SENSES) + slot] = activation(bias + sum(values[s] * w for s, w in inputs))
+        self.state = values[len(SENSES):]
+        totals = [0.0] * len(ACTIONS)
+        for source, target, weight in self._outputs:
+            totals[target] += values[source] * weight
+        turn, go, *choices, tumble = totals
+        return (math.tanh(turn), min(max(go, 0.0), 1.0), *(choice > 0 for choice in choices),
+                min(max(tumble, 0.0), 1.0))
