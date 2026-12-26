@@ -11,11 +11,16 @@ from dataclasses import dataclass
 
 from genome import FIELDS, split
 
-KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf')
+KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna')
 STRUCTURAL = ('trunk', 'limb')  # the kinds other parts can grow from
 MAX_PARTS = 120
-LEAF_FROM = 11 / 12  # leaves take the top half of armor's share of the 'kind' value
+# The 'kind' value is split into six equal shares. Later additions took part of one:
+NERVE_BELOW = 1 / 12    # lower half of trunk: wiring for the brain, not a body part
+ANTENNA_FROM = 0.78     # top of eye
+LEAF_FROM = 11 / 12     # upper half of armor
 MAX_REPEAT = 5
+HUE_BINS = 12
+LEAF_SCENT = 0.3
 MAX_STEPS_BACK = 4
 
 # (min length, max length, min width, max width)
@@ -27,12 +32,13 @@ SIZES = {
     'eye': (3, 9, 3, 9),
     'armor': (8, 24, 3, 9),
     'leaf': (10, 32, 6, 18),
+    'antenna': (8, 30, 1, 4),
 }
 DENSITY = {'trunk': 1.0, 'limb': 1.0, 'spike': 1.2, 'mouth': 1.0, 'eye': 1.0, 'armor': 2.5,
-           'leaf': 0.2}
+           'leaf': 0.2, 'antenna': 1.0}
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 1.5, 'eye': 6.0, 'armor': 0.4,
-          'leaf': 1.0}
+          'leaf': 1.0, 'antenna': 6.0}
 
 
 @dataclass
@@ -64,10 +70,15 @@ def _scale(value, low, high):
     return low + value * (high - low)
 
 
+def is_nerve(gene_values):
+    return gene_values[0] < NERVE_BELOW
+
+
 def _kind(value):
     if value >= LEAF_FROM:
         return 'leaf'
-    return KINDS[int(value * 6)]
+    kind = KINDS[int(value * 6)]
+    return 'antenna' if kind == 'eye' and value >= ANTENNA_FROM else kind
 
 
 def _repeats(value):
@@ -91,6 +102,8 @@ def grow(dna):
     hosts = []  # one entry per structural gene: the parts it made
 
     for index, values in enumerate(split(dna)):
+        if hosts and is_nerve(values):
+            continue
         g = dict(zip(FIELDS, values))
         kind = _kind(g['kind']) if hosts else 'trunk'
         min_len, max_len, min_wid, max_wid = SIZES[kind]
@@ -134,12 +147,49 @@ def body_plan(parts):
     return tuple(counts[kind] for kind in KINDS)
 
 
+def eye_reach(eye):
+    """(range, half-width of view in degrees), both set by the eye's shape and size.
+
+    A long narrow eye sees far in a thin cone and a short wide one sees nearby all
+    around. The same light is spread over the view, so only a bigger eye gets both.
+    """
+    half = 15 + 270 * (eye.width / (eye.width + eye.length) - 0.25)
+    return 110 * math.sqrt(eye.width * eye.length / half), half
+
+
+def color_match(a, b):
+    """1 for the same hue, falling to 0 for the opposite one."""
+    return (1 + math.cos((a - b) * math.tau)) / 2
+
+
+def sight_table(parts):
+    """How far each color can be seen in each direction.
+
+    table[color][degree] with HUE_BINS colors and degrees relative to forward. Each
+    eye sees best at its own hue. None if there are no eyes.
+    """
+    eyes = [p for p in parts if p.kind == 'eye']
+    if not eyes:
+        return None
+    table = [[0.0] * 360 for _ in range(HUE_BINS)]
+    for eye in eyes:
+        reach, half = eye_reach(eye)
+        facing = round(math.degrees(eye.angle))
+        degrees = [(facing + offset) % 360 for offset in range(-round(half), round(half))]
+        for color, row in enumerate(table):
+            seen = reach * (0.3 + 0.7 * color_match(eye.hue, (color + 0.5) / HUE_BINS))
+            for d in degrees:
+                if seen > row[d]:
+                    row[d] = seen
+    return table
+
+
 def field_of_view(parts):
     """The set of whole degrees, relative to forward, that any eye can see."""
     seen = set()
     for eye in (p for p in parts if p.kind == 'eye'):
         facing = round(math.degrees(eye.angle))
-        half = round(20 + eye.width * 5)
+        half = round(eye_reach(eye)[1])
         seen.update((facing + offset) % 360 for offset in range(-half, half))
     return seen
 
@@ -164,7 +214,12 @@ def stats(parts):
         'bite': sum(p.length * p.width for p in by_kind['mouth']) / 50,
         'armor': sum(p.length * p.width for p in by_kind['armor']) / 50,
         'light': sum(p.length * p.width for p in by_kind['leaf']) / 50,
-        'vision_range': max((e.width * 12 for e in eyes), default=0),
+        'vision_range': max((eye_reach(e)[0] for e in eyes), default=0),
         'vision_angle': len(field_of_view(eyes)),
+        # An antenna's length sets how far it smells and its width how strongly. Its
+        # color sets what it smells: green for leaves, purple for flesh.
+        'smell_range': max((a.length * 6 for a in by_kind['antenna']), default=0),
+        'smell_leaf': sum(a.width * color_match(a.hue, LEAF_SCENT) for a in by_kind['antenna']),
+        'smell_flesh': sum(a.width * (1 - color_match(a.hue, LEAF_SCENT)) for a in by_kind['antenna']),
         'upkeep': sum(p.mass * UPKEEP[p.kind] for p in parts) / 10,
     }

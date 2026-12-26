@@ -21,7 +21,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from body import KINDS, body_plan, grow, stats
-from creatures import ANCESTOR, SCALE, bounds
+from brain import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, Brain
+from creatures import ANCESTOR, SCALE, bounds, with_instinct
 from genome import GENE_SIZE, MAX_GENES, mutate, random_dna, split
 from world import World
 
@@ -29,7 +30,7 @@ LITTER = 15
 RELEASED = 12       # copies added when a bred creature is released
 MAX_TICKS = 100     # most ticks one request may run
 DRIFT_STEPS = 24
-DRAW_ORDER = ('leaf', 'limb', 'spike', 'trunk', 'armor', 'mouth', 'eye')
+DRAW_ORDER = ('leaf', 'limb', 'spike', 'trunk', 'armor', 'antenna', 'mouth', 'eye')
 
 STYLE = """
 :root { color-scheme: light dark; --bg:#f5f4ef; --card:#fff; --ink:#23241f; --dim:#6b6c64; --line:#dcdad0; --go:#2f6f4f }
@@ -48,6 +49,12 @@ a.card:hover, a.card:focus-visible { border-color:var(--go); outline:1px solid v
 .card svg { display:block; width:100%; height:auto; aspect-ratio:1 }
 button { font:inherit; margin-top:10px; padding:4px 10px }
 .note { color:var(--dim); font-size:12px } .new { color:var(--go); font-weight:600 }
+h3 { font-size:14px; margin:10px 0 2px }
+.card svg.brain, #picked svg.brain { width:100%; height:auto; aspect-ratio:auto }
+.brain text { font-size:10px; fill:var(--ink) }
+.brain .neuron { fill:var(--card); stroke:var(--ink); stroke-width:1.5 }
+.plus { stroke:#257de0; background:#257de0 } .minus { stroke:#f47230; background:#f47230 }
+.key { display:inline-block; width:14px; height:3px; vertical-align:middle }
 table { width:100%; border-collapse:collapse; margin-top:8px }
 td { border-top:1px solid var(--line); padding:3px 0 } td:last-child { text-align:right; font-variant-numeric:tabular-nums }
 """
@@ -87,10 +94,16 @@ def _shape(part):
             f'L{tx + s * nx * .7:.1f} {ty + s * ny * .7:.1f}Z" fill="#c4473a" stroke="#6e1f18" stroke-width=".6"/>'
             for s in (1, -1))
     if part.kind == 'eye':
-        r = part.width / 2
+        # Drawn in its real shape, with the iris in the color it sees best.
+        r, turn = part.width / 2, math.degrees(part.angle)
         px, py = x + math.cos(part.angle) * r * .35, y + math.sin(part.angle) * r * .35
-        return (f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:.1f}" fill="#fff" stroke="#222" stroke-width=".7"/>'
-                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .5:.1f}" fill="#111"/>')
+        return (f'<ellipse cx="{x:.1f}" cy="{y:.1f}" rx="{part.length / 2:.1f}" ry="{r:.1f}" '
+                f'transform="rotate({turn:.0f} {x:.1f} {y:.1f})" fill="#fff" stroke="#222" stroke-width=".7"/>'
+                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .62:.1f}" fill="{fill}"/>'
+                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .32:.1f}" fill="#111"/>')
+    if part.kind == 'antenna':
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
+                f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')
     if part.kind == 'leaf':
         mx, my = part.along(0.45)
         return (f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 2:.1f} {my + ny * 2:.1f} {tx:.1f} {ty:.1f}'
@@ -120,6 +133,60 @@ def describe(plan):
     return ', '.join(f'{n} {kind}' for n, kind in zip(plan, KINDS) if n) or 'nothing'
 
 
+def network(brain):
+    """Draw the brain: senses in use on the left, neurons in the middle, actions on the right."""
+    used = sorted({s for s, _, _ in brain.wires if s < len(SENSES)})
+    slots = sorted(brain.neurons)
+    rows = max(len(used), len(ACTIONS), len(slots))
+    height = rows * 18 + 8
+
+    def column(count, row):
+        return height * (row + 0.5) / count
+
+    start = {s: (84, column(len(used), i)) for i, s in enumerate(used)}
+    end = {t: (222, column(len(ACTIONS), t)) for t in range(len(ACTIONS))}
+    for i, slot in enumerate(slots):
+        # Later neurons sit further right, so forward wires read left to right.
+        spot = 115 + 75 * (i + 0.5) / len(slots), column(len(slots), i)
+        start[len(SENSES) + slot] = end[len(ACTIONS) + slot] = spot
+
+    shapes = []
+    for s, t, w in brain.wires:
+        (x1, y1), (x2, y2) = start[s], end[t]
+        look = f'class="{"plus" if w > 0 else "minus"}" stroke-width="{0.5 + abs(w) * 0.6:.1f}"'
+        if s >= len(SENSES) and t - len(ACTIONS) == s - len(SENSES):
+            shapes.append(f'<circle cx="{x1:.0f}" cy="{y1 - 8:.0f}" r="6" fill="none" {look}/>')
+        else:
+            shapes.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" {look}/>')
+    for s in used:
+        shapes.append(f'<text x="80" y="{start[s][1] + 3:.0f}" text-anchor="end">{SENSES[s]}</text>')
+    for t, name in enumerate(ACTIONS):
+        shapes.append(f'<text x="226" y="{end[t][1] + 3:.0f}">{name}</text>')
+    for slot in slots:
+        x, y = start[len(SENSES) + slot]
+        bias, activation = brain.neurons[slot]
+        shapes.append(f'<circle cx="{x:.0f}" cy="{y:.0f}" r="5" class="neuron">'
+                      f'<title>{NEURONS[slot]}: {activation}, bias {bias:+.1f}</title></circle>')
+    return (f'<svg class="brain" viewBox="0 0 285 {height}" role="img" '
+            f'aria-label="Brain wiring, listed in full below">{"".join(shapes)}</svg>')
+
+
+def wiring(dna):
+    """The brain as a picture, with every number in a list folded away underneath."""
+    brain = Brain(dna)
+    if not brain.wires:
+        return '<h3>Brain</h3><div class="note">No wiring, so it never acts.</div>'
+    lines = [f'{NEURONS[slot]}: {activation}, bias {bias:+.1f}'
+             for slot, (bias, activation) in sorted(brain.neurons.items())]
+    lines += [f'{SOURCES[s]} → {TARGETS[t]} {w:+.1f}'
+              for s, t, w in sorted(brain.wires, key=lambda wire: -abs(wire[2]))]
+    neurons = f'{len(brain.neurons)} neuron{"" if len(brain.neurons) == 1 else "s"}'
+    return (f'<h3>Brain: {neurons}, {len(brain.wires)} wires</h3>{network(brain)}'
+            f'<div class="note"><span class="key plus"></span> encourages '
+            f'<span class="key minus"></span> discourages</div>'
+            f'<details><summary>Every number</summary><div class="note">{"<br>".join(lines)}</div></details>')
+
+
 def card(dna, previous_plan, title=''):
     parts = grow(dna)
     plan = body_plan(parts)
@@ -147,7 +214,7 @@ def breed_page(dna, rng=random):
     litter = ''.join(card(mutate(dna, rng), plan) for _ in range(LITTER))
     return page('Pick the next parent', _links(encode(dna)),
                 f'<main><div class="card">{svg(parts)}<strong>Parent</strong>'
-                f'<div class="note">{len(split(dna))} genes: {describe(plan)}</div><table>{rows}</table>'
+                f'<div class="note">{len(split(dna))} genes: {describe(plan)}</div><table>{rows}</table>{wiring(dna)}'
                 f'<form method="post" action="/world/release?dna={encode(dna)}">'
                 f'<button>Release {RELEASED} into the world</button></form></div>'
                 f'<div class="grid">{litter}</div></main>')
@@ -179,6 +246,7 @@ class Simulation:
             self.world = World()
 
     def release(self, dna):
+        dna = with_instinct(dna)
         with self.lock:
             for _ in range(RELEASED):
                 self.world.add(dna)
@@ -207,11 +275,11 @@ class Simulation:
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%')]
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
-                      for name in ('mass', 'speed', 'attack', 'bite', 'armor', 'light', 'vision_range')]
+                      for name in ('mass', 'speed', 'attack', 'bite', 'armor', 'light', 'vision_range', 'vision_angle', 'smell_range')]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
             return {'html': f'{svg(c.parts)}<h2>{c.role.capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
-                            f'<table>{rows}</table><a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
+                            f'<table>{rows}</table>{wiring(c.dna)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
 
 
 class Handler(BaseHTTPRequestHandler):

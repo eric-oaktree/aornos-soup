@@ -23,6 +23,13 @@ aside { display:grid; gap:10px }
 #picked svg { display:block; width:140px; aspect-ratio:1; margin:auto }
 table { width:100%; border-collapse:collapse } td { border-top:1px solid var(--line); padding:2px 0 }
 td:last-child { text-align:right; font-variant-numeric:tabular-nums }
+.note { color:var(--dim); font-size:12px }
+h3 { font-size:14px; margin:10px 0 2px }
+.card svg.brain, #picked svg.brain { width:100%; height:auto; aspect-ratio:auto }
+.brain text { font-size:10px; fill:var(--ink) }
+.brain .neuron { fill:var(--card); stroke:var(--ink); stroke-width:1.5 }
+.plus { stroke:#257de0; background:#257de0 } .minus { stroke:#f47230; background:#f47230 }
+.key { display:inline-block; width:14px; height:3px; vertical-align:middle }
 #problem { color:#ec4647 }
 </style>
 <header>
@@ -144,7 +151,11 @@ async function inspect(id) {
   const c = await ask(`/world/creature?id=${id}`)
   if (picked !== id) return
   // The HTML is built by the server from numbers only.
+  const open = el('picked').querySelector('details')?.open
   el('picked').innerHTML = c.html
+  // The panel refreshes every second; don't fold the list away while it's being read.
+  const details = el('picked').querySelector('details')
+  if (details && open) details.open = true
 }
 
 canvas.addEventListener('click', e => {

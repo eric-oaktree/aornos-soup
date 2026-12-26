@@ -70,27 +70,27 @@ def _pick_run(genes, rng):
     return start, start + size
 
 
-def mutate(dna, rng=random):
-    """Return a mutated copy. The parent's DNA is not changed."""
+def mutate(dna, rng=random, rate=1.0):
+    """Return a mutated copy; `rate` scales every chance. The parent's DNA is not changed."""
     genes = split(dna)
 
-    if genes and rng.random() < STRUCTURAL_RATES['duplicate']:
+    if genes and rng.random() < STRUCTURAL_RATES['duplicate'] * rate:
         start, end = _pick_run(genes, rng)
         genes[end:end] = [list(g) for g in genes[start:end]]
-    if len(genes) > 1 and rng.random() < STRUCTURAL_RATES['delete']:
+    if len(genes) > 1 and rng.random() < STRUCTURAL_RATES['delete'] * rate:
         start, end = _pick_run(genes, rng)
         del genes[start:end]
         genes = genes or split(dna)[:1]  # never delete everything
-    if len(genes) > 1 and rng.random() < STRUCTURAL_RATES['move']:
+    if len(genes) > 1 and rng.random() < STRUCTURAL_RATES['move'] * rate:
         moved = genes.pop(rng.randrange(len(genes)))
         genes.insert(rng.randrange(len(genes) + 1), moved)
-    if rng.random() < STRUCTURAL_RATES['insert']:
+    if rng.random() < STRUCTURAL_RATES['insert'] * rate:
         genes.insert(rng.randrange(len(genes) + 1), random_dna(rng, 1))
     del genes[MAX_GENES:]
 
     for g in genes:
         for slot in range(GENE_SIZE):
-            roll = rng.random()
+            roll = rng.random() / rate
             if roll < RESET_RATE:
                 g[slot] = rng.random()
             elif roll < RESET_RATE + POINT_RATE:

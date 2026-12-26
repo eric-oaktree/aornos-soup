@@ -12,28 +12,31 @@ from collections import defaultdict
 
 from body import body_plan
 from creatures import ANCESTOR, PLANT, Creature
-from genome import mutate
+from genome import FIELDS, mutate
 
 WIDTH, HEIGHT = 1000, 700
 CELL = 50               # size of a grid square; also the patch plants compete for light in
-LIGHT = 0.70            # energy reaching each grid square per tick
+LIGHT = 0.60            # energy reaching each grid square per tick
 LEAF_HALF = 8.0         # leaf area that catches half the light in a square
-DIGESTION = 0.4         # share of eaten energy that is kept
+DIGESTION = 0.6         # share of eaten energy that is kept
+MUTATION_RATE = 0.3     # compared with the breeder; too high and good DNA decays faster than it spreads
 LIFESPAN = 1500         # average, in ticks
-MAX_POPULATION = 1500   # keeps the simulation responsive
+MAX_POPULATION = 2000   # keeps the simulation responsive
 HEAL_RATE = 0.01        # share of full health regained per tick
 BREED_AT = 1.8          # energy needed to try breeding, in multiples of build cost
 CHILD_ENERGY = 0.6      # what a newborn starts with, in multiples of its build cost
 BREED_WAIT = 25         # ticks between attempts
 SCATTER = 70            # how far from its parent a newborn can land
-REACH = 0.5             # a mouth can bite across a gap this small
+REACH = 0.5             # creatures this close count as touching
+MAX_TURN = 60           # degrees per tick
+SMELL_HALF = 60.0       # amount of scent that smells half as strong as possible
 SAMPLE_EVERY = 20       # ticks between population samples
 MAX_SAMPLES = 300
 ROLES = ('plant', 'grazer', 'hunter')
 
 
 class World:
-    def __init__(self, seed=None, plants=150, animals=30):
+    def __init__(self, seed=None, plants=150, animals=40):
         self.rng = random.Random(seed)
         self.tick = 0
         self.creatures = []
@@ -41,7 +44,10 @@ class World:
         for _ in range(plants):
             self.add(PLANT, role='plant')
         for _ in range(animals):
-            self.add(ANCESTOR, role='grazer')
+            # Varied colors, so there are several families from the start.
+            dna = list(ANCESTOR)
+            dna[FIELDS.index('hue')] = self.rng.random()
+            self.add(dna, role='grazer')
         self._sample()
 
     def add(self, dna, role='new'):
@@ -83,7 +89,7 @@ class World:
             c.age += 1
             c.energy -= c.upkeep
             self._heal(c)
-            if c.vitals['speed'] or c.vitals['bite']:
+            if c.can_act:
                 self._act(c, grid)
             room = len(self.creatures) + len(newborns) < MAX_POPULATION
             if room and c.alive and c.age >= c.next_breeding and c.energy > c.build_cost * BREED_AT:
@@ -113,30 +119,31 @@ class World:
             c.energy -= healed / full * c.build_cost
 
     def _act(self, c, grid):
-        """Instinct, the same for every creature: flee, else eat, else chase, else wander."""
-        threat, prey = self._look(c, grid)
-        if threat:
-            c.move(threat[1] + 180, c.vitals['speed'])
-        elif prey:
-            distance, direction, target = prey
-            gap = distance - c.radius - target.radius
-            if gap > REACH:
-                c.move(direction, gap)
-            else:
-                source = 'animals' if target.role in ('grazer', 'hunter') else 'plants'
-                c.facing = direction % 360
-                c.gain(c.bite(target) * DIGESTION, source)
-        else:
-            c.move(c.facing + self.rng.gauss(0, 12), c.vitals['speed'] * 0.6)
+        """Sense, think, then do what the brain says."""
+        senses, touching, family = self._sense(c, grid)
+        turn, go, wants_bite, wants_family = c.brain.think(senses)
+        c.move(c.facing + turn * MAX_TURN, go * c.vitals['speed'])
+        c.moving = go * c.vitals['speed'] > 0.05
         c.x %= WIDTH    # the edges wrap around
         c.y %= HEIGHT
 
-    def _look(self, c, grid):
-        """The nearest threat and the nearest worthwhile prey, as (distance, direction, creature)."""
-        threat = prey = None
-        threat_gap = prey_gap = math.inf    # squared distances, which are cheaper to compare
-        sight = c.vitals['vision_range']
-        reach = int(max(sight, CELL) // CELL) + 1
+        target = touching if wants_bite and touching else family if wants_family else None
+        if target and c.vitals['bite']:
+            source = 'animals' if target.role in ('grazer', 'hunter') else 'plants'
+            c.gain(c.bite(target) * DIGESTION, source)
+
+    def _sense(self, c, grid):
+        """Return (senses for the brain, touched stranger or None, touched family or None)."""
+        vitals = c.vitals
+        smell_range = vitals['smell_range']
+        widest = max(vitals['vision_range'], smell_range, c.radius * 2)
+        # Nearest of each sort, as squared distance (cheap to compare), direction, creature.
+        still = moving = family = (math.inf, 0.0, None)
+        touched = touched_family = None
+        touched_gap = touched_family_gap = math.inf
+        scent = 0.0
+
+        reach = int(max(widest, CELL) // CELL) + 1
         columns, rows = WIDTH // CELL, HEIGHT // CELL
         cx, cy = int(c.x // CELL), int(c.y // CELL)
         for gx in range(cx - reach, cx + reach + 1):
@@ -146,31 +153,62 @@ class World:
                     dx = (other.x - c.x + WIDTH / 2) % WIDTH - WIDTH / 2
                     dy = (other.y - c.y + HEIGHT / 2) % HEIGHT - HEIGHT / 2
                     gap = dx * dx + dy * dy
-                    if gap >= prey_gap and (gap >= threat_gap or not other.vitals['bite']):
-                        continue    # something nearer is already known; no mouth means no threat
-                    if gap > max(sight, c.radius + other.radius) ** 2:
+                    contact = c.radius + other.radius + REACH
+                    if (gap > widest * widest and gap > contact * contact) or other is c or not other.alive:
                         continue
-                    if other is c or not other.alive or c.looks_like(other):
+                    kin = c.looks_like(other)
+                    if gap <= contact * contact:
+                        if kin:
+                            if gap < touched_family_gap:
+                                touched_family, touched_family_gap = other, gap
+                        elif gap < touched_gap:
+                            touched, touched_gap = other, gap
+                    if gap < smell_range * smell_range:
+                        kind = 'smell_leaf' if other.vitals['light'] else 'smell_flesh'
+                        scent += vitals[kind] * other.vitals['mass'] * (1 - math.sqrt(gap) / smell_range)
+                    if c.sight is None:
                         continue
-                    distance = math.sqrt(gap)
+                    nearest = family if kin else moving if other.moving else still
+                    if gap >= nearest[0]:
+                        continue
                     direction = math.degrees(math.atan2(dy, dx))
-                    touching = distance <= c.radius + other.radius
-                    if not touching and not c.can_see(direction, distance):
+                    if not c.can_see(other.color, direction, math.sqrt(gap)):
                         continue
-                    mine = c.bite_damage(other) / other.health
-                    theirs = other.bite_damage(c) / c.health
-                    if theirs > mine:
-                        if gap < threat_gap:
-                            threat, threat_gap = (distance, direction, other), gap
-                    elif mine and gap < prey_gap:
-                        prey, prey_gap = (distance, direction, other), gap
-        return threat, prey
+                    found = gap, direction, other
+                    if kin:
+                        family = found
+                    elif other.moving:
+                        moving = found
+                    else:
+                        still = found
+
+        def near_and_side(found):
+            gap, direction, other = found
+            if other is None:
+                return 0.0, 0.0
+            side = (direction - c.facing + 180) % 360 - 180
+            return max(0.0, 1 - math.sqrt(gap) / vitals['vision_range']), side / 180
+
+        smell = scent / (scent + SMELL_HALF)
+        smell_change = max(-1.0, min(1.0, (smell - c.last_smell) * 20))
+        c.last_smell = smell
+        pain = max(0.0, c.last_health - c.health) / vitals['health']
+        c.last_health = c.health
+        size = 0.0
+        if moving[2]:
+            theirs = moving[2].vitals['mass']
+            size = (theirs - vitals['mass']) / (theirs + vitals['mass'])
+        senses = [1.0, self.rng.gauss(0, 1), max(0.0, 1 - c.energy / (c.build_cost * BREED_AT)),
+                  min(1.0, pain * 10), 1.0 if touched else 0.0,
+                  *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
+                  smell, smell_change]
+        return senses, touched, touched_family
 
     def _breed(self, parent):
         parent.next_breeding = parent.age + BREED_WAIT
         rng = self.rng
         angle, distance = rng.uniform(0, math.tau), rng.uniform(parent.radius, SCATTER)
-        child = Creature(mutate(parent.dna, rng),
+        child = Creature(mutate(parent.dna, rng, MUTATION_RATE),
                          (parent.x + math.cos(angle) * distance) % WIDTH,
                          (parent.y + math.sin(angle) * distance) % HEIGHT,
                          rng.uniform(0, 360), generation=parent.generation + 1, role=parent.role)
