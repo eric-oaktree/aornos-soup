@@ -1,6 +1,6 @@
 <img src="static/logo.svg" width="120" alt="An owl-eyed soup pot with the first cell swimming out of it">
 
-# Aornos Soup Kitchen
+# Aornos Soup
 
 An artificial life simulation you watch in your browser. It starts with a few specks drifting in the sea, living on
 free soup. Leave it running and their descendants may grow leaves, mouths, eyes and nerves, hunt each other,
