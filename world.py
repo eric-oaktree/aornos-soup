@@ -4,13 +4,14 @@ Life starts as leafy specks in the water. There is no fitness score. A creature'
 energy to copy itself before it starves, is eaten, or grows old.
 
     uv run world.py --ticks 5000 --seed 1     run without a display and print counts
-    uv run world.py --ticks 50000 --save      keep the run in the museum, to read with chronicle.py
+    uv run world.py --ticks 50000 --save      keep the world, and its run in the museum
     uv run world.py --classic                 start with ready-made plants, animals and hunters instead
 """
 import argparse
 import math
 import random
-import time
+import signal
+from dataclasses import replace
 from collections import defaultdict
 
 import museum
@@ -19,9 +20,11 @@ from chronicle import EVERY
 from creatures import (ABSORB, ANCESTOR, FIRST_LEAF, FISH, HUNTER, LOUDEST, MOVE_COST, PLANT, SCATTER, SOAKER, VOICE_COST,
                        WATER_PLANT, WAYS, Creature, Remains)
 from genome import FIELDS, GENE_SIZE
+from mating import chance, likeness, mix
 from metabolism import metabolism
 from museum import Line, Museum
 from nerves import inherit
+from settings import RANGES, Settings
 from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
 
 CELL = 50               # size of a grid square; also the patch plants compete for light in
@@ -53,6 +56,10 @@ WAKE_AT = 0.8           # and this much energy wakes it early
 SPELL = 120             # ticks it stays dormant before looking about again
 WATCH = 40              # ticks it looks about for
 BREED_WAIT = 25         # ticks between attempts
+MATE_RANGE = 60         # how near two creatures have to be to breed together
+MATE_RESERVE = 0.6      # energy each must have left afterwards, in multiples of its build cost
+SUITORS = 5             # most of those near enough that one looks into
+LONE_COST = 1.25        # what a child costs a parent on its own, compared with what two would split
 SEED_COST = 0.1         # extra energy to throw seeds the typical distance, as a share of the child's price
 DRIFT = 0.4             # how far water carries a weightless creature per tick
 DRIFT_MASS = 2.0        # mass that halves it
@@ -95,9 +102,7 @@ ORIGINS = ((SOAKER + metabolism(), 150, False),)     # ordinary in every way, bu
 FIND_LIGHT = 1 / 1600   # chance per birth of the first leaf, while nothing in an origins world lives on light.
                         # Plain mutation gets there too, but can take 40,000 ticks. Once the light is
                         # taken there are no more such gifts, so eaters are left to be eaters
-ORIGINS_VENTS = 8       # places broth wells up
-ORIGINS_WATER = 0.8     # share of the origins world under water
-ORIGINS_TIDE = 0.04     # how much more or less of it is under water at high and low tide
+NIGHT_SIGHT = 0.35      # how far eyes see at midnight, compared with noon
 LAND_LIGHT = 1.5        # how much brighter origins land is than its water, which dims light even near
                         # the top. Plants there still have to find water
 ORIGINS_LIGHT = 0.4     # its light, compared with LIGHT. Specks need so little that in full light
@@ -105,20 +110,29 @@ ORIGINS_LIGHT = 0.4     # its light, compared with LIGHT. Specks need so little 
 
 
 class World:
-    def __init__(self, seed=None, founders=None, plain=False, origins=True):
+    def __init__(self, seed=None, founders=None, plain=False, origins=True, settings=None):
         """`origins` starts from SOAKER alone, which lives on food dissolved in the water, until
         one of its descendants finds how to live on light. It has what the first steps toward
         animals need: water moves things about, tides bare the shore, land is bright, and
         mouths feed without nerves to work them.
         Without it a world starts with ready-made plants and animals, which is handy for tests.
+        `settings` says all this and more, and replaces `seed` and `origins`. Only origins worlds have seasons and nights.
         """
-        self.origins = origins
+        if settings is None:
+            settings = Settings.make({'seed': seed, 'start': 'origins' if origins else 'classic'})
+        seed, origins = settings.seed, settings.start == 'origins'
+        if plain or not origins:
+            settings = replace(settings, seasons=0.0, nights=0.0)
+        self.settings = settings
+        self.prepare()
         if founders is None:
             founders = ORIGINS if origins else FOUNDERS
         self.rng = random.Random(seed)
-        self.terrain = Terrain(self.rng, plain, ORIGINS_WATER, ORIGINS_TIDE, ORIGINS_VENTS) if origins else Terrain(self.rng, plain)
-        self.light = LIGHT * ORIGINS_LIGHT if origins else LIGHT
+        self.terrain = (
+            Terrain(self.rng, plain, settings.water, settings.tide, settings.vents) if origins else Terrain(self.rng, plain))
         self.tick = 0
+        self.births = self.paired = 0   # how many there have been, and how many of them had two parents
+        self.turn()
         self.creatures = []
         self.remains = []
         self.museum = Museum(random.Random(seed))   # its own dice, so fossils don't change history
@@ -203,10 +217,24 @@ class World:
         self.history.append([self.tick, *self.counts().values(), in_water])
         del self.history[:-MAX_SAMPLES]
 
+    def prepare(self):
+        """Set what follows from the settings alone, for a new world or a loaded one."""
+        self.origins = self.settings.start == 'origins'
+        self.usual_light = LIGHT * self.settings.light * (ORIGINS_LIGHT if self.origins else 1)
+
+    def turn(self):
+        """Set the light for the time of day and year. It averages out to the usual."""
+        nights = self.settings.nights
+        self.daylight = self.terrain.daylight(self.tick, nights)
+        self.sight = 1 - (1 - NIGHT_SIGHT) * (1 - self.daylight)
+        self.light = (self.usual_light * self.daylight / (1 - nights / 2)
+                      * self.terrain.season(self.tick, self.settings.seasons))
+
     # --- one tick ---
 
     def step(self):
         self.tick += 1
+        self.turn()
         grid = defaultdict(list)
         for c in self.creatures:
             grid[int(c.x // CELL), int(c.y // CELL)].append(c)
@@ -235,6 +263,10 @@ class World:
             if self.origins and not c.is_plant:
                 self._dry(c)
             self._heal(c)
+            if not c.dormant:
+                c.grow_up()
+            if c.parents and c.age >= YOUNG_UNTIL:
+                c.leave_home()
             if self.origins:
                 self._drift(c)
                 self._soak(c)
@@ -246,10 +278,12 @@ class World:
             if self.origins and c.vitals['bite'] and not c.dormant and not c.nerves.bites and c.age % SIP_EVERY == 0:
                 self._sip(c, grid)
             room = len(self.creatures) + len(newborns) < MAX_POPULATION
-            if room and c.alive and not c.dormant and c.age >= c.next_breeding and c.energy > c.build_cost * c.breed_at:
+            if room and self._fertile(c) and c.energy > c.build_cost * c.breed_at:
                 child = self._breed(c, grid)
                 if child:
                     newborns.append(child)
+                    self.births += 1
+                    self.paired += len(child.parentage) > 1
 
         self.remains = [r for r in self.remains if r.alive]
         survivors = []
@@ -261,6 +295,7 @@ class World:
                 tile = self.terrain.tile(c.x, c.y)
                 self.museum.consider(c, self.tick, self.terrain.depth[tile], self.terrain.rock[tile],
                                      self.terrain.moisture[tile])
+                c.die()
         self.creatures = survivors
         for child in newborns:
             self._welcome(child)
@@ -517,10 +552,7 @@ class World:
     def _sense_kin(self, c):
         """The young, attacker and parent senses, in SENSES order."""
         if c.young:
-            c.young = [child for child in c.young if child.alive and child.age < YOUNG_UNTIL]
-        if c.parent and (not c.parent.alive or c.age >= YOUNG_UNTIL):
-            c.parent = None
-
+            c.young = [child for child in c.young if child.alive]   # some may have been eaten this tick
         def near_and_side(other):
             distance, direction = self._offset(c, other)
             reach = CARE_RANGE * (1 - other.vitals['masked'])       # family go by scent, so a mask hides it from them too
@@ -537,8 +569,8 @@ class World:
         attacker = self._attacker(c)
         if attacker:
             values[4] = near_and_side(attacker)[1]
-        if c.parent:
-            values[5], values[6] = near_and_side(c.parent)
+        if c.parents:
+            values[5], values[6] = max(map(near_and_side, c.parents))
         return values
 
     def _twitch(self, c):
@@ -632,7 +664,7 @@ class World:
                     if gap >= nearest[0]:
                         continue
                     direction = math.degrees(math.atan2(dy, dx))
-                    if not c.can_see(other.color, direction, math.sqrt(gap) / other.visible):
+                    if not c.can_see(other.color, direction, math.sqrt(gap) / (other.visible * self.sight)):
                         continue
                     found = gap, direction, other
                     if kin:
@@ -670,7 +702,7 @@ class World:
                   min(1.0, pain * 10), 1.0 if touched else 0.0, taste, bitter,
                   *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
                   *self._sense_kin(c), smell, smell_change, *side(sound), alarm, *side(echo),
-                  c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead, self._gaining(c)]
+                  self.daylight, c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead, self._gaining(c)]
         return senses, touched, touched_family
 
     def _dazzle(self, c, target, grid):
@@ -700,7 +732,31 @@ class World:
                             return True
         return False
 
+    @staticmethod
+    def _fertile(c):
+        return c.alive and c.grown and not c.dormant and c.age >= c.next_breeding
+
+    def _find_mate(self, c, grid):
+        """The one nearby whose body is most like its own, out of those that could afford half a child, or None."""
+        price = c.metabolism['birth_size'] * (1 + c.metabolism['child_energy']) / 2     # near enough, before it is conceived
+        columns, rows = WIDTH // CELL, HEIGHT // CELL
+        near = []
+        for gx in range(int((c.x - MATE_RANGE) // CELL), int((c.x + MATE_RANGE) // CELL) + 1):
+            for gy in range(int((c.y - MATE_RANGE) // CELL), int((c.y + MATE_RANGE) // CELL) + 1):
+                for other in grid.get((gx % columns, gy % rows), ()):
+                    if (other is not c and other.role != 'remains' and self._fertile(other)
+                            and other.energy > other.build_cost * (MATE_RESERVE + price)):
+                        distance = self._offset(c, other)[0]
+                        if distance <= MATE_RANGE:
+                            near.append((distance, other.id, other))
+        near.sort()
+        def unlike(found):
+            plan = found[2].plan
+            return sum(abs(a - b) for a, b in zip(c.plan, plan)) / (sum(c.plan) + sum(plan)), found[:2]
+        return min(near[:SUITORS], key=unlike)[2] if near else None
+
     def _breed(self, parent, grid):
+        """Have a child, with a mate if one is near enough and like enough, or else alone."""
         parent.next_breeding = parent.age + BREED_WAIT
         rng = self.rng
         rooted = parent.lives_on_light
@@ -710,56 +766,102 @@ class World:
         y = (parent.y + math.sin(angle) * distance) % HEIGHT
         if rooted and self._crowded(x, y, parent.spacing, grid):
             return None
-        dna = inherit(parent.dna, rng, MUTATION_RATE)
+        mate = self._find_mate(parent, grid)
+        if mate and rng.random() < chance(likeness(parent.dna, mate.dna)):
+            child = self._conceive(parent, mate, x, y, throw)
+            if child:
+                return child
+        return self._conceive(parent, None, x, y, throw)
+
+    def _conceive(self, parent, mate, x, y, throw):
+        """The child of one parent or two, if they can afford it."""
+        rng = self.rng
+        dna = mix(parent.dna, mate.dna, rng) if mate else parent.dna
+        dna = inherit(dna, rng, MUTATION_RATE * self.settings.mutation)
         # A leafy child costs more than a bare parent usually has, so the lucky one saves up for it.
         parent.first_leaf = self.origins and not self.lit and (parent.first_leaf or rng.random() < FIND_LIGHT)
         if parent.first_leaf:
             dna = dna[:GENE_SIZE] + FIRST_LEAF + dna[GENE_SIZE:]
-        child = Creature(dna, x, y,
-                         rng.uniform(0, 360), generation=parent.generation + 1)
+        parents = (parent, mate) if mate else (parent,)
+        child = Creature(dna, x, y, rng.uniform(0, 360), generation=max(p.generation for p in parents) + 1, newborn=True)
         child.energy = child.build_cost * parent.vitals['child_energy']
         price = child.build_cost + child.energy
-        if rooted:
+        if parent.lives_on_light:
             price *= 1 + SEED_COST * throw / SCATTER
-        child.habit, child.leafy_line = parent.role, parent.leafy_line
-        if price >= parent.energy:
-            return None  # too big for this parent to afford
-        parent.energy -= price
+        share = price / 2 if mate else price * LONE_COST
+        if any(p.energy <= share + (p.build_cost * MATE_RESERVE if mate else 0) for p in parents):
+            return None  # too big for them to afford
+        for p in parents:
+            p.energy -= share
+            p.children += 1
+            p.next_breeding = p.age + BREED_WAIT
+            if p.children == 2 and p.role != 'scavenger':
+                self.niches[self._niche(p)] = p.dna, p.line
         parent.first_leaf = False
-        parent.children += 1
-        if parent.children == 2 and parent.role != 'scavenger':
-            self.niches[self._niche(parent)] = parent.dna, parent.line
-        child.line = Line(child.id, parent.line, self.tick, None)
-        child.line.species = museum.classify(child, self.tick, parent.line, parent.dna)
-        if child.can_act and parent.can_act:
-            child.parent = parent
-            parent.young.append(child)
+        # The family tree follows one parent: whichever is of the child's kind, or else the one that bore it.
+        child.leafy_line = any(p.leafy_line for p in parents)
+        for kin in (*parents, parent):
+            child.habit = kin.role
+            if museum.name(child) == kin.line.species.name:
+                break
+        child.line = Line(child.id, kin.line, self.tick, None)
+        child.line.species = museum.classify(child, self.tick, kin.line, kin.dna)
+        child.parentage = [p.id for p in parents]
+        for p in parents:
+            if child.can_act and p.can_act:
+                child.parents.append(p)
+                p.young.append(child)
         return child
 
 
 def main():
+    import saves
     parser = argparse.ArgumentParser(description='Run the world without a display.')
-    parser.add_argument('--ticks', type=int, default=5000)
-    parser.add_argument('--seed', type=int)
+    parser.add_argument('--ticks', type=int, default=5000, help='how many more ticks to run')
+    parser.add_argument('--seed', type=int, help='the same seed and settings always give the same world')
     parser.add_argument('--classic', action='store_true', help='start with ready-made plants and animals')
-    parser.add_argument('--save', action='store_true', help='keep the run in the museum when it ends')
+    parser.add_argument('--load', metavar='WORLD', help="go on with a saved world: a name from the worlds folder, or 'latest'")
+    parser.add_argument('--save', action='store_true', help='keep the world, and its run in the museum, when it ends or you press Ctrl+C')
+    for name, (least, most, _, _, about) in RANGES.items():
+        parser.add_argument(f'--{name}', type=float, metavar='N', help=f'{about} From {least} to {most}'.replace('%', '%%'))
     args = parser.parse_args()
-    world = World(args.seed, origins=not args.classic)
+    chosen = {name: getattr(args, name) for name in RANGES if getattr(args, name) is not None}
+    try:
+        if args.load:
+            if chosen or args.classic or args.seed is not None:
+                parser.error('a loaded world keeps its own seed and settings')
+            name = (saves.saved() or [''])[0] if args.load == 'latest' else args.load
+            world = saves.load(name)
+            run = saves.run_of(name)
+        else:
+            run = saves.new_run()
+            world = World(settings=Settings.make({'seed': args.seed, 'start': 'classic' if args.classic else 'origins', **chosen}))
+    except ValueError as error:
+        parser.error(str(error))
+    print(f'Seed {world.settings.seed}')
     print(f'{"tick":>7} {"plants":>7} {"mixed":>6} {"grazers":>8} {"hunters":>8} {"scavengers":>11} {"soakers":>8} '
           f'{"in water":>9} {"body plans":>11} {"max gen":>8}')
     every = max(1, args.ticks // 20)
+    going = True
+    def stop(*_):
+        nonlocal going
+        going = False       # finish the tick first, so that what is saved is whole
+    signal.signal(signal.SIGINT, stop)
     for _ in range(args.ticks):
+        if not going:
+            print(f'Stopped at tick {world.tick}.')
+            break
         world.step()
         if world.tick % every == 0:
             n = world.counts()
             plans = len({body_plan(c.parts) for c in world.creatures})
             oldest = max((c.generation for c in world.creatures), default=0)
             print(f'{world.tick:7} {n["plant"]:7} {n["mixed"]:6} {n["grazer"]:8} {n["hunter"]:8} {n["scavenger"]:11} {n["soaker"]:8} '
-                  f'{world.history[-1][-1]:9} {plans:11} {oldest:8}')
+                  f'{world.history[-1][-1]:9} {plans:11} {oldest:8}', flush=True)
     if args.save:
-        run = time.strftime('%Y-%m-%d-%H%M%S')
         museum.save(run, museum.record(world))
-        print(f'Saved. Read it with: python3 chronicle.py {run}')
+        saves.save(run, world)
+        print(f'Saved. Read it with: uv run chronicle.py {run}\nGo on with: uv run world.py --load {run} --save')
 
 
 if __name__ == '__main__':

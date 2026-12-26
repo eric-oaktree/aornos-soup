@@ -54,6 +54,7 @@ SENSES = (
     'alarm',            # how loudly my family is calling, 0 to 1
     'echo near',        # nearest animal, alive or dead, if I clicked last tick. Hiding and stillness don't help it
     'echo side',
+    'daylight',         # 0 at midnight to 1 at noon
     'choking',          # 0 breathing well to 1 not at all
     'in water',         # depth here, 0 to 1
     'deeper ahead',     # how much deeper the water is in front
@@ -156,6 +157,11 @@ def nerve_genes(dna):
 def _ends(g):
     """(source, target) of a wire gene."""
     return _choose(g[_ATTACH], SOURCES), _choose(g[_POSITION], TARGETS)
+
+
+def wiring_token(g):
+    """What a nerve gene does, for matching it with another: which neuron it is, or what it joins to what."""
+    return _ends(g) if g[_KIND] >= NEURON_BELOW else _choose(g[_POSITION], NEURONS)
 
 
 def _is_wire(g):

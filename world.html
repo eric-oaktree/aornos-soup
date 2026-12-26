@@ -54,17 +54,31 @@ table { width:100%; border-collapse:collapse } td { border-top:1px solid var(--l
 td:last-child { text-align:right; font-variant-numeric:tabular-nums }
 h3 { font-size:14px; margin:10px 0 2px }
 #problem { color:var(--danger) }
+dialog { width:min(560px, calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; padding:16px 18px; background:var(--card); color:inherit; border:1px solid var(--edge); border-radius:10px }
+dialog::backdrop { background:#0008 }
+dialog h2 { font:400 20px/1.2 var(--display); margin:0 0 8px } dialog h2 + p { margin-top:0 }
+dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1px solid var(--line) }
+.setting { display:grid; grid-template-columns:110px 1fr 48px; gap:0 10px; align-items:center; margin-top:10px }
+.setting input[type=range] { width:100%; accent-color:var(--go) } .setting output { text-align:right; font-variant-numeric:tabular-nums }
+.setting .dim { grid-column:2 / -1 }
+.setting input[type=text] { font:inherit; width:100%; padding:4px 10px; border:1px solid var(--edge); border-radius:6px; background:var(--bg); color:inherit }
+.setting .wide { grid-column:2 / -1; display:flex; gap:6px } .setting .wide > :first-child { flex:1; min-width:0 }
+.choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px } .choices .main { background:var(--go); border-color:var(--go); color:var(--on-go) }
+.choices .main:hover { background:var(--go-hover) }
+#saved { list-style:none; margin:0; padding:0 } #saved li + li { margin-top:6px } #saved button { width:100%; text-align:left }
+#refused { color:var(--danger); margin:10px 0 0 } #refused:empty { display:none }
 </style>
 <header>
   <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup</span>World</h1></div>
   <button id="pause" title="Space">Pause</button>
   <label>Speed <select id="speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option><option value="30">30×</option></select></label>
   <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="broth">Broth (dissolved food)</option><option value="rainfall">Rainfall</option></select></label>
-  <button id="reset">New world</button>
-  <button id="classic" title="Start with ready-made plants, grazers and hunters, for testing">New test world</button>
+  <button id="new">New world…</button>
+  <button id="save" title="Keep the world as it is now, to come back to">Save</button>
+  <button id="open">Load…</button>
   <a href="/">Breeder</a>
   <a href="/museum" target="_blank" id="museum">Museum</a>
-  <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
+  <span class="dim" id="clock"></span><span class="dim" id="saying" role="status"></span><span id="problem" role="alert"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
 <main>
@@ -90,6 +104,24 @@ h3 { font-size:14px; margin:10px 0 2px }
     </section>
   </aside>
 </main>
+<dialog id="setup" aria-labelledby="setup-title">
+  <form method="dialog" id="settings">
+    <h2 id="setup-title">New world</h2>
+    <p class="dim">The world you are in is kept, and you can load it again. The same seed and settings always give the same world.</p>
+    <div class="setting"><label for="seed">Seed</label><div class="wide"><input type="text" id="seed" inputmode="numeric" pattern="[0-9]*" maxlength="16" placeholder="Random"><button type="button" id="same" title="Fill in the seed and settings of the world you are in">Use this world’s</button></div></div>
+    <div class="setting"><label for="start">Starts from</label><div class="wide"><select id="start"><option value="origins">The first cells</option><option value="classic">Ready-made plants and animals (for testing)</option></select></div></div>
+    <div id="sliders"></div>
+    <p id="refused" role="alert"></p>
+    <div class="choices"><button class="main" value="begin">Start this world</button><button type="button" id="usual">Usual settings</button><button type="button" class="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="saves" aria-labelledby="saves-title">
+  <h2 id="saves-title">Load a world</h2>
+  <p class="dim">The world you are in is kept, and you can load it again.</p>
+  <ul id="saved"></ul>
+  <p id="unread" class="dim" role="alert"></p>
+  <div class="choices"><button type="button" class="cancel">Cancel</button></div>
+</dialog>
 <script>
 const WIDTH = 1400, HEIGHT = 1000, CLOSEST = 12
 // What the canvas shows: its top left corner in world units, and how many times closer than the whole map.
@@ -98,7 +130,7 @@ const scale = () => canvas.width / WIDTH * eye.zoom   // canvas pixels per world
 const canvas = document.getElementById('world'), pen = canvas.getContext('2d')
 const el = id => document.getElementById(id)
 const sprites = new Map()   // creature id -> {image, side}
-let newest = 0, creatures = [], paused = false, picked = null, history = [], remains = [], busy = false
+let epoch = '', daylight = 1, newest = 0, creatures = [], paused = false, picked = null, history = [], remains = [], busy = false
 
 // Drawing an SVG every frame is slow, so each body is painted to a small canvas, and again only
 // when the view is close enough to need it sharper.
@@ -269,13 +301,14 @@ function draw() {
     }
   }
   let repaints = 60      // sharpen a few at a time, so that zooming stays smooth
-  for (const [id, x, y, facing] of creatures) {
+  for (const [id, x, y, facing, size] of creatures) {
     const s = sprites.get(id)
     if (!s?.image || hidden(x, y, s.side)) continue
+    const side = s.side * size      // the young are smaller
     if (s.sharp < scale() && repaints-- > 0) paintSprite(s)
     placePen(x, y)
     if (id === picked) {
-      pen.beginPath(); pen.arc(0, 0, Math.max(8 / eye.zoom, s.side / 2), 0, 7)
+      pen.beginPath(); pen.arc(0, 0, Math.max(8 / eye.zoom, side / 2), 0, 7)
       // White with a dark edge, to show on any ground.
       for (const [color, width] of [['rgba(0,0,0,.5)', 6], ['#fff', 3]]) {
         pen.strokeStyle = color
@@ -284,7 +317,13 @@ function draw() {
       }
     }
     pen.rotate(facing * Math.PI / 180)
-    pen.drawImage(s.image, -s.side / 2, -s.side / 2, s.side, s.side)
+    pen.drawImage(s.image, -side / 2, -side / 2, side, side)
+  }
+  // Nights are only shown at the slowest speed. At the others they would flicker.
+  if (el('speed').value === '1' && daylight < 1) {
+    pen.setTransform(1, 0, 0, 1, 0, 0)
+    pen.fillStyle = `rgba(8,14,44,${.42 * (1 - daylight)})`
+    pen.fillRect(0, 0, canvas.width, canvas.height)
   }
   drawStorms()
 }
@@ -403,7 +442,10 @@ function visit(name, group = null, from = null) {
 
 async function ask(path, method = 'GET') {
   const reply = await fetch(path, {method})
-  if (!reply.ok) throw new Error(`the server answered ${reply.status}`)
+  if (!reply.ok) {
+    const page = new DOMParser().parseFromString(await reply.text(), 'text/html')
+    throw new Error(reply.status === 400 && page.body.lastChild?.textContent.trim() || `the server answered ${reply.status}`)
+  }
   return reply.json()
 }
 
@@ -411,7 +453,12 @@ async function advance(ticks) {
   if (busy) return
   busy = true
   try {
-    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}`, 'POST')
+    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&epoch=${epoch}`, 'POST')
+    if (epoch !== s.epoch) {    // another world, where the same ids are other creatures
+      if (epoch) dismiss()
+      epoch = s.epoch
+      sprites.clear()
+    }
     s.bodies.forEach(addSprite)
     newest = s.newest
     creatures = s.creatures
@@ -430,12 +477,13 @@ async function advance(ticks) {
       if (blend && fed) blend.spread([...rich].map(Number), blend.rich)
       paintGround()
     }
-    if (ground?.ground !== s.ground) loadGround()
-    el('news').textContent = (s.light_found ? `Tick ${s.light_found.toLocaleString()}: a cell grew the first leaf, and found it could live on light. ` : '') + s.arrivals.map(([tick, role, water]) =>
+    if (ground?.ground !== s.epoch) loadGround()
+    daylight = s.daylight
+    el('news').textContent = `Seed ${s.seed}. ` + (s.creatures.length ? '' : 'Everything has died. Start a new world to try again. ') + (s.light_found ? `Tick ${s.light_found.toLocaleString()}: a cell grew the first leaf, and found it could live on light. ` : '') + s.arrivals.map(([tick, role, water]) =>
       `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')
     const alive = new Set(creatures.map(c => c[0]))
     for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
-    el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive${s.origins ? '' : ' · test world'}`
+    el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive${s.seasons ? ` · ${['spring', 'summer', 'autumn', 'winter'][Math.floor((s.year * 4 + .5) % 4)]}` : ''}${s.origins ? '' : ' · test world'}`
     el('problem').textContent = ''
     drawCharts()
   } catch (error) {
@@ -629,19 +677,92 @@ canvas.addEventListener('click', e => {
   if (best && best !== picked) { opener = null; inspect(best).catch(() => {}) }
 })
 el('pause').onclick = () => { paused = !paused; el('pause').textContent = paused ? 'Resume' : 'Pause' }
-const restart = start => async () => {
-  if (!confirm('Start a new world? This one ends here, though its fossils stay in the museum.')) return
-  await ask(`/world/reset?start=${start}`, 'POST').catch(() => {})
-  dismiss()
+
+// Setting up a new world, and going back to a saved one.
+let options = null
+const describe = (name, value) => el(`set-${name}`).nextElementSibling.textContent = +value
+function fillIn(values) {
+  for (const {name, usual} of options.form) { el(`set-${name}`).value = values[name] ?? usual; describe(name, el(`set-${name}`).value) }
+  el('seed').value = values.seed ?? ''
+  el('start').value = values.start ?? 'origins'
+  forStart()
+}
+function forStart() {   // ready-made worlds have their own land and no seasons
+  const classic = el('start').value === 'classic'
+  for (const {name} of options.form) el(`set-${name}`).disabled = classic && !['light', 'mutation'].includes(name)
+}
+function makeSliders() {
+  if (el('sliders').childElementCount) return
+  for (const {name, least, most, step, label, about} of options.form) {
+    const row = document.createElement('div')
+    row.className = 'setting'
+    row.innerHTML = '<label></label><input type="range"><output></output><span class="dim"></span>'
+    const [title, slider, , note] = row.children
+    title.textContent = label; title.htmlFor = slider.id = `set-${name}`; note.id = `about-${name}`; note.textContent = about
+    slider.setAttribute('aria-describedby', note.id)
+    slider.min = least; slider.max = most; slider.step = step
+    slider.oninput = () => describe(name, slider.value)
+    el('sliders').append(row)
+  }
+  fillIn({})
+}
+const troubled = error => { el('problem').textContent = `That didn’t work: ${error.message}.` }
+
+el('new').onclick = async () => {
+  try { options = await ask('/world/options') } catch (error) { return troubled(error) }
+  makeSliders()
+  el('refused').textContent = ''
+  el('setup').showModal()
+}
+el('same').onclick = () => fillIn(options.now)
+el('usual').onclick = () => fillIn({seed: el('seed').value, start: el('start').value})
+el('start').onchange = forStart
+el('settings').onsubmit = async e => {
+  e.preventDefault()
+  const chosen = new URLSearchParams({seed: el('seed').value.trim(), start: el('start').value})
+  for (const {name} of options.form) if (!el(`set-${name}`).disabled) chosen.set(name, el(`set-${name}`).value)
+  try { await ask(`/world/reset?${chosen}`, 'POST') } catch (error) { el('refused').textContent = `That didn’t work: ${error.message}.`; return }
+  el('setup').close()
   advance(0)
 }
-el('reset').onclick = restart('')
-el('classic').onclick = restart('classic')
+
+el('open').onclick = async () => {
+  try { options = await ask('/world/options') } catch (error) { return troubled(error) }
+  el('unread').textContent = options.saved.length ? '' : 'No other worlds have been saved yet.'
+  el('saved').replaceChildren(...options.saved.map(({name, tick, alive, settings}) => {
+    const item = document.createElement('li'), button = document.createElement('button')
+    const [year, month, day, time] = name.split('-')
+    const begun = new Date(+year, month - 1, +day, +time.slice(0, 2), +time.slice(2, 4), +time.slice(4))
+    button.append(`Tick ${tick.toLocaleString()}, ${alive.toLocaleString()} alive`)
+    const note = document.createElement('div')
+    note.className = 'dim'
+    note.textContent = `Seed ${settings.seed}, begun ${begun.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}${name.includes('-t') ? ', saved by hand' : ''}${settings.start === 'classic' ? ', test world' : ''}`
+    button.append(note)
+    button.onclick = async () => {
+      try { await ask(`/world/load?name=${name}`, 'POST') } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.`; return }
+      el('saves').close()
+      advance(0)
+    }
+    item.append(button)
+    return item
+  }))
+  el('saves').showModal()
+}
+for (const button of document.querySelectorAll('dialog .cancel')) button.onclick = () => button.closest('dialog').close()
+
+el('save').onclick = async () => {
+  el('save').disabled = true
+  try {
+    const {tick} = await ask('/world/save', 'POST')
+    el('saying').textContent = `Saved at tick ${tick.toLocaleString()}.`
+    setTimeout(() => { el('saying').textContent = '' }, 4000)
+  } catch (error) { troubled(error) } finally { el('save').disabled = false }
+}
 
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return
   if (e.key === 'Escape' && picked) dismiss()
-  else if (e.target.closest('button, select, a, summary')) return    // these have their own use for keys
+  else if (e.target.closest('button, select, a, summary, input, dialog')) return    // these have their own use for keys
   else if (e.key === ' ') { e.preventDefault(); el('pause').click() }
   else if (e.key === 'f') el('follow').click()
 })

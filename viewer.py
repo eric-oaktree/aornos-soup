@@ -2,6 +2,8 @@
 
     uv run viewer.py            open the world in a browser
     uv run viewer.py --port N   use another port
+    uv run viewer.py --load latest  go on with the last world
+    uv run viewer.py --seed N   start the same world every time
     uv run viewer.py --classic  start with ready-made plants and animals
 
 The world is at /world, its fossils at /museum and the breeder at /. The world only runs while a page
@@ -11,11 +13,12 @@ In the breeder, click an offspring to make it the next parent. The DNA is in the
 the back button undoes a generation and a bookmark saves a creature.
 """
 import argparse
+import errno
 import json
 import random
+import secrets
 import statistics
 import threading
-import time
 import webbrowser
 from collections import defaultdict
 from html import escape
@@ -25,13 +28,15 @@ from urllib.parse import parse_qs, urlparse
 
 import chronicle
 import museum
+import saves
 from body import KINDS, body_plan, grow
 from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, looks, svg
 from genome import mutability, random_dna, split
 from metabolism import TRAITS as METABOLIC
-from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH
+from settings import Settings, form
+from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH, YEAR_EVERY
 from world import World
 
 LITTER = 15
@@ -39,6 +44,9 @@ RELEASED = 12       # copies added when a bred creature is released
 MAX_TICKS = 100     # most ticks one request may run
 DRIFT_STEPS = 24
 SAVE_EVERY = 1000   # ticks between saves of the museum
+KEEP_EVERY = 5000   # and of the world itself, which takes longer
+WORTH_KEEPING = 200 # ticks a world has to have run to be kept when it's left
+PORTS = 20          # how many ports to try before giving up
 TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
           'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing',
           'vision_range', 'vision_angle', 'smell_range', *METABOLIC)
@@ -185,8 +193,8 @@ def makeup(c):
     """What a creature was born with, as {trait: number}. Nothing here changes during its life."""
     found = {'Genes': len(split(c.dna)), 'Hue': c.hue * 360, 'Mutation rate': mutability(c.dna), 'Can live about': c.longevity}
     found |= {f'{kind.capitalize()} parts': n for kind, n in zip(KINDS, body_plan(c.parts))}
-    found |= {trait.replace('_', ' ').capitalize(): c.vitals[trait] for trait in TRAITS}
-    if c.vitals['light']:
+    found |= {trait.replace('_', ' ').capitalize(): c.adult[trait] for trait in TRAITS}
+    if c.adult['light']:
         found |= {'Space its seeds need': c.spacing, 'Seeds fly up to': c.seed_range}
     found['Neurons'] = len(c.nerves.neurons)
     for source, target, weight in c.nerves.wires:
@@ -197,8 +205,8 @@ def makeup(c):
 
 def typical(creatures):
     """The one closest to the middle of its kind in every trait."""
-    middle = {trait: statistics.median(c.vitals[trait] for c in creatures) for trait in TRAITS}
-    return min(creatures, key=lambda c: sum(abs(c.vitals[t] - m) / (abs(m) + 0.1) for t, m in middle.items()))
+    middle = {trait: statistics.median(c.adult[trait] for c in creatures) for trait in TRAITS}
+    return min(creatures, key=lambda c: sum(abs(c.adult[t] - m) / (abs(m) + 0.1) for t, m in middle.items()))
 
 
 def comparison(old, new, old_name, new_name, story, caption):
@@ -241,17 +249,18 @@ def digits(values):
 class Simulation:
     """The one running world, shared by every open page."""
 
-    def __init__(self, origins=True):
+    def __init__(self, settings=None, saved=None):
+        """Start a new world, or go on with the one `saved` under a name."""
         self.lock = threading.Lock()
-        self._begin(origins)
+        if saved:
+            self._begin(saves.load(saved), saves.run_of(saved))
+        else:
+            self._begin(World(settings=settings or Settings.make()), saves.new_run())
 
-    def _begin(self, origins):
-        self.world = World(origins=origins)
-        self.run = time.strftime('%Y-%m-%d-%H%M%S')
-        taken = museum.saved_runs()
-        if self.run in taken:   # two worlds in one second
-            self.run += f'-{len(taken)}'
-        self.saved_at = 0
+    def _begin(self, world, run):
+        self.world, self.run = world, run
+        self.saved_at = self.kept_at = world.tick
+        self.epoch = secrets.token_hex(4)   # tells pages that this is another world, where ids start afresh
 
     def _save(self):
         """Keep this run's fossils on disk, if it has any."""
@@ -259,17 +268,49 @@ class Simulation:
         if self.world.museum.fossils:
             museum.save(self.run, museum.record(self.world))
 
+    def _keep(self):
+        """Keep the run and the world itself, to go on with later."""
+        if self.world.tick >= WORTH_KEEPING:
+            self._save()
+            self.kept_at = self.world.tick
+            saves.save(self.run, self.world)
+
     def _tree(self):
         return self.world.museum.tree(self.world.creatures, self.world.tick)
 
     def close(self):
         with self.lock:
-            self._save()
+            self._keep()
 
-    def reset(self, origins=True):
+    def reset(self, settings=None):
+        """Leave this world, which is kept, for a new one."""
+        with self.lock:
+            world = World(settings=settings or Settings.make())
+            self._keep()
+            self._begin(world, saves.new_run())
+
+    def load(self, name):
+        """Leave this world, which is kept, for a saved one."""
+        with self.lock:
+            if name == self.run:
+                raise ValueError('that is the world you are in')
+            world = saves.load(name)    # before anything else, in case it can't be read
+            self._keep()
+            self._begin(world, saves.run_of(name))
+
+    def save(self):
+        """Save the world as it is now, where going on won't overwrite it."""
         with self.lock:
             self._save()
-            self._begin(origins)
+            name = saves.by_hand(self.run, self.world)
+            saves.save(name, self.world)
+            return {'name': name, 'tick': self.world.tick}
+
+    def options(self):
+        """What the page needs to set up a new world or open a saved one."""
+        with self.lock:
+            run, settings = self.run, self.world.settings.as_dict()
+        return {'form': form(), 'now': settings, 'saved': [s for s in saves.summaries() if s['name'] != run]}
 
     def tree(self, run, view=''):
         """One run's fossil tree, with the list of runs to choose from. `view` can be 'species'."""
@@ -297,18 +338,27 @@ class Simulation:
             for _ in range(RELEASED):
                 self.world.add(dna)
 
-    def step(self, ticks, since):
-        """Run some ticks. Bodies are only sent for creatures the page hasn't seen."""
+    def step(self, ticks, since, epoch=None):
+        """Run some ticks. Bodies are only sent for creatures the page hasn't seen, or all if it last saw another world."""
         with self.lock:
+            if epoch is not None and epoch != self.epoch:
+                ticks = since = 0
             for _ in range(ticks):
                 self.world.step()
             if self.world.tick - self.saved_at >= SAVE_EVERY:
                 self._save()
+            if self.world.tick - self.kept_at >= KEEP_EVERY:
+                self._keep()
             alive = self.world.creatures
             return {
                 'tick': self.world.tick,
+                'epoch': self.epoch,
+                'seed': self.world.settings.seed,
+                'seasons': self.world.settings.seasons,
+                'year': self.world.tick % YEAR_EVERY / YEAR_EVERY,
+                'daylight': round(self.world.daylight, 2),
                 'newest': max((c.id for c in alive), default=since),
-                'creatures': [[c.id, round(c.x, 1), round(c.y, 1), round(c.facing)] for c in alive],
+                'creatures': [[c.id, round(c.x, 1), round(c.y, 1), round(c.facing), round(c.scale, 2)] for c in alive],
                 'bodies': [{'id': c.id, 'svg': svg(c.parts), 'side': round(frame(c.parts)[2] * SCALE, 1)}
                            for c in alive if c.id > since],
                 'remains': [[round(r.x), round(r.y), round(r.radius * r.health / r.vitals['health'], 1)]
@@ -324,14 +374,13 @@ class Simulation:
                 'origins': self.world.origins,
                 'arrivals': self.world.arrivals[-3:],
                 'light_found': self.world.light_found,
-                'ground': id(self.world.terrain),
                 'sea': round(self.world.terrain.sea, 3),
             }
 
     def ground(self):
         with self.lock:
             t = self.world.terrain
-            return {'ground': id(t), 'water': t.water, 'heights': [round(v, 3) for v in t.height],
+            return {'ground': self.epoch, 'water': t.water, 'heights': [round(v, 3) for v in t.height],
                     'width': WIDTH, 'height': HEIGHT, 'columns': COLUMNS, 'rows': ROWS,
                     'rock': [int(v) for v in t.rock],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
@@ -392,6 +441,10 @@ class Simulation:
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
+            if not c.grown:
+                facts.append(('Growing', f'{100 * c.size:.0f}% of its full weight'))
+            if c.parentage:
+                facts.append(('Parents', 'two' if len(c.parentage) > 1 else 'one, which it copies'))
             if c.dormant:
                 facts.append(('Dormant', 'waiting for better times'))
             if self.world.origins:
@@ -441,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file('d3.min.js', 'text/javascript; charset=utf-8')
             elif url.path in STATIC:
                 self._send_file(STATIC[url.path], TYPES[STATIC[url.path].suffix])
+            elif url.path == '/world/options':
+                self._send_json(self.simulation.options())
             elif url.path == '/world/ground':
                 self._send_json(self.simulation.ground())
             elif url.path == '/world/species':
@@ -463,9 +518,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == '/world/step':
                 ticks = min(max(int(query.get('ticks', 1)), 0), MAX_TICKS)
-                self._send_json(self.simulation.step(ticks, int(query.get('since', 0))))
+                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch')))
             elif url.path == '/world/reset':
-                self.simulation.reset(query.get('start') != 'classic')
+                self.simulation.reset(Settings.make(query))
+                self._send_json({})
+            elif url.path == '/world/save':
+                self._send_json(self.simulation.save())
+            elif url.path == '/world/load':
+                self.simulation.load(query.get('name', ''))
                 self._send_json({})
             elif url.path == '/world/release':
                 self.simulation.release(decode(query.get('dna', '')))
@@ -512,16 +572,41 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def listen(port):
+    """A server on this port, or on the next one that is free."""
+    for number in range(port, min(port + PORTS, 65536)):
+        try:
+            return ThreadingHTTPServer(('127.0.0.1', number), Handler)
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+    raise SystemExit(f'Ports {port} to {number} are all in use. Pick another with --port.')
+
+
 def main():
     parser = argparse.ArgumentParser(description='Watch creatures evolve, or breed them by eye.')
-    parser.add_argument('--port', type=int, default=8017)
+    parser.add_argument('--port', type=int, default=8017, help='the next free one is used if this is taken')
+    parser.add_argument('--seed', type=int, help='the same seed always gives the same world')
+    parser.add_argument('--load', metavar='WORLD', help="go on with a saved world: a name from the worlds folder, or 'latest'")
     parser.add_argument('--classic', action='store_true', help='start with ready-made plants and animals')
     parser.add_argument('--no-open', action='store_true', help="don't open a browser")
     args = parser.parse_args()
-    Handler.simulation = Simulation(not args.classic)
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
-    address = f'http://127.0.0.1:{args.port}/world'
-    print(f'Running at {address} (Ctrl+C to stop)')
+    if not 0 <= args.port <= 65535:
+        parser.error('a port is a number from 0 to 65535')
+    if args.load and (args.classic or args.seed is not None):
+        parser.error('a loaded world keeps its own seed and settings')
+    server = listen(args.port)
+    try:
+        name = (saves.saved() or [''])[0] if args.load == 'latest' else args.load
+        if args.load and not name:
+            parser.error('no worlds have been saved yet')
+        Handler.simulation = Simulation(Settings.make({'seed': args.seed, 'start': 'classic' if args.classic else 'origins'}), name)
+    except ValueError as error:
+        parser.error(str(error))
+    if server.server_port != args.port and args.port:
+        print(f'Port {args.port} is in use, so this one is on {server.server_port}.')
+    address = f'http://127.0.0.1:{server.server_port}/world'
+    print(f'Running at {address} with seed {Handler.simulation.world.settings.seed} (Ctrl+C to stop)', flush=True)
     if not args.no_open:
         webbrowser.open(address)
     try:
@@ -530,6 +615,8 @@ def main():
         pass
     finally:
         Handler.simulation.close()
+        if Handler.simulation.world.tick >= WORTH_KEEPING:
+            print('Saved. Go on with it by adding --load latest')
 
 
 if __name__ == '__main__':

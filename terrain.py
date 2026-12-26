@@ -29,6 +29,10 @@ BROTH_LASTS = 0.995      # share of it kept per update
 TIDE_EVERY = 500        # ticks from one high tide to the next, about three in a lifetime
 
 
+DAY_EVERY = 200         # ticks from one midnight to the next
+YEAR_EVERY = 3000       # ticks from one spring to the next, about two lifetimes of the first creatures
+
+
 def _ranked(values):
     """Replace values by their rank, 0 to 1, so shares of the map come out exact."""
     order = sorted(range(len(values)), key=values.__getitem__)
@@ -104,6 +108,16 @@ class Terrain:
         row, column = divmod(index, COLUMNS)
         return [row * COLUMNS + (column + 1) % COLUMNS, row * COLUMNS + (column - 1) % COLUMNS,
                 (row + 1) % ROWS * COLUMNS + column, (row - 1) % ROWS * COLUMNS + column]
+
+    @staticmethod
+    def daylight(tick, nights=1.0):
+        """How light it is, 0 to 1. Days start at noon, and are as long as nights. `nights` is how dark they get."""
+        return 1 - nights * (1 - math.cos(math.tau * tick / DAY_EVERY)) / 2
+
+    @staticmethod
+    def season(tick, strength):
+        """How much light there is through the year, compared with its average. It starts in spring."""
+        return 1 + strength * math.sin(math.tau * tick / YEAR_EVERY)
 
     def _flood(self):
         """Work out how deep the water is. Shores are shallow: it deepens gradually from the edge."""

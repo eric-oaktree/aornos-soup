@@ -1,0 +1,32 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['pypy@3.11', '3.11', '3.14']     # the first is what `uv run` uses
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run python -m unittest test_evolution
+      - name: Run a world, save it, go on with it and report on it
+        run: |
+          uv run world.py --ticks 500 --seed 1 --save
+          uv run world.py --load latest --ticks 500 --save
+          uv run chronicle.py > /dev/null

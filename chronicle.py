@@ -51,6 +51,7 @@ ABILITIES = {
     'a fast metabolism': lambda c: c.vitals['metabolic_pace'] >= 1.4,
     'a slow metabolism': lambda c: c.vitals['metabolic_pace'] <= 0.7,
     'a big store of energy': lambda c: c.vitals['energy_store'] >= 6,
+    'a child of two parents': lambda c: len(c.parentage) > 1,
     'dormancy': lambda c: c.dormant,
     'a kind that lives 5,000 ticks': lambda c: c.longevity >= 5000,
     'nerves of its own that move the body': lambda c: c.can_act and c.nerves.steers,
@@ -144,6 +145,9 @@ class Chronicle:
             'eared': sum(c.vitals['hearing'] > 0 for c in living),
             'spotted': sum(c.camouflaged for c in living),
             'striped': sum(c.dazzles for c in living),
+            'young': sum(not c.grown for c in living),
+            '% births with two parents': round(100 * world.paired / (world.births or 1), 1),
+            'daylight': round(world.daylight, 2),
             'dormant': sum(c.dormant for c in living),
             **{trait.replace('_', ' '): mean(c.vitals[trait] for c in living) for trait in METABOLIC},
         }

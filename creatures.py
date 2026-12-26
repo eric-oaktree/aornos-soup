@@ -6,7 +6,7 @@ and no limbs. (The original 2022 version is in old/creatures_2022.py.)
 import itertools
 import math
 
-from body import CAMOUFLAGE, DAZZLE, HUE_BINS, grow, marking_of, sight_table, stats
+from body import CAMOUFLAGE, DAZZLE, HUE_BINS, body_plan, grow, marking_of, scaled, sight_table, stats
 from nerves import INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
 from metabolism import (DEEPEST, DORMANT_UPKEEP, PACE_AGES, PACE_FEEDS, PACE_MOVES, PACE_THIRST, POWER_MOVES, STORE,
@@ -26,6 +26,10 @@ SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a m
 BIG_GUARD = 2.0         # how fast a bite weakens on bigger flesh: twice the size, 1 / 2 ** BIG_GUARD the damage
 SPIKE_REACH = 0.5       # each unit of spike lets a hunter tackle flesh this much bigger, in multiples of itself
 RAM_STRENGTH = 0.01     # damage per unit of mass when defending
+FIGHT_COST = 0.02       # energy per unit of mass per tick of defending, with ordinary muscles: like moving 5 units
+GROWTH_STEPS = 4        # sizes a body passes through, the last one full-grown
+GROW_RESERVE = 0.5      # energy it keeps when it grows, in multiples of what its bigger body cost
+CHILDHOOD = 0.06        # share of its natural lifespan that growing up takes at the least, from the smallest size
 ATTACK_MEMORY = 30      # ticks an attacker is remembered
 MAX_HEAP = 12           # radius of the largest pile of remains
 FEED_RATE = 0.05        # share of a parent's energy it can pass on per tick
@@ -159,13 +163,20 @@ def bounds(parts):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def reserve_ids(top):
+    """Make sure that no new creature gets an id up to `top`, as those in a loaded world have them."""
+    global _ids
+    _ids = itertools.count(max(next(_ids), top + 1))
+
+
 def with_instinct(dna):
     """Give DNA from before nerves existed the starting instinct, so it can act."""
     return list(dna) if nerve_genes(dna) else list(dna) + INSTINCT
 
 
 class Creature:
-    def __init__(self, dna, x=0.0, y=0.0, facing=0.0, energy=None, generation=0):
+    def __init__(self, dna, x=0.0, y=0.0, facing=0.0, energy=None, generation=0, newborn=False, size=1.0):
+        """A `newborn` starts at its birth size and has to grow. Otherwise it has `size`, a share of its full weight."""
         self.id = next(_ids)
         self.dna = dna
         self.x = x
@@ -174,6 +185,7 @@ class Creature:
         self.generation = generation
         self.age = 0
         self.children = 0
+        self.dead = False       # gone from the world, whatever it died of
         self.eaten = dict.fromkeys(ROLES, 0.0)
         self.lost = 0.0         # share of its body that has been eaten and not healed
         self.leafy_line = False     # whether it or any ancestor had leaves
@@ -187,29 +199,28 @@ class Creature:
         self.seed_range = SCATTER * SEED_REACH ** (2 * dna[_MIRROR] - 1) if dna else SCATTER
         # A third sets how long it can live. A longer life needs constant repair.
         years = LIFE_REACH ** (2 * dna[_KIND] - 1) if dna else 1.0
-        self.longevity = LIFESPAN * years
+        self.years = years
 
-        self.parts = grow(dna)
-        self.vitals = stats(self.parts) | metabolic_traits(dna)
-        v = self.vitals
-        pace = v['metabolic_pace']
-        self.longevity /= pace ** PACE_AGES
+        self.parts = grow(dna)      # always at full size; `size` says how much of it there is yet
+        self.metabolism = metabolic_traits(dna)
+        pace = self.metabolism['metabolic_pace']
+        self.longevity = LIFESPAN * years / pace ** PACE_AGES
         self.appetite = pace ** PACE_FEEDS      # how fast it takes in food of any kind, light included
         self.thirst = pace ** PACE_THIRST
-        v['bite'] *= self.appetite
-        v['soak'] *= self.appetite
-        quick = pace ** PACE_MOVES * v['muscle_power'] ** POWER_MOVES
-        v['speed'] *= quick
-        v['swim'] *= quick
-        self.breed_at = max(v['breeding_reserve'], 1 + v['child_energy'])   # it must at least afford the child
+        self.nerves = NervousSystem(dna)
+        self.marking = marking_of(self.parts[0].marking)
+        self.adult = self._abilities(self.parts)    # what it can do full-grown, which is also what it is named for
+        self.adult_cost = self.adult['mass'] * BUILD_COST
+        # It must at least afford the child.
+        self.breed_at = max(self.metabolism['breeding_reserve'], 1 + self.metabolism['child_energy'])
+        self._embody(self.metabolism['birth_size'] if newborn else size)
+        self.grows_at = self._next_growth() if newborn else 0   # the age at which it may next grow
+        self.plan = body_plan(self.parts)
         self.dormant = False
         self.activity = 1.0     # share of its usual pace it is living at, less when dormant
         self.rest_until = 0     # its age when it next decides whether to go dormant or wake
         self.energy_then = 0.0  # what it had when it last did
-        self.sight = sight_table(self.parts)
-        self.marking = marking_of(self.parts[0].marking)
         self.camouflaged, self.dazzles = self.marking in CAMOUFLAGE, self.marking in DAZZLE
-        self.nerves = NervousSystem(dna)
         self.can_act = bool(self.vitals['speed'] or self.vitals['swim'] or self.nerves.grown and self.vitals['bite'])
         # With only innate nerves and no nose, all it can feel is how it is doing.
         self.simple = not self.nerves.grown and not self.vitals['smell_range']
@@ -222,26 +233,85 @@ class Creature:
         self.pace = 0.0         # how fast it is moving under its own power, which others can hear
         self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
         self.choking = 0.0
-        self.parent = None      # only kept while young
+        self.parentage = []     # the ids of its parents: none for the first of a kind, one if cloned, or two
+        self.parents = []       # one or two, only kept while young
         self.young = []         # children still young enough to care for
         self.bitten_by = None
         self.bitten_at = 0      # its age when last bitten
         self.hue = self.parts[0].hue
         self.color = int(self.hue * HUE_BINS)
-        left, top, right, bottom = bounds(self.parts)
-        self.radius = max(3.0, max(right - left, bottom - top) / 2 * SCALE * 0.8)
+        self.health = self.last_health = self.vitals['health']
+        self.energy = self.build_cost if energy is None else energy
 
-        self.build_cost = self.vitals['mass'] * BUILD_COST
-        mass = self.vitals['mass']
-        self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + self.vitals['upkeep'] * UPKEEP_RATE
+    def _abilities(self, parts):
+        """What a body of these parts can do, with its metabolism."""
+        v = stats(parts) | self.metabolism
+        v['bite'] *= self.appetite
+        v['soak'] *= self.appetite
+        quick = v['metabolic_pace'] ** PACE_MOVES * v['muscle_power'] ** POWER_MOVES
+        v['speed'] *= quick
+        v['swim'] *= quick
+        return v
+
+    def _embody(self, size):
+        """Take on a body of this share of its full weight. Every part is there from the start, but small."""
+        self.size = size
+        self.scale = math.sqrt(size)    # bodies are flat, so weight goes with the square of length
+        parts = self.parts if size == 1 else scaled(self.parts, self.scale)
+        v = self.vitals = self.adult if size == 1 else self._abilities(parts)
+        self.sight = sight_table(parts)
+        left, top, right, bottom = bounds(parts)
+        self.radius = max(3.0, max(right - left, bottom - top) / 2 * SCALE * 0.8)
+        mass = v['mass']
+        self.build_cost = mass * BUILD_COST
+        self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + v['upkeep'] * UPKEEP_RATE
                        + self.nerves.cost * NERVE_UPKEEP)
         if self.marking:
             self.upkeep *= 1 + PIGMENT
-        spared = min(1, WOOD_LASTS * self.vitals['woody'] + ROOTS_LAST * self.vitals['buried']) if years > 1 else 0
-        self.upkeep *= years ** (REPAIR * (1 - spared))
-        self.upkeep *= pace * (1 + STORE_UPKEEP * (v['energy_store'] / STORE - 1)) * (1 + DORMANT_UPKEEP * v['dormancy'])
-        self.health = self.last_health = self.vitals['health']
-        self.energy = self.build_cost if energy is None else energy
+        spared = min(1, WOOD_LASTS * v['woody'] + ROOTS_LAST * v['buried']) if self.years > 1 else 0
+        self.upkeep *= self.years ** (REPAIR * (1 - spared))
+        self.upkeep *= (v['metabolic_pace'] * (1 + STORE_UPKEEP * (v['energy_store'] / STORE - 1))
+                        * (1 + DORMANT_UPKEEP * v['dormancy']))
+
+    @property
+    def grown(self):
+        return self.size == 1
+
+    def _next_growth(self):
+        return self.age + max(1, int(self.longevity * CHILDHOOD / GROWTH_STEPS))
+
+    def grow_up(self):
+        """Grow a step, if it is time and there is energy for it. Wounds and thirst grow in proportion."""
+        if self.grown or self.age < self.grows_at:
+            return
+        step = (1 - self.metabolism['birth_size']) / (GROWTH_STEPS - 1)
+        size = self.size + step
+        if size > 1 - step / 2:
+            size = 1.0      # adding up steps leaves it a hair off
+        cost = self.adult_cost * size
+        price = cost - self.build_cost
+        if self.energy < price + cost * GROW_RESERVE:
+            return
+        fit, wet = self.health / self.vitals['health'], self.water / self.vitals['tank']
+        self._embody(size)
+        self.energy -= price
+        self.health = self.last_health = fit * self.vitals['health']
+        self.water = wet * self.vitals['tank']
+        self.grows_at = self._next_growth()
+
+    def die(self):
+        """Leave the world, letting go of everyone. Without this each creature would keep all its forebears in memory."""
+        self.dead = True
+        self.leave_home()
+        for child in self.young:
+            child.parents = [p for p in child.parents if p is not self]
+        self.young = []
+        self.bitten_by = None
+
+    def leave_home(self):
+        for parent in self.parents:
+            parent.young = [child for child in parent.young if child is not self]
+        self.parents = []
 
     @property
     def role(self):
@@ -251,7 +321,7 @@ class Creature:
         what its parent was, and with no parent, what it is built for.
         """
         earned = sum(self.eaten.values())
-        if earned >= self.build_cost * PROVEN:
+        if earned >= self.adult_cost * PROVEN:
             main = ROLES[max(self.eaten, key=self.eaten.get)]
             return 'mixed' if main == 'plant' and self.eaten['light'] < earned * (1 - MIXED) else main
         if self.habit:
@@ -314,7 +384,7 @@ class Creature:
 
     @property
     def alive(self):
-        return self.energy > 0 and self.health > 0
+        return self.energy > 0 and self.health > 0 and not self.dead
 
     def gain(self, amount, source):
         self.eaten[source] += amount
@@ -443,6 +513,7 @@ class Creature:
         strength = (self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
                     + self.vitals['mass'] * self.vitals['muscle_power'] * RAM_STRENGTH)
         other.health -= strength / (1 + other.protection)
+        self.energy -= self.vitals['mass'] * self.vitals['muscle_power'] * FIGHT_COST
 
     def feed(self, child):
         """Pass some energy to a child, keeping enough to live on. Some is lost on the way."""

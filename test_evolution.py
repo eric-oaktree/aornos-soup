@@ -13,17 +13,22 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from body import KINDS, MAX_PARTS, SECRETIONS, Part, body_plan, color_match, eye_reach, grow, marking_of, sight_table, stats
 from nerves import FEELS, FIRST_HEARING, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
 from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, SOAKER, WATER_PLANT, Creature, Remains, with_instinct
 import chronicle
+import mating
 import museum
+import saves
+import viewer
 import world as world_module
 from drawing import DRAW_ORDER, looks, svg
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
 from metabolism import TRAITS, metabolic_traits, metabolism
+from settings import RANGES, Settings, form
+from terrain import DAY_EVERY, YEAR_EVERY, Terrain
 from viewer import Handler, Simulation, breed_page, decode, encode
 from world import World
 
@@ -529,7 +534,7 @@ class CareTest(unittest.TestCase):
         parent, child = world.add(body + wire('always', 'bite', -1) + extra), world.add(body + wire('always', 'bite', -1))
         for c in (parent, child):
             c.x, c.y = 300, 300
-        child.parent, parent.young = parent, [child]
+        child.parents, parent.young = [parent], [child]
         parent.energy, child.energy = parent.build_cost * 2, child.build_cost * 0.3
         return world, parent, child
 
@@ -540,6 +545,46 @@ class CareTest(unittest.TestCase):
             world.step()
             self.assertEqual(child.energy > before[1], fed)
             self.assertLess(parent.energy + child.energy, sum(before))
+
+    def test_defending_costs_energy_and_more_for_strong_muscles(self):
+        spent = []
+        for power in (0.1, 0.9):
+            c = Creature(ANCESTOR + metabolism(muscle_power=power))
+            before = c.energy
+            c.fight(Creature(HUNTER))
+            spent.append(before - c.energy)
+        self.assertGreater(spent[0], 0)
+        self.assertGreater(spent[1], 3 * spent[0])
+
+    def test_the_dead_are_no_longer_family(self):
+        world, parent, child = self.family([])
+        near = SENSES.index('parent near') - SENSES.index('young near')
+        self.assertGreater(world._sense_kin(child)[near], 0)
+        parent.age = int(parent.lifespan) + 1       # old age, with energy and health to spare
+        world.step()
+        self.assertFalse(parent.alive)
+        self.assertEqual((child.parents, parent.young), ([], []))
+        self.assertEqual(world._sense_kin(child)[near], 0)
+
+    def test_families_part_when_the_young_grow_up(self):
+        world, parent, child = self.family([])
+        child.age = world_module.YOUNG_UNTIL
+        world.step()
+        self.assertEqual((child.parents, parent.young), ([], []))
+
+    def test_a_long_run_forgets_its_dead(self):
+        world = World(seed=1)
+        dead = []
+        for _ in range(3000):
+            before = {c.id: c for c in world.creatures}
+            world.step()
+            for i in before.keys() - {c.id for c in world.creatures}:
+                dead.append(weakref.ref(before[i]))
+        before = None
+        gc.collect()
+        gc.collect()
+        self.assertGreater(len(dead), 200)
+        self.assertLess(sum(ref() is not None for ref in dead), 40)
 
     def test_parent_defends_its_young(self):
         for extra, defends in ((wire('young hurt', 'defend', 1), True), ([], False)):
@@ -554,6 +599,262 @@ class CareTest(unittest.TestCase):
         for dna in (ANCESTOR, FISH, HUNTER):
             targets = {TARGETS[t] for _, t, _ in NervousSystem(dna).grown}
             self.assertFalse(targets & {'feed young', 'defend'})
+
+
+class GrowthTest(unittest.TestCase):
+    def test_the_young_are_small_weak_and_cheap_versions_of_the_same_body(self):
+        young, adult = Creature(ANCESTOR, newborn=True), Creature(ANCESTOR)
+        self.assertAlmostEqual(young.vitals['mass'], adult.vitals['mass'] / 2)
+        for what in ('health', 'bite', 'vision_range', 'tank'):
+            self.assertLess(young.vitals[what], adult.vitals[what])
+        self.assertLess(young.upkeep, adult.upkeep)
+        self.assertLess(young.build_cost, adult.build_cost)
+        self.assertLess(young.hold(adult), adult.hold(young))
+        self.assertEqual((young.adult, young.parts), (adult.vitals, adult.parts))
+        self.assertEqual(museum.name(young), museum.name(adult))
+
+    def test_growing_takes_time_and_energy_and_ends_at_full_size(self):
+        c, adult = Creature(ANCESTOR, newborn=True), Creature(ANCESTOR)
+        c.energy = 1000
+        c.grow_up()
+        self.assertEqual(c.size, 0.5)       # too soon
+        c.energy, c.age = 0.1, 1000
+        c.grow_up()
+        self.assertEqual(c.size, 0.5)       # too hungry
+        c.energy, c.health = 1000, c.health / 2
+        for _ in range(10):
+            c.age += 1000
+            c.grow_up()
+        self.assertTrue(c.grown)
+        self.assertAlmostEqual(1000 - c.energy, adult.build_cost / 2)
+        self.assertEqual((c.vitals, c.upkeep, c.radius), (adult.vitals, adult.upkeep, adult.radius))
+        self.assertAlmostEqual(c.health, adult.health / 2)      # wounds aren't cured by growing
+
+    def test_only_the_grown_breed(self):
+        c = Creature(ANCESTOR, newborn=True)
+        c.age = c.next_breeding = 1000
+        self.assertFalse(World._fertile(c))
+        c._embody(1.0)
+        self.assertTrue(World._fertile(c))
+
+    def test_birth_size_is_inherited_and_big_babies_cost_more(self):
+        paid = []
+        for value in (0.25, 0.75):
+            world = World(seed=1, founders=(), plain=True)
+            parent = world.add(ANCESTOR + metabolism(birth_size=value))
+            parent.energy = 1000
+            with mock.patch.object(world_module, 'inherit', lambda dna, rng, rate: list(dna)):
+                child = world._breed(parent, {})
+            paid.append((child.size, 1000 - parent.energy))
+        self.assertLess(paid[0][0], 0.4)
+        self.assertGreater(paid[1][0], 0.7)
+        self.assertLess(paid[0][1], paid[1][1])
+        # The value goes round in a circle, so there is no jump where it wraps.
+        self.assertAlmostEqual(metabolic_traits(SOAKER + metabolism(birth_size=0.999))['birth_size'],
+                               metabolic_traits(SOAKER + metabolism(birth_size=0.0))['birth_size'], delta=0.01)
+
+
+class PairingTest(unittest.TestCase):
+    def couple(self, first, second, gap=10):
+        world = World(seed=1, founders=(), plain=True)
+        both = [world.add(first), world.add(second)]
+        for i, c in enumerate(both):
+            c.x, c.y, c.age, c.next_breeding, c.energy = 300 + gap * i, 300, 1000, 0, c.build_cost * 3
+        return world, *both, {(6, 6): both[:1], (int(both[1].x // 50), 6): both[1:]} if gap >= 50 else {(6, 6): both}
+
+    def test_two_split_the_cost_and_pay_less_than_one_alone(self):
+        dna = ANCESTOR + metabolism()
+        with mock.patch.object(world_module, 'inherit', lambda dna, rng, rate: list(dna)):
+            world, a, b, grid = self.couple(dna, dna)
+            before = a.energy, b.energy
+            child = world._breed(a, grid)
+            each = [was - c.energy for was, c in zip(before, (a, b))]
+            self.assertEqual(sorted(child.parentage), sorted([a.id, b.id]))
+            self.assertAlmostEqual(each[0], each[1])
+            self.assertEqual((a.children, b.children), (1, 1))
+            self.assertEqual(child.parents, [a, b])     # and both can care for it
+            before = a.energy
+            alone = world._breed(a, {})
+        self.assertEqual(alone.parentage, [a.id])
+        self.assertAlmostEqual(before - a.energy, 1.25 * sum(each))
+
+    def test_the_hungry_far_young_and_dormant_make_no_mates(self):
+        dna = ANCESTOR + metabolism()
+        world, a, b, grid = self.couple(dna, dna)
+        self.assertIs(world._find_mate(a, grid), b)
+        b.dormant = True
+        self.assertIsNone(world._find_mate(a, grid))
+        b.dormant, b.energy = False, b.build_cost * 0.7
+        self.assertIsNone(world._find_mate(a, grid))
+        b.energy = b.build_cost * 3
+        b._embody(0.5)
+        self.assertIsNone(world._find_mate(a, grid))
+        world, a, _, grid = self.couple(dna, dna, gap=80)
+        self.assertIsNone(world._find_mate(a, grid))
+
+    def test_any_two_can_breed_but_the_unlike_seldom_do(self):
+        self.assertEqual(mating.likeness(ANCESTOR, ANCESTOR), 1)
+        self.assertGreater(mating.chance(mating.likeness(GERM, SOAKER)), 0.5)
+        far = mating.chance(mating.likeness(PLANT, HUNTER))
+        self.assertGreater(far, 0)
+        self.assertLess(far, 0.05)
+        world, plant, hunter, grid = self.couple(PLANT, HUNTER)
+        with mock.patch.object(world_module, 'chance', lambda alike: 1):
+            self.assertEqual(len(world._breed(hunter, grid).parentage), 2)
+        with mock.patch.object(world_module, 'chance', lambda alike: 0):
+            self.assertEqual(world._breed(hunter, grid).parentage, [hunter.id])     # the backup
+
+    def test_a_child_mixes_both_parents_genes_in_order(self):
+        rng = random.Random(2)
+        mine, theirs = list(HUNTER), [min(v + 0.001, 0.999) for v in HUNTER]
+        sources = set()
+        for _ in range(50):
+            child = mating.mix(mine, theirs, rng)
+            self.assertEqual(len(child), len(mine))
+            genes = [child[i:i + GENE_SIZE] for i in range(0, len(child), GENE_SIZE)]
+            origin = ''.join('m' if g == mine[i * GENE_SIZE:][:GENE_SIZE] else 't' for i, g in enumerate(genes))
+            for i, g in enumerate(genes):
+                self.assertIn(g, (mine[i * GENE_SIZE:][:GENE_SIZE], theirs[i * GENE_SIZE:][:GENE_SIZE]))
+            sources.add(origin)
+        self.assertGreater(len(sources), 20)
+        for _ in range(100):    # any two sets of genes make something that grows
+            grow(mating.mix(random_dna(rng, 9), random_dna(rng, 5), rng))
+
+    def test_new_parts_from_two_lines_can_come_together(self):
+        rng, eye, fin = random.Random(1), ANCESTOR[18:27], FISH[9:18]
+        found = [{p.kind for p in grow(mating.mix(SOAKER + eye, SOAKER[:9] + fin + SOAKER[9:], rng))} for _ in range(100)]
+        self.assertTrue(any({'eye', 'fin'} <= kinds for kinds in found))
+        self.assertTrue(any(not {'eye', 'fin'} & kinds for kinds in found))
+
+    def test_most_first_cells_have_two_parents_and_some_have_one(self):
+        world = World(seed=1)
+        for _ in range(2500):
+            world.step()
+        self.assertGreater(world.paired, world.births * 0.35)
+        self.assertLess(world.paired, world.births)
+
+
+class SeasonTest(unittest.TestCase):
+    def test_days_and_seasons_change_the_light_but_not_its_average(self):
+        world = World(settings=Settings(seed=1, seasons=0.5, nights=1.0), founders=())
+        light = []
+        for world.tick in range(math.lcm(DAY_EVERY, YEAR_EVERY)):
+            world.turn()
+            light.append(world.light)
+        self.assertAlmostEqual(sum(light) / len(light), world.usual_light, places=6)
+        self.assertLess(min(light), 0.001)
+        summer, winter = (sum(light[at:at + DAY_EVERY]) for at in (YEAR_EVERY // 4 - 100, YEAR_EVERY * 3 // 4 - 100))
+        self.assertGreater(summer, 2.5 * winter)
+
+    def test_eyes_see_less_far_at_night_and_nerves_can_feel_it(self):
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        watcher, plant = world.add(ANCESTOR), world.add(PLANT)
+        watcher.x, watcher.y, watcher.facing, plant.x, plant.y = 300, 300, 0, 300, 300
+        far = next(d for d in range(200, 0, -1) if watcher.can_see(plant.color, 0, d))
+        plant.x += far - 5
+        near, light = SENSES.index('still near'), SENSES.index('daylight')
+        for daylight, sight, seen in ((1.0, 1.0, True), (0.0, world_module.NIGHT_SIGHT, False)):
+            world.daylight, world.sight = daylight, sight
+            grid = {(int(plant.x // 50), 6): [plant]}
+            senses = world._sense(watcher, grid, 0)[0]
+            self.assertEqual((senses[near] > 0, senses[light]), (seen, daylight))
+
+    def test_test_worlds_have_neither(self):
+        for world in (World(seed=1, origins=False), World(seed=1, plain=True)):
+            self.assertEqual((world.settings.seasons, world.settings.nights, world.light), (0, 0, world.usual_light))
+
+
+class SaveTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for module in (saves, museum):
+            patch = mock.patch.object(module, 'FOLDER', Path(folder.name) / module.__name__)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def state(world):
+        return ([(c.id, c.x, c.y, c.energy, c.health, c.dna, c.size, c.role, c.nerves.state) for c in world.creatures],
+                [(r.x, r.y, r.energy) for r in world.remains], world.history, world.terrain.broth, list(world.museum.fossils.values()))
+
+    def test_a_loaded_world_goes_on_just_as_it_would_have(self):
+        for start, ticks in (('origins', 1500), ('classic', 150)):
+            world = World(settings=Settings(seed=2, start=start))
+            for _ in range(ticks):
+                world.step()
+            saves.save('2026-01-01-000000', world)
+            again = saves.load('2026-01-01-000000')
+            self.assertEqual(vars(world).keys(), vars(again).keys())
+            for a, b in zip(world.creatures, again.creatures):
+                self.assertEqual(vars(a).keys(), vars(b).keys())
+                for name in vars(a).keys() - {'nerves', 'line', 'parents', 'young', 'bitten_by'}:   # those hold other objects
+                    self.assertEqual(getattr(a, name), getattr(b, name), name)
+                self.assertEqual([p.id for p in a.parents], [p.id for p in b.parents])
+            for w in (world, again):
+                for _ in range(150):
+                    w.step()
+            def nameless(state):    # ids are handed out across all worlds, so newborns differ in that alone
+                return [c[1:] for c in state[0]], *state[1:]
+            self.assertEqual(nameless(self.state(world)), nameless(self.state(again)))
+            self.assertEqual(world.museum.tree([], 0)['species'], again.museum.tree([], 0)['species'])
+
+    def test_the_same_seed_and_settings_give_the_same_world(self):
+        chosen = Settings(seed=9, water=0.6, vents=12, seasons=0.8, mutation=2.0)
+        worlds = World(settings=chosen), World(settings=chosen), World(seed=9)
+        for world in worlds:
+            for _ in range(600):
+                world.step()
+        a, b, c = ([(c.x, c.y, c.energy, c.dna) for c in w.creatures] for w in worlds)
+        self.assertEqual(a, b)
+        self.assertNotEqual(a, c)
+        self.assertEqual(museum.record(worlds[0])['settings'], chosen.as_dict())
+
+    def test_settings_are_checked(self):
+        self.assertEqual(Settings.make({'seed': '7', 'water': '0.5'}), Settings(seed=7, water=0.5))
+        self.assertNotEqual(Settings.make().seed, Settings.make().seed)
+        self.assertEqual({s['name'] for s in form()}, set(RANGES))
+        for wrong in ({'seed': 'x'}, {'seed': -1}, {'seed': 2 ** 60}, {'water': 2}, {'light': 'nan'}, {'vents': 'inf'}, {'start': 'x'}, {'gods': 1}):
+            with self.assertRaises(ValueError, msg=wrong):
+                Settings.make(wrong)
+
+    def test_leaving_a_world_keeps_it_and_a_save_by_hand_is_never_overwritten(self):
+        simulation = Simulation(Settings(seed=1))
+        first = simulation.run
+        simulation.step(100, 0)
+        by_hand = simulation.save()['name']
+        for _ in range(2):
+            simulation.step(100, 0)
+        simulation.reset(Settings(seed=2))
+        self.assertNotIn(simulation.run, (first, by_hand))
+        self.assertEqual({s['name']: (s['tick'], s['settings']['seed']) for s in simulation.options()['saved']},
+                         {first: (300, 1), by_hand: (100, 1)})
+        simulation.load(by_hand)
+        self.assertEqual((simulation.world.tick, simulation.world.settings.seed), (100, 1))
+        self.assertNotIn(simulation.run, (first, by_hand))      # it branches off
+        simulation.load(first)
+        self.assertEqual((simulation.world.tick, simulation.run), (300, first))     # and this goes on
+        with self.assertRaises(ValueError):
+            simulation.load(first)
+
+    def test_pages_get_every_body_again_in_another_world(self):
+        simulation = Simulation(Settings(seed=1))
+        seen = simulation.step(0, 0)
+        simulation.reset(Settings(seed=2))
+        now = simulation.step(5, seen['newest'] + 10 ** 6, seen['epoch'])
+        self.assertEqual((now['tick'], len(now['bodies'])), (0, len(now['creatures'])))
+        self.assertEqual(simulation.step(5, now['newest'], now['epoch'])['tick'], 5)
+
+    def test_bad_saves_are_turned_away(self):
+        saves.FOLDER.mkdir()
+        (saves.FOLDER / '2026-01-01-000000.json.gz').write_bytes(b'not a save')
+        self.assertEqual(saves.summaries(), [])
+        for name in ('2026-01-01-000000', '2026-01-01-000001', '../../etc/passwd', ''):
+            with self.assertRaises(ValueError):
+                saves.load(name)
+        for data in ([], {}, {'format': saves.FORMAT + 1}, {'format': saves.FORMAT}):
+            with self.assertRaises(ValueError):
+                saves.thaw(data)
 
 
 class OriginsTest(unittest.TestCase):
@@ -604,7 +905,7 @@ class OriginsTest(unittest.TestCase):
     def test_a_parent_saves_up_for_the_first_leaf(self):
         world = World(seed=3)
         parent = world.creatures[0]
-        parent.energy = parent.build_cost * 1.85     # enough for a bare child but not a leafy one
+        parent.energy = parent.build_cost * 1.2      # enough for a bare child but not a leafy one
         with mock.patch('world.FIND_LIGHT', 1):
             self.assertIsNone(world._breed(parent, {}))
         with mock.patch('world.FIND_LIGHT', 0), mock.patch('world.MUTATION_RATE', 1e-9):
@@ -613,7 +914,7 @@ class OriginsTest(unittest.TestCase):
             before = parent.energy
             child = world._breed(parent, {})
             self.assertEqual(child.dna, GERM + metabolism())
-            self.assertAlmostEqual(before - parent.energy, child.build_cost + child.energy)
+            self.assertAlmostEqual(before - parent.energy, (child.build_cost + child.energy) * world_module.LONE_COST)
             parent.energy = before
             self.assertEqual(world._breed(parent, {}).dna, SOAKER + metabolism())
 
@@ -1553,6 +1854,34 @@ class MetabolismTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
+    def test_the_next_free_port_is_used(self):
+        first = viewer.listen(0)
+        self.addCleanup(first.server_close)
+        second = viewer.listen(first.server_port)
+        self.addCleanup(second.server_close)
+        self.assertGreater(second.server_port, first.server_port)
+        with mock.patch.object(viewer, 'PORTS', 1), self.assertRaises(SystemExit):
+            viewer.listen(first.server_port)
+
+    def test_worlds_can_be_set_up_from_the_page(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def ask(path, method):
+            with urlopen(Request(f'http://127.0.0.1:{server.server_port}{path}', method=method), timeout=10) as reply:
+                return json.loads(reply.read())
+        with mock.patch.object(Handler, 'simulation', Simulation(Settings(seed=1))):
+            ask('/world/reset?seed=77&start=origins&water=0.5&nights=0', 'POST')
+            now = ask('/world/options', 'GET')['now']
+            self.assertEqual((now['seed'], now['water'], now['nights']), (77, 0.5, 0))
+            with self.assertRaises(HTTPError) as refused:
+                ask('/world/reset?water=7', 'POST')
+            self.assertEqual(refused.exception.code, 400)
+            self.assertIn('Water has to be from 0.3 to 0.95', refused.exception.read().decode())
+            refused.exception.close()
+            self.assertEqual(Handler.simulation.world.settings.seed, 77)
+
     def test_pages_share_a_style_and_a_theme_choice(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()

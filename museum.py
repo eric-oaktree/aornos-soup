@@ -17,11 +17,11 @@ from genome import FIELDS, split
 from metabolism import TRAITS as METABOLIC
 
 FOLDER = Path(__file__).with_name('museum')
-MAX_FOSSILS = 5000
+MAX_FOSSILS = 2000
 # Chance that a death leaves a fossil. Wet ground buries bodies before they rot, and
 # animals are favored because plants outnumber them about twenty to one.
-DRY_CHANCE = 0.002
-WET_CHANCE = 0.008
+DRY_CHANCE = 0.0003
+WET_CHANCE = 0.0012
 ANIMAL_BONUS = 6
 HUE = FIELDS.index('hue')
 MIN_AGE = 60            # newborns that starve at once would fill the museum
@@ -47,7 +47,7 @@ class Line:
 
 def is_amphibian(creature):
     """Whether it is an animal that can breathe and get about both in water and on land."""
-    v = creature.vitals
+    v = creature.adult
     return (not creature.is_plant and min(v['breathe_air'], v['breathe_water']) > 0.8
             and min(v['speed'], v['swim']) > 0.3)
 
@@ -121,9 +121,9 @@ def organs_word(kinds, suffix):
 def name(creature):
     """A mock-Latin name: its most striking feature with its way of life, then its parts.
 
-    Color and markings are left out, as they vary within a species.
+    Color and markings are left out, as they vary within a species. The young are named for what they will be.
     """
-    v = creature.vitals
+    v = creature.adult
     water = v['breathe_water'] > v['breathe_air']
     prefix = next((word for word, fits, _ in PREFIXES if fits(creature, v)), PLAIN[0])
     if creature.role == 'mixed':
@@ -224,12 +224,13 @@ class Museum:
             'generation': creature.generation,
             'children': creature.children,
             'longevity': round(creature.longevity),
+            'size': round(creature.size, 2),
             'genes': len(split(creature.dna)),
             'neurons': len(creature.nerves.neurons),
             'parts': parts_of(creature),
             'diet': diet(creature),
             'wiring': wiring(creature.nerves),
-            'stats': {key: round(creature.vitals[key], 2) for key in STATS},
+            'stats': {key: round(creature.adult[key], 2) for key in STATS},
             'dna': encode(creature.dna),
             'svg': svg(creature.parts),
         }
@@ -423,7 +424,7 @@ def by_species(tree):
 
 def record(world):
     """All there is to save about a run: the fossil tree, and what really happened."""
-    return {**world.museum.tree(world.creatures, world.tick), 'truth': world.museum.chronicle.truth(world, name)}
+    return {'settings': world.settings.as_dict(), **world.museum.tree(world.creatures, world.tick), 'truth': world.museum.chronicle.truth(world, name)}
 
 
 # --- museums of past runs, on disk ---

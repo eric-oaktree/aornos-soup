@@ -184,6 +184,12 @@ def grow(dna):
     return parts
 
 
+def scaled(parts, by):
+    """The same body with every length `by` times as long."""
+    return [Part(p.kind, p.x * by, p.y * by, p.angle, p.length * by, p.width * by, p.hue, p.side, p.gene, p.marking)
+            for p in parts]
+
+
 def body_plan(parts):
     """How many of each kind of part, as a tuple in KINDS order."""
     counts = Counter(part.kind for part in parts)
