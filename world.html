@@ -2,23 +2,20 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Creature world</title>
+<title>World · Aornos Soup Kitchen</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/aornos.css">
 <style>
-:root { color-scheme:light dark; --bg:#f5f4ef; --card:#fff; --ink:#23241f; --dim:#6b6c64; --line:#dcdad0; --go:#2f6f4f; --ground:#e9ead9; --series:#257de0 }
-@media (prefers-color-scheme:dark) { :root { --bg:#181a17; --card:#222520; --ink:#e9e8e0; --dim:#9d9f94; --line:#363a33; --go:#7cc29c; --ground:#20251d; --series:#338ced } }
-* { box-sizing:border-box }
-body { margin:0; padding:16px 20px; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui,sans-serif }
+:root { --series:var(--go) }
+body { padding:16px 20px }
 header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-bottom:12px }
-h1 { font-size:18px; margin:0 } h2 { font-size:14px; margin:0 } a { color:var(--go) }
-button, select { font:inherit; padding:4px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:inherit }
-button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
-button:hover:not(:disabled) { border-color:var(--go) } button[aria-pressed=true] { background:var(--go); border-color:var(--go); color:var(--card) }
+h2 { font-size:14px; font-weight:600; margin:0 }
 /* The map and the sidebar both fit in the window, whatever its shape. The script sets --top, where they start. */
 main { --room:max(400px, calc(100dvh - var(--top, 64px) - 16px)); display:grid; gap:16px; align-items:start;
   grid-template-columns:minmax(0, calc(var(--room) * 1.4)) minmax(270px, 1fr) }
 #map { position:relative }
-#world { display:block; width:100%; aspect-ratio:7/5; background:var(--ground); border:1px solid var(--line); border-radius:8px; cursor:pointer; touch-action:none }
-#world:focus-visible { outline:2px solid var(--go) }
+#world { display:block; width:100%; aspect-ratio:7/5; background:var(--raised); border:1px solid var(--line); border-radius:8px; cursor:pointer; touch-action:none }
 #world.dragging { cursor:grabbing }
 #zoom { position:absolute; right:10px; bottom:10px; display:flex; gap:4px }
 #zoom button { min-width:32px }
@@ -38,7 +35,7 @@ aside { position:relative; height:var(--room); max-width:420px }
 #popup { position:absolute; inset:0; display:flex; flex-direction:column; padding:0; box-shadow:0 6px 24px #0004 }
 #popup[hidden] { display:none }
 #popup header { gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
-#popup header h2 { flex:1; font-style:italic; font-size:15px } #popup header div { display:flex; gap:6px; width:100% }
+#popup header h2 { flex:1; font-style:italic; font-size:16px } #popup header div { display:flex; gap:6px; width:100% }
 #picked { flex:1; overflow:auto; padding:10px; scrollbar-width:thin }
 #compare { flex:1; overflow:auto; padding:10px; scrollbar-width:thin } #compare[hidden], #picked[hidden] { display:none }
 #compare select { width:100% } #compare p { margin:8px 0 }
@@ -52,21 +49,14 @@ aside { position:relative; height:var(--room); max-width:420px }
   main { grid-template-columns:1fr } aside { height:auto; max-width:none }
   #popup { position:fixed; inset:auto 0 0; height:50dvh }
 }
-.dim { color:var(--dim); font-size:12px }
 #picked > svg:first-child { display:block; width:120px; height:120px; margin:auto }
 table { width:100%; border-collapse:collapse } td { border-top:1px solid var(--line); padding:2px 0 }
 td:last-child { text-align:right; font-variant-numeric:tabular-nums }
-.note { color:var(--dim); font-size:12px }
 h3 { font-size:14px; margin:10px 0 2px }
-.card svg.brain, #picked svg.brain { width:100%; height:auto; aspect-ratio:auto }
-.brain text { font-size:10px; fill:var(--ink) }
-.brain .neuron { fill:var(--card); stroke:var(--ink); stroke-width:1.5 }
-.plus { stroke:#257de0; background:#257de0 } .minus { stroke:#f47230; background:#f47230 }
-.key { display:inline-block; width:14px; height:3px; vertical-align:middle }
-#problem { color:#ec4647 }
+#problem { color:var(--danger) }
 </style>
 <header>
-  <h1>World</h1>
+  <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup Kitchen</span>World</h1></div>
   <button id="pause" title="Space">Pause</button>
   <label>Speed <select id="speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option><option value="30">30×</option></select></label>
   <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="broth">Broth (dissolved food)</option><option value="rainfall">Rainfall</option></select></label>
@@ -75,6 +65,7 @@ h3 { font-size:14px; margin:10px 0 2px }
   <a href="/">Breeder</a>
   <a href="/museum" target="_blank" id="museum">Museum</a>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
+  <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
 <main>
   <div id="map">

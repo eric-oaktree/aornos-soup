@@ -3,12 +3,17 @@ import gc
 import json
 import math
 import random
+import re
 import tempfile
+import threading
 import unittest
 import weakref
 from collections import Counter
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 from body import KINDS, MAX_PARTS, SECRETIONS, Part, body_plan, color_match, eye_reach, grow, marking_of, sight_table, stats
 from nerves import FEELS, FIRST_HEARING, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
@@ -19,7 +24,7 @@ import world as world_module
 from drawing import DRAW_ORDER, looks, svg
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
 from metabolism import TRAITS, metabolic_traits, metabolism
-from viewer import Simulation, breed_page, decode, encode
+from viewer import Handler, Simulation, breed_page, decode, encode
 from world import World
 
 
@@ -1545,6 +1550,33 @@ class MetabolismTest(unittest.TestCase):
         self.assertGreater(self.made(dormancy=0.95).upkeep, self.made().upkeep)
         self.assertEqual(self.made(dormancy=0.2).upkeep, self.made().upkeep)
         self.assertEqual(self.made(dormancy=0.2).vitals['dormancy'], 0)
+
+
+class PageTest(unittest.TestCase):
+    def test_pages_share_a_style_and_a_theme_choice(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def get(path):
+            with urlopen(f'http://127.0.0.1:{server.server_port}{path}', timeout=10) as reply:
+                return reply.headers['Content-Type'], reply.read()
+
+        for path in ('/', '/drift', '/world', '/museum'):
+            html = get(path)[1].decode()
+            self.assertIn('<select id="theme"><option value="system">', html)
+            used = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', html))
+            self.assertEqual(used, {'/static/logo.svg', '/static/theme.js', '/static/aornos.css'})
+        style = get('/static/aornos.css')[1].decode()
+        for name in ['logo.svg', 'theme.js', *re.findall(r'url\(([^)]+)\)', style)]:
+            kind, data = get(f'/static/{name}')
+            self.assertNotIn('text/html', kind)
+            self.assertTrue(data)
+        with self.assertRaises(HTTPError) as missing:
+            get('/static/../viewer.py')
+        self.assertEqual(missing.exception.code, 404)
+        missing.exception.close()
 
 
 if __name__ == '__main__':
