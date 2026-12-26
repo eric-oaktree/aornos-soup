@@ -25,7 +25,7 @@ import chronicle
 import museum
 from body import KINDS, body_plan, grow, stats
 from brain import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, Brain
-from creatures import ANCESTOR, SCALE, with_instinct
+from creatures import ANCESTOR, SCALE, WAYS, with_instinct
 from drawing import decode, encode, frame, svg
 from genome import mutability, mutate, random_dna, split
 from terrain import COLUMNS, HEIGHT, ROWS, WIDTH
@@ -275,7 +275,7 @@ class Simulation:
             earned = sum(c.eaten.values())
             if earned:
                 facts.append(('Lives on', ', '.join(f'{100 * v / earned:.0f}% {k}' for k, v in c.eaten.items() if v)))
-            if c.role == 'plant':
+            if c.lives_on_light:
                 facts += [('Water', f'{100 * c.water / c.vitals["tank"]:.0f}%'),
                           ('Space its seeds need', f'{c.spacing:.0f}'), ('Seeds fly up to', f'{c.seed_range:.0f}')]
             else:
@@ -286,7 +286,7 @@ class Simulation:
                                    'vision_range', 'vision_angle', 'smell_range')
                       if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
-            return {'html': f'{svg(c.parts)}<h2>{c.role.capitalize()}</h2>'
+            return {'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
                             f'<table>{rows}</table>{wiring(c.dna)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
 

@@ -142,7 +142,7 @@ function draw() {
 }
 
 // One small chart per group: plants far outnumber hunters, so a shared scale would hide them.
-const charts = ['Plants', 'Grazers', 'Hunters', 'Scavengers', 'Living in water'].map((name, i) => {
+const charts = ['Plants', 'Mixed feeders', 'Grazers', 'Hunters', 'Scavengers', 'Living in water'].map((name, i) => {
   const box = document.createElement('div')
   box.innerHTML = `<div class="head"><h2>${name}</h2><b></b></div>
     <svg class="plot" viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="${name} over time">

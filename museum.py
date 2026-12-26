@@ -51,7 +51,9 @@ def name(creature):
         (v['vision_range'] > 130, 'Mega'), (v['attack'] > 0, 'Oxy'), (v['roots'] > 4, 'Rhizo'),
         (v['light'] > 45, 'Macro'), (v['mass'] > 20, 'Titano'), (v['mass'] < 4, 'Micro'))
     prefix = next((word for fits, word in features if fits), 'Proto')
-    if creature.role == 'plant':
+    if creature.role == 'mixed':
+        suffix = 'monas'
+    elif creature.role == 'plant':
         suffix = 'phyton' if v['roots'] else 'phycus'
     elif creature.role == 'scavenger':
         suffix = 'saprus'
@@ -87,7 +89,7 @@ class Museum:
             return
         self.chronicle.consider(creature, tick, name)
         chance = DRY_CHANCE + (WET_CHANCE - DRY_CHANCE) * moisture
-        if creature.role != 'plant':
+        if not creature.lives_on_light:
             chance *= ANIMAL_BONUS
         if self.rng.random() >= chance:
             return

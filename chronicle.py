@@ -12,7 +12,7 @@ from collections import defaultdict
 
 from body import KINDS, body_plan
 from brain import SOURCES, TARGETS
-from creatures import ROLES
+from creatures import MIXED, ROLES, WAYS
 from drawing import encode
 
 EVERY = 100             # ticks between looks at the world
@@ -35,7 +35,7 @@ ABILITIES = {
     'armor': lambda c: c.vitals['armor'] > 0,
     'a brain that moves the body': lambda c: c.can_act and c.brain.goes,
     'a brain that works the mouth': lambda c: c.brain.bites and c.vitals['bite'] > 0,
-    **{f'a {role}': lambda c, role=role: c.role == role for role in ROLES.values() if role != 'plant'},
+    **{f'a {title}': lambda c, role=role: c.role == role for role, title in WAYS.items() if role != 'plant'},
 }
 FEATS = {
     'most children': lambda c: c.children,
@@ -94,7 +94,7 @@ class Chronicle:
             return round(sum(values) / len(values), 2) if values else 0
         earned = {source: sum(c.eaten[source] for c in living) for source in ROLES}
         total = sum(earned.values()) or 1
-        plants = [c for c in living if c.role == 'plant']
+        plants = [c for c in living if c.lives_on_light]
         depth, tile = world.terrain.depth, world.terrain.tile
         return {
             'tick': world.tick, **world.counts(),
@@ -193,7 +193,7 @@ creatures grow from DNA, and spread only by gathering enough energy to breed. A 
 **If you are asked to summarize it:** pick out the most interesting and most successful creatures, tell the story
 of how they came about, and cite ids and ticks. {'Compare what the fossils suggest with what really happened. ' if truth else ''}
 Say when something is a guess. Names are invented, but endings follow the way of life: -phycus water plant, -phyton rooted
-plant, -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger.""",
+plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0f}% of its energy by eating), -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger.""",
            '\n# Part 1: the fossil record', f"""
 What a paleontologist could know. Only a small share of the dead fossilize: wet ground keeps more, animals are
 favored, and the newborn never do. At most 400 are kept, so in a long run many old ones have worn away. {len(fossils)} fossils.

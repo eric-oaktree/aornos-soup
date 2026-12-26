@@ -30,7 +30,7 @@ FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
 ABSORB = 1.0            # how fast a mouth feeds with no brain to work it, compared with biting
-LEAFY_GUT = 0.8         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
+LEAFY_GUT = 0.5         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
                         # gets the best of both lives and nothing ever gives up its leaves
 PROVEN = 0.5            # energy it must earn, in multiples of its build cost, before its own diet
                         # says what it is; until then it counts as whatever its parent was
@@ -109,6 +109,8 @@ GERM = (
 )
 
 ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger'}     # by main source of energy
+WAYS = {'plant': 'plant', 'mixed': 'mixed feeder', 'grazer': 'grazer', 'hunter': 'hunter', 'scavenger': 'scavenger'}
+MIXED = 0.1             # share of its energy a creature living on light gets by eating before it is no mere plant
 
 _POSITION, _MIRROR = FIELDS.index('position'), FIELDS.index('mirror')
 _ids = itertools.count(1)
@@ -172,18 +174,25 @@ class Creature:
 
     @property
     def role(self):
-        """How it makes its living: 'plant', 'grazer', 'hunter' or 'scavenger'.
+        """How it makes its living, one of WAYS. A 'mixed' feeder lives mainly on light but eats too.
 
         This is what it has actually lived on. Until it has earned enough to tell, it is
         what its parent was, and with no parent, what it is built for.
         """
-        if sum(self.eaten.values()) >= self.build_cost * PROVEN:
-            return ROLES[max(self.eaten, key=self.eaten.get)]
+        earned = sum(self.eaten.values())
+        if earned >= self.build_cost * PROVEN:
+            main = ROLES[max(self.eaten, key=self.eaten.get)]
+            return 'mixed' if main == 'plant' and self.eaten['light'] < earned * (1 - MIXED) else main
         if self.habit:
             return self.habit
         if self.is_plant:
             return 'plant'
         return 'hunter' if self.vitals['digest_flesh'] > self.vitals['digest_leaf'] else 'grazer'
+
+    @property
+    def lives_on_light(self):
+        """Mainly, at least. Such creatures need room to grow and spread by seed."""
+        return self.role in ('plant', 'mixed')
 
     @property
     def moving(self):
@@ -296,6 +305,7 @@ class Remains:
     It has just enough of a creature's attributes to be seen, smelled and bitten like one.
     """
     role = 'remains'
+    lives_on_light = False
     moving = can_act = False
     age = 0
 

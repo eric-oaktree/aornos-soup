@@ -5,7 +5,7 @@
 <title>Fossil museum</title>
 <style>
 :root { color-scheme:dark; --bg:#171412; --card:#24201c; --ink:#efe8dc; --dim:#a89c8a; --line:#443c33; --go:#d9b36c;
-  --plant:#00a888; --grazer:#338ced; --hunter:#e76624; --scavenger:#a45fd0 }
+  --plant:#00a888; --mixed:#c9a227; --grazer:#338ced; --hunter:#e76624; --scavenger:#a45fd0 }
 * { box-sizing:border-box }
 body { margin:0; height:100vh; display:grid; grid-template-rows:auto 1fr; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui,sans-serif }
 header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; padding:12px 18px }
@@ -56,7 +56,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
 <script src="/d3.min.js"></script>
 <script>
 const COLUMN = 112, SLAB = 92
-const ROLES = {plant: 'Plants', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers'}
+const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers'}
 const ROCK = ['#5b4a3a', '#6b5844', '#4e4338', '#76624a', '#5f5140', '#473d35']
 const picture = svg => 'data:image/svg+xml,' + encodeURIComponent(svg)
 const svg = d3.select('#tree'), scene = svg.append('g')
@@ -102,7 +102,7 @@ function draw() {
   const curve = d3.linkVertical().x(d => d.x).y(d => d.y)
   links.selectAll('.branch').data(root.links(), d => d.target.data.id).join('path')
     .attr('class', 'link branch').attr('d', curve)
-  // Dashed lines run up to the present from lineages with living descendants.
+  // Dashed lines run up to the present from fossils with living descendants.
   links.selectAll('.alive').data(root.descendants().filter(d => d.data.living), d => d.data.id).join('path')
     .attr('class', 'link alive').attr('d', d => `M${d.x},${d.y}V${extent.top + 60}`)
 
@@ -182,7 +182,7 @@ function describe() {
   const say = (tag, text, kind) => panel.append(tag).attr('class', kind || null).text(text)
   if (!picked) {
     say('h2', 'What the rocks tell us')
-    say('p', 'Each fossil sits in the layer when it was born, with the oldest at the bottom. Lines join each one to its nearest known ancestor. Grey dots are common ancestors that must have lived but were never found. Dashed green lines lead to creatures alive today.')
+    say('p', 'Each fossil sits in the layer when it was born, with the oldest at the bottom. Lines join each one to its nearest known ancestor. Grey dots are common ancestors that must have lived but were never found. Dashed green lines lead from fossils to their descendants alive today.')
     return
   }
   const node = picked.data, f = node.fossil
@@ -190,7 +190,7 @@ function describe() {
   say('h2', node.label)
   if (!f) {
     const below = picked.descendants().filter(d => d !== picked && d.data.fossil).length
-    say('p', `${below} fossil${below === 1 ? '' : 's'} found among its descendants.` + alive)
+    say('p', `${below} fossil${below === 1 ? '' : 's'} found among its descendants.`)
     return
   }
   say('div', `${ROLES[f.role].slice(0, -1)}, generation ${f.generation}`, 'dim')
@@ -246,6 +246,14 @@ async function load(run, keepView) {
   }
   const pickedId = keepView && picked?.data.id
   root = d3.stratify().id(d => d.id).parentId(d => d.parent)(data.nodes)
+  // A line can only be known to live on if something in it was found, so survivors below
+  // an ancestor that never was are credited to the nearest fossil above it, if any.
+  root.each(d => {
+    if (d.data.fossil || !d.data.living) return
+    const found = d.ancestors().find(a => a.data.fossil)
+    if (found) found.data.living += d.data.living
+    d.data.living = 0
+  })
   root.sort((a, b) => a.data.born - b.data.born)
   picked = pickedId ? root.find(d => d.data.id === pickedId) || null : null
   d3.select('#run').selectAll('option').data(data.runs).join('option').attr('value', d => d)

@@ -16,8 +16,8 @@ from collections import defaultdict
 import museum
 from body import body_plan
 from chronicle import EVERY
-from creatures import (ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, ROLES, SCATTER, WATER_PLANT, Creature,
-                       Remains)
+from creatures import (ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, SCATTER, WATER_PLANT, WAYS,
+                       Creature, Remains)
 from genome import FIELDS, mutate
 from museum import Line, Museum
 from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
@@ -96,7 +96,7 @@ class World:
         self.museum = Museum(random.Random(seed))   # its own dice, so fossils don't change history
         self.niches = {}    # (role, lives in water) -> (DNA, line) of the latest to raise two children
         self.arrivals = []  # [tick, role, lives in water] for each group of wanderers
-        self.history = []   # [tick, plants, grazers, hunters, all in water]
+        self.history = []   # [tick, how many live each of WAYS, all in water]
         for dna, count, varied in founders:
             for _ in range(count):
                 dna = list(dna)
@@ -123,7 +123,7 @@ class World:
     @staticmethod
     def _niche(c):
         """Its way of life: role, and whether it is built for water."""
-        if c.role == 'plant':
+        if c.lives_on_light:
             return 'plant', not c.vitals['roots']
         return c.role, c.vitals['breathe_water'] > c.vitals['breathe_air']
 
@@ -152,7 +152,7 @@ class World:
         self.creatures.append(creature)
 
     def counts(self):
-        tally = dict.fromkeys(ROLES.values(), 0)
+        tally = dict.fromkeys(WAYS, 0)
         for c in self.creatures:
             tally[c.role] += 1
         return tally
@@ -323,7 +323,7 @@ class World:
     def _eat(self, c, target, strength=1.0):
         """Bite, keep what it can digest, and leave the rest as droppings."""
         kept = c.digestion(target)
-        source = {'plant': 'plants', 'remains': 'remains'}.get(target.role, 'animals')
+        source = 'plants' if target.lives_on_light else 'remains' if target.role == 'remains' else 'animals'
         taken = c.bite(target, strength)
         c.gain(taken * kept, source)
         self.terrain.enrich(self.terrain.tile(c.x, c.y), taken * (1 - kept) * FEEDS_SOIL)
@@ -503,7 +503,7 @@ class World:
         for gx in range(int((x - gap) // CELL), int((x + gap) // CELL) + 1):
             for gy in range(int((y - gap) // CELL), int((y + gap) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
-                    if other.alive and other.role == 'plant':
+                    if other.alive and other.lives_on_light:
                         dx = (other.x - x + WIDTH / 2) % WIDTH - WIDTH / 2
                         dy = (other.y - y + HEIGHT / 2) % HEIGHT - HEIGHT / 2
                         if dx * dx + dy * dy < gap * gap:
@@ -513,7 +513,7 @@ class World:
     def _breed(self, parent, grid):
         parent.next_breeding = parent.age + BREED_WAIT
         rng = self.rng
-        rooted = parent.role == 'plant'
+        rooted = parent.lives_on_light
         throw = parent.seed_range if rooted else SCATTER
         angle, distance = rng.uniform(0, math.tau), rng.uniform(parent.radius, throw)
         x = (parent.x + math.cos(angle) * distance) % WIDTH
@@ -548,7 +548,8 @@ def main():
     parser.add_argument('--save', action='store_true', help='keep the run in the museum when it ends')
     args = parser.parse_args()
     world = World(args.seed, origins=not args.classic)
-    print(f'{"tick":>7} {"plants":>7} {"grazers":>8} {"hunters":>8} {"in water":>9} {"body plans":>11} {"max gen":>8}')
+    print(f'{"tick":>7} {"plants":>7} {"mixed":>6} {"grazers":>8} {"hunters":>8} {"scavengers":>11} '
+          f'{"in water":>9} {"body plans":>11} {"max gen":>8}')
     every = max(1, args.ticks // 20)
     for _ in range(args.ticks):
         world.step()
@@ -556,7 +557,8 @@ def main():
             n = world.counts()
             plans = len({body_plan(c.parts) for c in world.creatures})
             oldest = max((c.generation for c in world.creatures), default=0)
-            print(f'{world.tick:7} {n["plant"]:7} {n["grazer"]:8} {n["hunter"]:8} {world.history[-1][4]:9} {plans:11} {oldest:8}')
+            print(f'{world.tick:7} {n["plant"]:7} {n["mixed"]:6} {n["grazer"]:8} {n["hunter"]:8} {n["scavenger"]:11} '
+                  f'{world.history[-1][-1]:9} {plans:11} {oldest:8}')
     if args.save:
         run = time.strftime('%Y-%m-%d-%H%M%S')
         museum.save(run, museum.record(world))

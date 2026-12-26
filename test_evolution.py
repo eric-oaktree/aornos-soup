@@ -307,6 +307,9 @@ class OriginsTest(unittest.TestCase):
         c.gain(c.build_cost, 'plants')
         self.assertEqual(c.role, 'grazer')
         c.gain(c.build_cost * 2, 'light')
+        self.assertEqual(c.role, 'mixed')
+        self.assertTrue(c.lives_on_light)
+        c.gain(c.build_cost * 20, 'light')
         self.assertEqual(c.role, 'plant')
 
     def test_origins_starts_from_specks_alone_and_nobody_wanders_in(self):
