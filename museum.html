@@ -28,9 +28,11 @@ aside { overflow:auto; padding:16px; border:1px solid var(--line); border-width:
 .dot { stroke:#171412; stroke-width:1; vector-effect:non-scaling-stroke } .picked .dot { stroke:#fff; stroke-width:3 }
 .detail, .name { display:none } .near .detail { display:block } .near .fossil .dot { display:none } .close .name { display:block }
 .node text { fill:var(--ink); text-anchor:middle; font:italic 11px Georgia,serif; paint-order:stroke; stroke:#171412; stroke-width:3 }
+.bar { stroke:#171412; stroke-width:1; vector-effect:non-scaling-stroke } .picked .bar { stroke:#fff; stroke-width:3 }
 .origin text, .life text { font:600 13px system-ui }
 .stone { filter:sepia(1) saturate(.45) contrast(.85) brightness(.8) } .in-life .stone { filter:none } .in-life .slab { fill:#d9d5c3 }
 .axis text { fill:#efe8dc; font-size:11px; paint-order:stroke; stroke:#171412; stroke-width:3 }
+aside ul { margin:4px 0; padding-left:18px } th { color:var(--dim); font-size:12px; font-weight:400; text-align:right } th:first-child { text-align:left }
 aside h2 { font:italic 600 20px Georgia,serif; margin:0 } aside h3 { font-size:14px; margin:14px 0 2px }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0 } figure { margin:0; text-align:center }
 figure img { display:block; width:100%; background:#b9a98a; border-radius:14px 9px 16px 8px } figure:last-child img { background:#d9d5c3 }
@@ -41,6 +43,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
 <header>
   <h1>Fossil museum</h1>
   <label>Run <select id="run"></select></label>
+  <label>Show <select id="view"><option value="">Every fossil</option><option value="species">Species as bars</option></select></label>
   <span id="roles"></span>
   <label><input type="checkbox" id="life"> Colors in life</label>
   <button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="fit">Whole tree</button>
@@ -55,6 +58,9 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
 </main>
 <script src="/d3.min.js"></script>
 <script>
+// A fossil, or a species standing for all of its fossils.
+const isFind = d => Boolean(d.data.fossil), isSpecies = d => d.data.kind === 'species'
+const barTop = d => isSpecies(d) ? y(d.data.last) : d.y
 const COLUMN = 112, SLAB = 92
 const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers', soaker: 'Broth feeders'}
 const ROCK = ['#5b4a3a', '#6b5844', '#4e4338', '#76624a', '#5f5140', '#473d35']
@@ -62,7 +68,7 @@ const picture = svg => 'data:image/svg+xml,' + encodeURIComponent(svg)
 const svg = d3.select('#tree'), scene = svg.append('g')
 const rocks = scene.append('g'), links = scene.append('g'), nodes = scene.append('g'), axis = svg.append('g').attr('class', 'axis')
 const hiddenRoles = new Set()
-let data = null, root = null, y = null, extent = null, picked = null, at = d3.zoomIdentity, asked = 0
+let pickNext = null, data = null, root = null, y = null, extent = null, picked = null, at = d3.zoomIdentity, asked = 0
 
 const zoom = d3.zoom().scaleExtent([.005, 6]).on('zoom', event => { at = event.transform; scene.attr('transform', at); adapt() })
 svg.call(zoom).on('dblclick.zoom', null)
@@ -74,9 +80,9 @@ function layout() {
   const place = node => {
     const children = node.children || [], half = Math.ceil(children.length / 2)
     children.slice(0, half).forEach(place)
-    if (node.data.kind === 'fossil') node.x = COLUMN * column++
+    if (isFind(node)) node.x = COLUMN * column++
     children.slice(half).forEach(place)
-    if (node.data.kind !== 'fossil') node.x = d3.mean(children, c => c.x) ?? COLUMN * column++
+    if (!isFind(node)) node.x = d3.mean(children, c => c.x) ?? COLUMN * column++
   }
   place(root)
   const width = Math.max(column * COLUMN, 600), height = Math.min(Math.max(width * .45, 700), 7000)
@@ -99,24 +105,27 @@ function draw() {
     return d3.line().curve(d3.curveBasis)(edge) + `V${d.from + 9}H${extent.left - 3000}Z`
   })
 
-  const curve = d3.linkVertical().x(d => d.x).y(d => d.y)
+  // A species branches off the bar of the one before it at the age of the fossil they share.
+  const curve = d3.linkVertical().source(d => [d.source.x, d.target.data.branch === undefined ? d.source.y : y(d.target.data.branch)])
+    .target(d => [d.target.x, d.target.y])
   links.selectAll('.branch').data(root.links(), d => d.target.data.id).join('path')
     .attr('class', 'link branch').attr('d', curve)
   // Dashed lines run up to the present from fossils with living descendants.
   links.selectAll('.alive').data(root.descendants().filter(d => d.data.living), d => d.data.id).join('path')
-    .attr('class', 'link alive').attr('d', d => `M${d.x},${d.y}V${extent.top + 60}`)
+    .attr('class', 'link alive').attr('d', d => `M${d.x},${barTop(d)}V${extent.top + 60}`)
 
   const all = nodes.selectAll('.node').data(root.descendants(), d => d.data.id).join(enter => {
     const g = enter.append('g').attr('tabindex', 0).attr('role', 'button')
       .on('click', (event, d) => pick(d))
       .on('keydown', (event, d) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(d) } })
     g.append('title')
+    g.filter(isSpecies).append('rect').attr('class', 'bar')
     g.append('circle').attr('class', 'dot')
-    const found = g.filter(d => d.data.kind === 'fossil')
+    const found = g.filter(isFind)
     const slab = found.append('g').attr('class', 'detail')
     slab.append('path').attr('class', 'slab').attr('d', d => {
       // An irregular chip of stone, always the same shape for the same fossil.
-      const chip = d3.randomUniform.source(d3.randomLcg(d.data.id / 1e6))(.86, 1.04)
+      const chip = d3.randomUniform.source(d3.randomLcg((d.data.first ?? d.data.id) / 1e6))(.86, 1.04)
       return d3.lineRadial().curve(d3.curveCatmullRomClosed)(d3.range(9).map(i => [i / 9 * 2 * Math.PI, SLAB / 2 * chip()]))
     })
     slab.append('image').attr('class', 'stone').attr('x', -SLAB * .44).attr('y', -SLAB * .44).attr('width', SLAB * .88).attr('height', SLAB * .88)
@@ -124,8 +133,9 @@ function draw() {
     g.filter(d => d.data.kind === 'origin' || d.data.kind === 'life').append('text').attr('class', 'root-name').attr('y', 26)
     return g
   })
-  all.attr('class', d => `node ${d.data.kind}`).attr('transform', d => `translate(${d.x},${d.y})`)
-  all.select('title').text(d => d.data.label)
+  all.attr('class', d => `node ${isFind(d) ? 'fossil' : d.data.kind}`).attr('transform', d => `translate(${d.x},${d.y})`)
+  all.select('title').text(d => isSpecies(d) ? `${d.data.label}: ${d.data.finds} found, ticks ${d.data.born.toLocaleString()} to ${d.data.last.toLocaleString()}` : d.data.label)
+  all.select('.bar').attr('fill', color).attr('y', d => barTop(d) - d.y).attr('height', d => Math.max(d.y - barTop(d), 2))
   all.select('.dot').attr('fill', color)
   all.select('.slab').attr('stroke', color)
   all.select('text').text(d => d.data.label)
@@ -140,7 +150,9 @@ const color = d => d.data.fossil ? `var(--${d.data.fossil.role})` : d.data.kind 
 function adapt() {
   if (!root) return
   svg.classed('near', at.k > .27).classed('close', at.k > .7)
-  nodes.selectAll('.dot').attr('r', d => Math.max(d.data.kind === 'fossil' ? 9 : 5, (d.data.kind === 'fossil' ? 4.5 : 2.5) / at.k))
+  nodes.selectAll('.dot').attr('r', d => isSpecies(d) ? 0 : Math.max(isFind(d) ? 9 : 5, (isFind(d) ? 4.5 : 2.5) / at.k))
+  const thick = Math.min(COLUMN * .7, Math.max(16, 7 / at.k))
+  nodes.selectAll('.bar').attr('width', thick).attr('x', -thick / 2)
   nodes.selectAll('.root-name').style('font-size', `${Math.max(13, 12 / at.k)}px`).attr('y', Math.max(26, 20 / at.k))
   const {width, height} = svg.node().getBoundingClientRect()
   if (at.k > .27) nodes.selectAll('.fossil').each(function (d) {
@@ -182,10 +194,17 @@ function describe() {
   const say = (tag, text, kind) => panel.append(tag).attr('class', kind || null).text(text)
   if (!picked) {
     say('h2', 'What the rocks tell us')
+    if (data.view === 'species') {
+      say('p', 'Each bar is a species: every fossil with the same name. It runs from the birth of the first one found to the death of the last, with the oldest layers at the bottom. The picture is the first find.')
+      say('p', 'Lines show which species each came from, as far as the fossils tell. A dashed green line means some are alive today. A species surely lived somewhat before its first fossil and after its last.')
+      say('p', 'Click a bar to see what changed.')
+      return
+    }
     say('p', 'Each fossil sits in the layer when it was born, with the oldest at the bottom. Lines join each one to its nearest known ancestor. Grey dots are common ancestors that must have lived but were never found. Dashed green lines lead from fossils to their descendants alive today.')
     return
   }
   const node = picked.data, f = node.fossil
+  if (isSpecies(picked)) return describeSpecies(panel, say)
   const alive = node.living ? ` ${node.living} living creature${node.living === 1 ? ' descends' : 's descend'} from it.` : ''
   say('h2', node.label)
   if (!f) {
@@ -212,6 +231,7 @@ function describe() {
     const button = panel.append('p').append('button').text(`Go to ancestor: ${older.data.label}`)
     button.on('click', () => pick(older))
   }
+  if (older && older.data.label !== node.label) renamed(panel, older.data.label, node.label)
   const label = key => key[0].toUpperCase() + key.slice(1).replace('_', ' ')
   const change = (now, before) => {
     if (!older) return []
@@ -227,24 +247,82 @@ function describe() {
   if (older) say('p', 'The last column compares it with its nearest found ancestor.', 'dim')
 }
 
+// What each word in a name says.
+function meanings(name) {
+  const [stem, color] = name.split(' '), {words} = data
+  const suffix = Object.keys(words.suffix).find(end => stem.endsWith(end)), prefix = stem.slice(0, -suffix.length)
+  return {Body: [prefix, words.prefix[prefix]], 'Way of life': [suffix, words.suffix[suffix]], Color: [color, words.color[color]]}
+}
+
+function renamed(panel, before, after) {
+  const was = meanings(before), now = meanings(after)
+  panel.append('h3').text(`Why it isn’t ${before}`)
+  const items = panel.append('ul').selectAll('li').data(Object.keys(now).filter(k => was[k][0] !== now[k][0])).join('li')
+  items.append('b').text(k => k)
+  items.selectAll('div').data(k => [was[k], now[k]]).join('div').attr('class', 'dim').text(([word, meaning]) => `${word}: ${meaning}`)
+}
+
+function describeSpecies(panel, say) {
+  const node = picked.data, {fossil: first, latest: last, before} = node, tick = t => t.toLocaleString()
+  const parent = before && picked.parent
+  say('h2', node.label)
+  say('div', `${ROLES[first.role]} · ${node.finds} fossil${node.finds === 1 ? '' : 's'}`, 'dim')
+  const pair = panel.append('div').attr('class', 'pair')
+  for (const [caption, f] of node.finds > 1 ? [['First found', first], ['Last found', last]] : [['The only one found', first]]) {
+    const figure = pair.append('figure')
+    figure.append('img').attr('class', 'stone').attr('src', picture(f.svg)).attr('alt', caption)
+    figure.append('figcaption').text(caption)
+  }
+  say('p', `Found from tick ${tick(node.born)} to ${tick(node.last)}, a span of ${tick(node.last - node.born)}. `
+    + (node.living ? `${tick(node.living)} alive ${data.run === data.current ? 'now' : 'at the end'}.` : data.species ? 'None alive.' : ''))
+  if (node.arose > 1) say('p', `The fossils suggest it evolved ${node.arose} separate times. The bar joins them all, and the line shows where the first came from.`)
+  if (parent) {
+    panel.append('p').append('button').text(`Go to ${parent.data.label}, which it came from`).on('click', () => pick(parent))
+    renamed(panel, parent.data.label, node.label)
+  }
+  const others = (picked.children || []).filter(isSpecies)
+  if (others.length) {
+    say('h3', 'Gave rise to')
+    panel.append('ul').selectAll('li').data(others).join('li').append('button').text(d => d.data.label).on('click', (event, d) => pick(d))
+  }
+  const columns = [...(before ? [['Before', before]] : []), ['First', first], ...(node.finds > 1 ? [['Last', last]] : [])]
+  const table = (title, keys, read) => {
+    const rows = keys.map(key => [key[0].toUpperCase() + key.slice(1).replace('_', ' '), ...columns.map(([, f]) => read(f, key) || 0)])
+      .filter(row => row.slice(1).some(Boolean))
+    say('h3', title)
+    const body = panel.append('table')
+    body.append('tr').selectAll('th').data(['', ...columns.map(c => c[0])]).join('th').text(t => t)
+    body.selectAll('.row').data(rows).join('tr').attr('class', 'row').selectAll('td').data(d => d).join('td').text(d => d)
+      .style('color', function (d, i) { return i > 1 && d !== this.previousSibling.textContent && String(d) !== this.previousSibling.textContent ? 'var(--go)' : null })
+  }
+  const all = part => [...new Set(columns.flatMap(([, f]) => Object.keys(f[part])))]
+  table('Body', all('parts'), (f, key) => f.parts[key])
+  table('Abilities', all('stats'), (f, key) => f.stats[key])
+  table('Nerves and DNA', ['neurons', 'genes'], (f, key) => f[key])
+  say('p', (before ? `“Before” is the ${parent.data.label} fossil it came from. ` : '') + 'Colored numbers differ from the one to their left.', 'dim')
+}
+
 // Which fossils a tree holds. A full museum loses one for each it gains, so a count won't do.
-const finds = tree => tree.nodes.filter(n => n.fossil).map(n => n.id).join()
+const finds = tree => tree.nodes.filter(n => n.fossil).map(n => `${n.id} ${n.finds} ${n.last} ${n.finds && n.living > 0}`).join()
 
 async function load(run, keepView) {
-  const request = ++asked
+  const request = ++asked, view = d3.select('#view').property('value')
   try {
-    const reply = await fetch(`/museum/tree?run=${encodeURIComponent(run)}`)
+    const reply = await fetch(`/museum/tree?run=${encodeURIComponent(run)}&view=${view}`)
     if (!reply.ok) throw new Error('that museum could not be opened')
     const next = await reply.json()
     if (request !== asked) return    // a newer choice was made meanwhile
     // Redraw only for new finds, so watching a live run stays smooth.
-    if (keepView && data && data.run === next.run && finds(data) === finds(next)) return
+    next.view = view
+    if (keepView && data && data.view === view && data.run === next.run && finds(data) === finds(next)) return
     data = next
   } catch (error) {
     if (request === asked) d3.select('#count').text(`Can’t load the museum: ${error.message}. Is viewer.py running?`)
     return
   }
-  const pickedId = keepView && picked?.data.id
+  // Between views, a fossil stands for its species and a species for its first fossil.
+  const pickedId = pickNext ?? (keepView && picked?.data.id)
+  pickNext = null
   root = d3.stratify().id(d => d.id).parentId(d => d.parent)(data.nodes)
   // A line can only be known to live on if something in it was found, so survivors below
   // an ancestor that never was are credited to the nearest fossil above it, if any.
@@ -259,7 +337,7 @@ async function load(run, keepView) {
   d3.select('#run').selectAll('option').data(data.runs).join('option').attr('value', d => d)
     .text(d => d === data.current ? 'Running now' : d.replace(/^(\d+-\d+-\d+)-(\d\d)(\d\d)(\d\d)/, '$1 $2:$3:$4'))
     .property('selected', d => d === data.run)
-  d3.select('#count').text(`${data.fossils} fossil${data.fossils === 1 ? '' : 's'}, up to tick ${data.tick.toLocaleString()}`)
+  d3.select('#count').text(summary())
   d3.select('#empty').attr('hidden', data.fossils ? '' : null)
     .text('Nothing has been dug up yet. Leave the world running and fossils will turn up here.')
   linkReport()
@@ -267,6 +345,13 @@ async function load(run, keepView) {
   draw()
   describe()
   if (!keepView) whole(false)
+}
+
+function summary() {
+  const shown = data.nodes.filter(n => n.kind === 'fossil').length, kinds = data.nodes.filter(n => n.kind === 'species').length
+  return `${data.fossils.toLocaleString()} fossil${data.fossils === 1 ? '' : 's'}`
+    + (kinds ? ` of ${kinds} species` : shown < data.fossils ? ` (${shown} shown, with the first and last of each species)` : '')
+    + `, up to tick ${data.tick.toLocaleString()}`
 }
 
 function linkReport() {
@@ -285,6 +370,10 @@ for (const [role, title] of Object.entries(ROLES)) {
   label.append('span').text(title)
 }
 d3.select('#run').on('change', event => load(event.target.value, false))
+d3.select('#view').on('change', () => {
+  pickNext = picked?.data.fossil ? picked.data.first ?? picked.data.label : null
+  if (data) load(data.run, false)
+})
 d3.select('#life').on('change', event => svg.classed('in-life', event.target.checked))
 d3.select('#in').on('click', () => svg.transition().call(zoom.scaleBy, 1.7))
 d3.select('#out').on('click', () => svg.transition().call(zoom.scaleBy, 1 / 1.7))

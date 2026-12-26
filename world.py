@@ -139,6 +139,7 @@ class World:
             if self._suits(creature):
                 break
         creature.line = Line(creature.id, parent_line, self.tick, 'arrivals from the breeder')
+        creature.line.species = museum.classify(creature, self.tick, parent_line, creature.dna)
         self._welcome(creature)
         return creature
 
@@ -651,6 +652,7 @@ class World:
         if parent.children == 2 and parent.role != 'scavenger':
             self.niches[self._niche(parent)] = parent.dna, parent.line
         child.line = Line(child.id, parent.line, self.tick, None)
+        child.line.species = museum.classify(child, self.tick, parent.line, parent.dna)
         if child.can_act and parent.can_act:
             child.parent = parent
             parent.young.append(child)

@@ -6,6 +6,7 @@ import random
 import tempfile
 import unittest
 import weakref
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -55,9 +56,10 @@ class EvolutionTest(unittest.TestCase):
             return sorted((source, target) for source, target, _ in nerves.grown)
         parent = NervousSystem(ANCESTOR)
         children = [NervousSystem(inherit(ANCESTOR, rng, 0.3)) for _ in range(600)]
+        broken = sum(bool(Counter(wiring(parent)) - Counter(wiring(c))) for c in children)      # lost a wire
         rewired = sum(wiring(c) != wiring(parent) for c in children)
         tuned = sum(wiring(c) == wiring(parent) and c.grown != parent.grown for c in children)
-        self.assertLess(rewired, 90)
+        self.assertLess(broken, 90)
         self.assertGreater(rewired, 10)     # new wiring must still turn up
         self.assertGreater(tuned, 90)
 
@@ -96,10 +98,23 @@ class EvolutionTest(unittest.TestCase):
         with mock.patch('nerves.mutate', lambda dna, rng, rate: dna):
             self.assertEqual(inherit(old, random.Random(1), 0), old)
 
+    def test_what_can_move_sometimes_sprouts_a_weak_wire_it_can_use(self):
+        ways = set()
+        with mock.patch('nerves.mutate', lambda dna, rng, rate: dna), mock.patch('nerves.SPROUT_RATE', 1), \
+                mock.patch('nerves.SPLIT_RATE', 0):
+            for seed in range(200):
+                (source, target, weight), = NervousSystem(inherit(SOAKER, random.Random(seed))).grown
+                self.assertNotIn(SOURCES[source], [sense for senses in FEELS.values() for sense in senses])
+                self.assertIn(TARGETS[target], ('turn', 'go', 'tumble', 'mood'))
+                self.assertLessEqual(abs(weight), 1)
+                ways.add((source, target))
+            self.assertGreater(len(ways), 10)
+            self.assertEqual(inherit(PLANT, random.Random(1)), PLANT)     # it can't move
+
     def test_a_neuron_grown_inside_a_wire_hardly_changes_anything(self):
         dna = GERM + wire('hunger', 'turn', 2) + neuron('neuron 5') + wire('pain', 'neuron 5', 1) + wire('neuron 5', 'go', 1)
         with mock.patch('nerves.mutate', lambda dna, rng, rate: dna), mock.patch('nerves.SPLIT_RATE', 1000), \
-                mock.patch('nerves.WITHER_RATE', 0):
+                mock.patch('nerves.WITHER_RATE', 0), mock.patch('nerves.SPROUT_RATE', 0):
             for seed in range(40):
                 child = inherit(dna, random.Random(seed))
                 before, after = NervousSystem(dna), NervousSystem(child)
@@ -214,6 +229,41 @@ class WorldTest(unittest.TestCase):
         first = simulation.step(0, 0)
         self.assertEqual(len(first['bodies']), len(first['creatures']))
         self.assertEqual(simulation.step(0, first['newest'])['bodies'], [])
+
+    def test_every_living_creature_is_listed_under_its_way_of_life_and_species(self):
+        simulation = Simulation()
+        simulation.step(100, 0)
+        *ways, in_water = simulation.species()
+        counts = simulation.world.counts()
+        self.assertEqual([sum(len(ids) for _, ids in way) for way in ways], list(counts.values()))
+        listed = {i: name for way in ways for name, ids in way for i in ids}
+        self.assertEqual(set(listed), {c.id for c in simulation.world.creatures})
+        self.assertTrue(all(listed[i] == name for name, ids in in_water for i in ids))
+        shown = simulation.inspect(next(iter(listed)))
+        self.assertTrue(shown['alive'])
+        self.assertEqual(shown['name'], listed[next(iter(listed))])
+        self.assertFalse(simulation.inspect(0)['alive'])
+
+    def test_comparing_explains_a_change_of_color(self):
+        simulation = Simulation()
+        world = simulation.world
+        world.creatures.clear()
+        parent = world.add(list(SOAKER))
+        dna = list(parent.dna)
+        dna[FIELDS.index('hue')] = (dna[FIELDS.index('hue')] + 0.3) % 1
+        child = world.add(dna, parent.line)
+        child.line.species.before = parent.dna
+        old, new = museum.name(parent), museum.name(child)
+        for other in ('', old):
+            html = simulation.compare(child.id, other)['html']
+            self.assertIn(old, html)
+            self.assertIn(new, html)
+            self.assertIn('Only the color word differs', html)
+            self.assertIn('<td>Hue</td>', html)
+            self.assertNotIn('<td>Mass</td>', html)
+        self.assertIn('first kinds', simulation.compare(parent.id)['html'])
+        self.assertIn('has died', simulation.compare(0)['html'])
+        self.assertIn('None of that species', simulation.compare(child.id, 'no such')['html'])
 
 
 class MindTest(unittest.TestCase):
@@ -884,6 +934,58 @@ class MuseumTest(unittest.TestCase):
             for bad in ('../viewer', '2026-01-02-030406', ''):
                 with self.assertRaises(ValueError):
                     museum.load(bad)
+
+    def test_every_name_can_be_explained(self):
+        words = museum.WORDS
+        for prefix in words['prefix']:
+            for suffix in words['suffix']:
+                said = museum.meanings(f'{prefix}{suffix} flavus')
+                self.assertEqual((said['prefix'][0], said['suffix'][0], said['color'][0]), (prefix, suffix, 'flavus'))
+
+    def test_a_species_begins_with_the_child_whose_name_changed(self):
+        world = World(seed=3)
+        for _ in range(1200):
+            world.step()
+        seen = 0
+        for c in world.creatures:
+            kind = c.line.species
+            if not kind.parent:
+                continue
+            seen += 1
+            self.assertNotEqual(kind.name, kind.parent.name)
+            line = c.line
+            while line.parent and line.parent.species is kind:
+                line = line.parent
+            self.assertEqual(line.born, kind.born)
+            self.assertIs(line.parent.species, kind.parent)
+        self.assertGreater(seen, 0)
+
+    def forest(self):
+        """A tree of fossils: A begets A, then B, then A again, with an unfound ancestor on the way."""
+        def fossil(i, parent, label, born):
+            return {'id': i, 'parent': parent, 'born': born, 'living': 1, 'kind': 'fossil', 'label': label,
+                    'fossil': {'died': born + 50, 'parts': {}, 'stats': {}, 'neurons': 1, 'genes': i}}
+        return {'tick': 900, 'species': {'B': 7}, 'nodes': [
+            {'id': 'life', 'parent': None, 'kind': 'life', 'label': '', 'born': 0},
+            {'id': 'cells', 'parent': 'life', 'kind': 'origin', 'label': '', 'born': 0},
+            fossil(1, 'cells', 'A', 10), fossil(2, 1, 'A', 100),
+            {'id': 3, 'parent': 2, 'born': 150, 'living': 2, 'kind': 'inferred', 'label': ''},
+            fossil(4, 3, 'B', 200), fossil(5, 3, 'B', 300), fossil(6, 5, 'A', 400)]}
+
+    def test_fossils_of_a_species_join_into_one_bar(self):
+        a, b = (n for n in museum.by_species(self.forest())['nodes'] if n['kind'] == 'species')
+        self.assertEqual((a['parent'], a['born'], a['last'], a['finds'], a['arose'], a['living']), ('cells', 10, 450, 3, 2, 0))
+        self.assertEqual((b['parent'], b['born'], b['last'], b['finds'], b['arose'], b['living']), ('A', 200, 350, 2, 1, 7))
+        self.assertEqual((b['branch'], b['before']['genes']), (100, 2))
+
+    def test_a_thinned_tree_keeps_the_ends_of_species_and_counts_every_descendant(self):
+        nodes = self.forest()['nodes']
+        self.assertIs(chronicle.thin(nodes, 5), nodes)
+        few = {n['id']: n for n in chronicle.thin(nodes, 4)}
+        self.assertEqual(set(few), {'life', 'cells', 1, 3, 4, 5, 6})
+        self.assertEqual((few[3]['parent'], few[1]['living']), (1, 2))      # 1 takes over from 2
+        self.assertEqual(nodes[2]['living'], 1)     # and the full tree is untouched
+        self.assertEqual(sum(n.get('living', 0) for n in few.values()), 7)
 
     def test_dead_ends_are_forgotten(self):
         world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True, origins=False)

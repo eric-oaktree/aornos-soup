@@ -16,7 +16,7 @@ from drawing import encode, svg
 from genome import split
 
 FOLDER = Path(__file__).with_name('museum')
-MAX_FOSSILS = 400
+MAX_FOSSILS = 5000
 # Chance that a death leaves a fossil. Wet ground buries bodies before they rot, and
 # animals are favored because plants outnumber them about twenty to one.
 DRY_CHANCE = 0.002
@@ -31,13 +31,14 @@ COLORS = ('ruber', 'aurantius', 'flavus', 'viridis', 'cyaneus', 'caeruleus', 'vi
 
 class Line:
     """One creature's place in the family tree."""
-    __slots__ = ('id', 'parent', 'born', 'origin', '__weakref__')
+    __slots__ = ('id', 'parent', 'born', 'origin', 'species', '__weakref__')
 
     def __init__(self, creature_id, parent, born, origin):
         self.id = creature_id
         self.parent = parent
         self.born = born
         self.origin = parent.origin if parent else origin
+        self.species = None     # set by whoever adds the creature to the world
 
 
 def is_amphibian(creature):
@@ -47,19 +48,56 @@ def is_amphibian(creature):
             and min(v['speed'], v['swim']) > 0.3)
 
 
+# The start of a name is the first of these that fits: (word, test, what it means).
+PREFIXES = (
+    ('Amphi', lambda c, v: is_amphibian(c), 'an animal at home both in water and on land'),
+    ('Dendro', lambda c, v: v['woody'] > 0.25, 'over a quarter of its body is wood'),
+    ('Toxo', lambda c, v: v['poison'] > 1, 'poisonous (poison over 1)'),
+    ('Theco', lambda c, v: v['armor'] > 2, 'well armored (armor over 2)'),
+    ('Lepido', lambda c, v: v['sealed'] > 0.25, 'scales seal over a quarter of its skin'),
+    ('Acantho', lambda c, v: v['attack'] > 5, 'long spikes (attack over 5)'),
+    ('Onycho', lambda c, v: v['grip'] > 0.3, 'claws (grip over 0.3)'),
+    ('Kerato', lambda c, v: v['smell_range'] > 0, 'has antennae to smell with'),
+    ('Myria', lambda c, v: _limbs(c) > 7, 'more than 7 limbs'),
+    ('Poly', lambda c, v: _limbs(c) > 3, '4 to 7 limbs'),
+    ('Mega', lambda c, v: v['vision_range'] > 130, 'sees far (over 130)'),
+    ('Oxy', lambda c, v: v['attack'] > 0, 'small spikes (attack up to 5)'),
+    ('Rhizo', lambda c, v: v['roots'] > 4, 'big roots (roots over 4)'),
+    ('Macro', lambda c, v: v['light'] > 45, 'gathers a lot of light (over 45)'),
+    ('Titano', lambda c, v: v['mass'] > 20, 'a big body (mass over 20)'),
+    ('Micro', lambda c, v: v['mass'] < 4, 'a tiny body (mass under 4)'),
+)
+PLAIN = 'Proto', 'nothing striking about its body'
+# The end of a name is its way of life.
+SUFFIXES = {
+    'monas': 'lives mainly on light, but eats too',
+    'phyton': 'lives on light, with roots',
+    'phycus': 'lives on light, without roots',
+    'bacter': 'soaks up broth',
+    'saprus': 'lives on remains',
+    'pristis': 'hunts, and breathes best in water',
+    'raptor': 'hunts, and breathes well in air',
+    'ichthys': 'grazes on plants, and breathes best in water',
+    'therium': 'grazes on plants, and breathes well in air',
+}
+SHADES = ('red to orange', 'yellow', 'green', 'blue-green', 'blue', 'indigo', 'purple', 'pink')
+# What every word in a name means, for the pages to explain.
+WORDS = {
+    'prefix': {word: meaning for word, _, meaning in (*PREFIXES, (PLAIN[0], None, PLAIN[1]))},
+    'suffix': SUFFIXES,
+    'color': {word: f'{shade} (hue {45 * i}° to {45 * (i + 1)}°)' for i, (word, shade) in enumerate(zip(COLORS, SHADES))},
+}
+
+
+def _limbs(creature):
+    return body_plan(creature.parts)[KINDS.index('limb')]
+
+
 def name(creature):
     """A mock-Latin name from its most striking feature, way of life and color."""
     v = creature.vitals
-    legs = body_plan(creature.parts)[KINDS.index('limb')]
     water = v['breathe_water'] > v['breathe_air']
-    features = (
-        (is_amphibian(creature), 'Amphi'),
-        (v['woody'] > 0.25, 'Dendro'), (v['poison'] > 1, 'Toxo'), (v['armor'] > 2, 'Theco'),
-        (v['sealed'] > 0.25, 'Lepido'), (v['attack'] > 5, 'Acantho'), (v['grip'] > 0.3, 'Onycho'),
-        (v['smell_range'] > 0, 'Kerato'), (legs > 7, 'Myria'), (legs > 3, 'Poly'),
-        (v['vision_range'] > 130, 'Mega'), (v['attack'] > 0, 'Oxy'), (v['roots'] > 4, 'Rhizo'),
-        (v['light'] > 45, 'Macro'), (v['mass'] > 20, 'Titano'), (v['mass'] < 4, 'Micro'))
-    prefix = next((word for fits, word in features if fits), 'Proto')
+    prefix = next((word for word, fits, _ in PREFIXES if fits(creature, v)), PLAIN[0])
     if creature.role == 'mixed':
         suffix = 'monas'
     elif creature.role == 'plant':
@@ -73,6 +111,34 @@ def name(creature):
     else:
         suffix = 'ichthys' if water else 'therium'
     return f'{prefix}{suffix} {COLORS[int(creature.hue * len(COLORS))]}'
+
+
+def meanings(species):
+    """What a name says, as {'prefix' or 'suffix' or 'color': (word, meaning)}."""
+    stem, color = species.split(' ')
+    suffix = next(word for word in SUFFIXES if stem.endswith(word))
+    words = {'prefix': stem.removesuffix(suffix), 'suffix': suffix, 'color': color}
+    return {part: (word, WORDS[part][word]) for part, word in words.items()}
+
+
+class Species:
+    """A run of one name down a family line: where it began, and in whose child."""
+    __slots__ = ('name', 'born', 'generation', 'parent', 'before')
+
+    def __init__(self, name, born, generation, parent, before):
+        self.name = name
+        self.born = born
+        self.generation = generation
+        self.parent = parent    # the Species it came from, or None
+        self.before = before    # DNA of the parent whose child was the first of it, or None
+
+
+def classify(creature, born, parent_line=None, parent_dna=None):
+    """The Species of a newborn: its parent's, unless it was born with another name."""
+    label, known = name(creature), parent_line and parent_line.species
+    if known and known.name == label:
+        return known
+    return Species(label, born, creature.generation, known, parent_dna if known else None)
 
 
 def cause_of_death(creature, depth):
@@ -153,7 +219,9 @@ class Museum:
             return found
 
         survivors = defaultdict(int)
+        species = defaultdict(int)
         for creature in living:
+            species[name(creature)] += 1
             survivors[nearest(creature.line)] += 1
 
         nodes = [{'id': 'life', 'parent': None, 'kind': 'life', 'label': 'Origin of life', 'born': 0}]
@@ -167,7 +235,48 @@ class Museum:
             node.update({'kind': 'fossil', 'label': fossil['name'], 'fossil': fossil} if fossil
                         else {'kind': 'inferred', 'label': 'Common ancestor, never found'})
             nodes.append(node)
-        return {'tick': tick, 'fossils': len(self.fossils), 'nodes': nodes}
+        return {'tick': tick, 'fossils': len(self.fossils), 'most': MAX_FOSSILS, 'species': species, 'nodes': nodes}
+
+
+def by_species(tree):
+    """The tree with all fossils of a name joined into one node, from the first of them to the last.
+
+    Its parent is the species of the nearest older fossil with another name, above the first
+    find. That one was born earlier, so no two species can each come from the other.
+    """
+    nodes = {n['id']: n for n in tree['nodes']}
+    groups = defaultdict(list)
+    for node in tree['nodes']:
+        if node['kind'] == 'fossil':
+            groups[node['label']].append(node)
+
+    def ancestor(node):
+        """The nearest fossil above it, or the origin it goes back to."""
+        node = nodes[node['parent']]
+        while node['kind'] == 'inferred':
+            node = nodes[node['parent']]
+        return node
+
+    def other(node):
+        label = node['label']
+        while node['kind'] == 'fossil' and node['label'] == label:
+            node = ancestor(node)
+        return node
+
+    joined = [n for n in tree['nodes'] if n['kind'] in ('life', 'origin')]
+    for label, found in groups.items():
+        first, last = min(found, key=lambda n: n['born']), max(found, key=lambda n: n['fossil']['died'])
+        above = other(first)
+        node = {'id': label, 'label': label, 'kind': 'species', 'parent': above['id'], 'born': first['born'],
+                'last': last['fossil']['died'], 'finds': len(found), 'first': first['id'],
+                'living': tree.get('species', {}).get(label, 0), 'fossil': first['fossil'], 'latest': last['fossil'],
+                # The same name can evolve again. Finds below the same ancestor count once.
+                'arose': len({above['id'] for above in map(ancestor, found) if above['label'] != label})}
+        if above['kind'] == 'fossil':
+            node.update(parent=above['label'], branch=above['born'],
+                        before={key: above['fossil'][key] for key in ('parts', 'stats', 'neurons', 'genes')})
+        joined.append(node)
+    return {**tree, 'nodes': joined}
 
 
 def record(world):

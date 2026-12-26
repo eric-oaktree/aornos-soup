@@ -13,9 +13,11 @@ the back button undoes a generation and a bookmark saves a creature.
 import argparse
 import json
 import random
+import statistics
 import threading
 import time
 import webbrowser
+from collections import defaultdict
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,7 +27,7 @@ import chronicle
 import museum
 from body import KINDS, body_plan, grow, stats
 from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
-from creatures import ANCESTOR, SCALE, WAYS, with_instinct
+from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, svg
 from genome import mutability, random_dna, split
 from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH
@@ -36,6 +38,9 @@ RELEASED = 12       # copies added when a bred creature is released
 MAX_TICKS = 100     # most ticks one request may run
 DRIFT_STEPS = 24
 SAVE_EVERY = 1000   # ticks between saves of the museum
+TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
+          'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison',
+          'vision_range', 'vision_angle', 'smell_range')
 
 STYLE = """
 :root { color-scheme: light dark; --bg:#f5f4ef; --card:#fff; --ink:#23241f; --dim:#6b6c64; --line:#dcdad0; --go:#2f6f4f }
@@ -168,6 +173,60 @@ def drift_page(dna, rng=random):
     return page(f'{DRIFT_STEPS - 1} generations of random drift', links, f'<div class="grid">{"".join(cards)}</div>')
 
 
+def makeup(c):
+    """What a creature was born with, as {trait: number}. Nothing here changes during its life."""
+    found = {'Genes': len(split(c.dna)), 'Hue': c.hue * 360, 'Mutation rate': mutability(c.dna), 'Can live about': c.longevity}
+    found |= {f'{kind.capitalize()} parts': n for kind, n in zip(KINDS, body_plan(c.parts))}
+    found |= {trait.replace('_', ' ').capitalize(): c.vitals[trait] for trait in TRAITS}
+    if c.vitals['light']:
+        found |= {'Space its seeds need': c.spacing, 'Seeds fly up to': c.seed_range}
+    found['Neurons'] = len(c.nerves.neurons)
+    for source, target, weight in c.nerves.wires:
+        wire = f'Wire: {SOURCES[source]} → {TARGETS[target]}'
+        found[wire] = found.get(wire, 0) + weight
+    return found
+
+
+def typical(creatures):
+    """The one closest to the middle of its kind in every trait."""
+    middle = {trait: statistics.median(c.vitals[trait] for c in creatures) for trait in TRAITS}
+    return min(creatures, key=lambda c: sum(abs(c.vitals[t] - m) / (abs(m) + 0.1) for t, m in middle.items()))
+
+
+def comparison(old, new, old_name, new_name, story, caption):
+    """How `new` differs from `old`, as HTML: first what gave it another name, then all else."""
+    def number(value):
+        return f'{value:.2f}'.rstrip('0').rstrip('.').replace('-', '−') if value else '–'
+
+    was, now = museum.meanings(old_name), museum.meanings(new_name)
+    kinds = {'prefix': 'Body', 'suffix': 'Way of life', 'color': 'Color'}
+    named = ''.join(
+        f'<li><b>{title}</b>: <i>{was[part][0]}</i> → <i>{now[part][0]}</i>'
+        f'<div class="dim"><i>{was[part][0]}</i>: {was[part][1]}<br><i>{now[part][0]}</i>: {now[part][1]}</div></li>'
+        for part, title in kinds.items() if was[part] != now[part])
+    before, after = makeup(old), makeup(new)
+    rows = []
+    for trait in dict.fromkeys([*before, *after]):
+        a, b = before.get(trait, 0), after.get(trait, 0)
+        if number(a) != number(b):
+            gap = abs(b - a)
+            if trait == 'Hue':
+                gap = min(gap, 360 - gap)
+            rows.append((gap / (360 if trait == 'Hue' else max(abs(a), abs(b))), trait, number(a), number(b)))
+    rows.sort(key=lambda row: -row[0])
+    same = len({*before, *after}) - len(rows)
+    only = [part for part in kinds if was[part] != now[part]] == ['color']
+    table = ''.join(f'<tr><td>{escape(trait)}</td><td>{a}</td><td>{b}</td></tr>' for _, trait, a, b in rows)
+    return (f'<p>{story}</p><div class="pair"><figure>{svg(old.parts)}<figcaption><i>{old_name}</i><br>{caption}</figcaption></figure>'
+            f'<figure>{svg(new.parts)}<figcaption><i>{new_name}</i><br>this one</figcaption></figure></div>'
+            + (f'<h3>Why it has another name</h3><ul class="reasons">{named}</ul>' if named else '<p>They have the same name.</p>')
+            + ('<p class="note">Only the color word differs. Color matters where creatures see: it is how they tell family '
+               'from food.</p>' if only else '')
+            + (f'<h3>Everything that differs</h3><table class="diff"><tr><th>Biggest change first</th><th>Other</th><th>This one</th></tr>{table}</table>'
+               if rows else '<p>Nothing they were born with differs.</p>')
+            + f'<p class="note">{same} other traits are the same.</p>')
+
+
 def digits(values):
     return ''.join(str(min(9, int(v * 10))) for v in values)
 
@@ -205,14 +264,17 @@ class Simulation:
             self._save()
             self._begin(origins)
 
-    def tree(self, run):
-        """One run's fossil tree, with the list of runs to choose from."""
+    def tree(self, run, view=''):
+        """One run's fossil tree, with the list of runs to choose from. `view` can be 'species'."""
         with self.lock:
             now = run in ('', self.run)
             tree = self._tree() if now else museum.load(run)
             tree.pop('truth', None)     # the page doesn't show it
             others = [name for name in museum.saved_runs() if name != self.run]
-            return {**tree, 'run': self.run if now else run, 'current': self.run, 'runs': [self.run, *others]}
+            current = self.run
+        # Only the running world needs the lock, not this.
+        tree = museum.by_species(tree) if view == 'species' else {**tree, 'nodes': chronicle.thin(tree['nodes'])}
+        return {**tree, 'run': current if now else run, 'current': current, 'runs': [current, *others], 'words': museum.WORDS}
 
     def report(self, run, truth):
         """(run, everything about it as text) for reading or giving to an LLM."""
@@ -266,11 +328,56 @@ class Simulation:
                     'rock': [int(v) for v in t.rock],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
 
+    def species(self):
+        """The living species of each of WAYS, then of everything in water, as [name, ids], most common first.
+
+        A species is a name the museum would give, so these match the names of fossils.
+        """
+        with self.lock:
+            depth, tile = self.world.terrain.depth, self.world.terrain.tile
+            groups = {way: defaultdict(list) for way in (*WAYS, 'in water')}
+            for c in self.world.creatures:
+                name = museum.name(c)
+                groups[c.role][name].append(c.id)
+                if depth[tile(c.x, c.y)] > 0.3:     # as World counts them
+                    groups['in water'][name].append(c.id)
+        return [sorted(found.items(), key=lambda item: (-len(item[1]), item[0])) for found in groups.values()]
+
+    def compare(self, creature_id, species=''):
+        """A living creature beside a typical one of another living species, or, with no species
+        given, beside the last of its line before it was its own species."""
+        with self.lock:
+            c = next((c for c in self.world.creatures if c.id == creature_id), None)
+            if c is None:
+                return {'html': '<p>That creature has died, so it can’t be compared.</p>'}
+            label, kind = museum.name(c), c.line.species
+            if species:
+                others = [o for o in self.world.creatures if o is not c and museum.name(o) == species]
+                if not others:
+                    return {'html': '<p>None of that species are alive now.</p>'}
+                old, old_name = typical(others), species
+                story = f'Beside a typical living <i>{old_name}</i>.'
+                caption = 'typical'
+            elif label != kind.name:
+                old, old_name, caption = c, kind.name, 'when born'
+                story = (f'It was born a <i>{kind.name}</i>, and got its new name by taking up another way of life. '
+                         'Its body has not changed.')
+            elif kind.parent:
+                old, old_name, caption = Creature(kind.before), kind.parent.name, 'its last ancestor'
+                since = c.generation - kind.generation
+                story = (f'It came from <i>{old_name}</i>. The first <i>{label}</i> in its line was born at tick {kind.born:,}, '
+                         + ('and is this very creature.' if c.line.born == kind.born and not since else
+                            f'{since} generation{"" if since == 1 else "s"} before this one.' if since else 'like this one.'))
+            else:
+                return {'html': '<p>This is one of the first kinds of life here, so it didn’t come from another species. '
+                                'Pick a living species above to compare it with.</p>'}
+            return {'html': comparison(old, c, old_name, label, story, caption)}
+
     def inspect(self, creature_id):
         with self.lock:
             c = next((c for c in self.world.creatures if c.id == creature_id), None)
             if c is None:
-                return {'html': '<span class="dim">That creature has died.</span>'}
+                return {'alive': False, 'html': '<span class="dim">That creature has died.</span>'}
             facts = [('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
@@ -286,12 +393,10 @@ class Simulation:
             else:
                 facts.append(('Young to care for', len(c.young)))
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
-                      for name in ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
-                                   'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison',
-                                   'vision_range', 'vision_angle', 'smell_range')
-                      if c.vitals[name]]
+                      for name in TRAITS if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
-            return {'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
+            return {'alive': True, 'name': museum.name(c),
+                    'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
                             f'<table>{rows}</table>{wiring(c.dna)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
 
@@ -314,7 +419,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == '/museum':
                 self._send_file('museum.html')
             elif url.path == '/museum/tree':
-                self._send_json(self.simulation.tree(query.get('run', '')))
+                self._send_json(self.simulation.tree(query.get('run', ''), query.get('view', '')))
             elif url.path == '/museum/report':
                 truth = query.get('truth') != '0'
                 run, text = self.simulation.report(query.get('run', ''), truth)
@@ -324,6 +429,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file('d3.min.js', 'text/javascript; charset=utf-8')
             elif url.path == '/world/ground':
                 self._send_json(self.simulation.ground())
+            elif url.path == '/world/species':
+                self._send_json(self.simulation.species())
+            elif url.path == '/world/compare':
+                self._send_json(self.simulation.compare(int(query.get('id', 0)), query.get('with', '')))
             elif url.path == '/world/creature':
                 self._send_json(self.simulation.inspect(int(query.get('id', 0))))
             else:

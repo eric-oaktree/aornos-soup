@@ -15,7 +15,8 @@ which is how layers form; a wire to the same or an earlier slot arrives on the n
 tick, which is how memory forms.
 
 `inherit` makes a child's DNA. On top of the usual mutations it plugs a new sense organ
-in, keeps most new wires to things the body has, and grows neurons inside wires.
+in, keeps most new wires to things the body has, sprouts a weak wire now and then, and
+grows neurons inside wires.
 """
 import math
 import random
@@ -79,9 +80,10 @@ SENSE_ORGANS = ('eye', 'antenna')       # these arrive plugged in; a mouth has i
 MOVERS = {'limb', 'fin', 'flagellum'}
 FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
 SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
-SPLIT_RATE = 0.015      # chance per offspring of a neuron growing in the middle of a wire
+SPROUT_RATE = 0.06      # chance per offspring of a weak new wire between things the body has
+SPLIT_RATE = 0.03      # chance per offspring of a neuron growing in the middle of a wire
 # Chance per offspring of losing each nerve gene. It keeps nervous systems from growing
-# just because they can: with nothing selecting, DNA stays about as long as without splits.
+# just because they can: with nothing selecting, DNA stays about as long as without splits and sprouts.
 WITHER_RATE = 0.01
 
 NEURON_BELOW = 1 / 36   # the bottom third of the nerve range makes neurons, the rest wires
@@ -163,6 +165,8 @@ def inherit(dna, rng=random, rate=1.0):
     _make_sense(before, genes, rng)
     rate *= mutability(dna)
     genes = [g for i, g in enumerate(genes) if not i or not is_nerve(g) or rng.random() >= WITHER_RATE * rate]
+    if rng.random() < SPROUT_RATE * rate:
+        _sprout(genes, rng)
     if rng.random() < SPLIT_RATE * rate:
         _split_wire(genes, rng)
     return join(genes)
@@ -186,6 +190,23 @@ def _plug_in(before, genes, rng):
         genes.insert(at + 1, new)       # next to the organ, so the two tend to be copied together
 
 
+def _usable(genes):
+    """(sources, targets) for a wire that could do something in this body, as indexes."""
+    organs, neurons = _organs(genes), sorted(_slots(genes))
+    useless = {sense for organ, senses in FEELS.items() if organ not in organs for sense in senses}
+    sources = [i for i, name in enumerate(SENSES) if name not in useless] + [len(SENSES) + n for n in neurons]
+    # Wires can still land on the mouth by chance, but aren't sent there, as they replace its reflex.
+    return sources, [*(_MOVES if organs & MOVERS else ()), *(len(ACTIONS) + n for n in neurons)]
+
+
+def _sprout(genes, rng):
+    """Join two things by a wire too weak to do much harm. This is how simple nerves get their first wires."""
+    if len(genes) >= MAX_GENES or not _organs(genes) & MOVERS:
+        return      # nothing that can't move has any use for it
+    sources, targets = _usable(genes)
+    genes.append(wire(SOURCES[rng.choice(sources)], TARGETS[rng.choice(targets)], rng.uniform(-FIRST_WEIGHT, FIRST_WEIGHT)))
+
+
 def _make_sense(before, genes, rng):
     """Replug most new wires that would join up with nothing in this body."""
     old = {_ends(g) for g in before[1:] if _is_wire(g)}
@@ -193,14 +214,9 @@ def _make_sense(before, genes, rng):
     if not fresh:
         return
     organs = _organs(genes)
-    neurons = _slots(genes)
-    useless = {sense for organ, senses in FEELS.items() if organ not in organs for sense in senses}
-    sources = [i for i, name in enumerate(SENSES) if name not in useless] + [len(SENSES) + n for n in neurons]
-    moves = _MOVES if organs & MOVERS else ()
-    # New wires can still land on the mouth by chance, but aren't sent there, as they replace its reflex.
-    targets = [*moves, *(len(ACTIONS) + n for n in neurons)]
+    sources, targets = _usable(genes)
     dead = set(range(len(ACTIONS), len(TARGETS))) - set(targets)
-    if not moves:
+    if not organs & MOVERS:
         dead |= set(_MOVES)
     if 'mouth' not in organs:
         dead |= set(_BITES)

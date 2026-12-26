@@ -18,6 +18,7 @@ from drawing import encode
 EVERY = 100             # ticks between looks at the world
 MAX_SAMPLES = 160       # when there are more, every other one is dropped
 CHAMPIONS = 5           # record holders kept for each feat
+SHOWN = 400             # most fossils drawn on a page or listed in a report
 GROUP = 10              # how many make a population rather than a few oddities
 
 ABILITIES = {
@@ -169,6 +170,48 @@ def ancestry(living):
             'last shared ancestor born': last.born if last else None}
 
 
+def thin(nodes, most=SHOWN):
+    """A smaller tree when there are more fossils than `most`: the first and last of every
+    species, then others spread evenly over time. Where lines meet is kept as well, so a few
+    more can be left. What is left joins on to its nearest ancestor that is, which also takes
+    over the living descendants of any left out.
+    """
+    fossils = sorted((n for n in nodes if n['kind'] == 'fossil'), key=lambda n: (n['born'], n['id']))
+    if len(fossils) <= most:
+        return nodes
+    first, last = {}, {}
+    for n in fossils:
+        first.setdefault(n['label'], n['id'])
+        last[n['label']] = n['id']
+    ends = {*first.values(), *last.values()}
+    def spread(some, count):
+        return [some[i * len(some) // count] for i in range(min(count, len(some)))]
+    chosen = set(spread([n['id'] for n in fossils if n['id'] in ends], most))
+    chosen.update(spread([n['id'] for n in fossils if n['id'] not in chosen], most - len(chosen)))
+
+    parent = {n['id']: n['parent'] for n in nodes}
+    branches, seen = defaultdict(int), set()
+    for node in chosen:
+        while node not in seen and parent[node] is not None:
+            seen.add(node)
+            node = parent[node]
+            branches[node] += 1
+    kept = {n['id']: dict(n) for n in nodes
+            if n['id'] in chosen or n['kind'] in ('life', 'origin') or branches[n['id']] > 1}
+    def above(node):
+        while node is not None and node not in kept:
+            node = parent[node]
+        return node
+    for n in nodes:
+        if n['id'] in kept:
+            kept[n['id']]['parent'] = above(n['parent'])
+        elif n.get('living'):
+            heir = kept[above(n['parent'])]
+            if 'living' in heir:
+                heir['living'] += n['living']
+    return list(kept.values())
+
+
 # --- the report ---
 
 def _table(rows, columns):
@@ -200,7 +243,11 @@ def _descendants(nodes):
 def report(run, record, truth=True):
     """The run as Markdown. Without `truth` it holds only what could be learned by digging."""
     nodes, known = record['nodes'], record.get('truth')
+    dug = sum(n['kind'] == 'fossil' for n in nodes)
+    nodes = thin(nodes)
     fossils = [n for n in nodes if n['kind'] == 'fossil']
+    listed = f'{dug:,} fossils' + (f', of which {len(fossils)} are listed: the first and last of each species, and others '
+                                   'spread over time' if len(fossils) < dug else '')
     out = [f'# Evolution run {run}', f"""
 This is a record of simulated life after {record['tick']:,} ticks. Nothing here was designed or scored:
 creatures grow from DNA, and spread only by gathering enough energy to breed. Lifespan evolves; the first creatures lived about 1,500 ticks.
@@ -213,7 +260,7 @@ plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0
 begins from specks, all life descends from cells that lived on broth, until one of them grew the first leaf.""",
            '\n# Part 1: the fossil record', f"""
 What a paleontologist could know. Only a small share of the dead fossilize: wet ground keeps more, animals are
-favored, and the newborn never do. At most 400 are kept, so in a long run many old ones have worn away. {len(fossils)} fossils.
+favored, and the newborn never do. At most {record.get('most', 400):,} are kept, so in a long run many old ones have worn away. {listed}.
 "Ancestor" is the nearest ancestor known; "inferred" ones are where lines meet but were never found.
 """, _table([{
                'id': n['id'], 'name': n['label'], 'ancestor': n['parent'], 'lived': f"{n['born']}-{n['fossil']['died']}",
