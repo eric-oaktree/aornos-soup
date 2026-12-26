@@ -26,12 +26,27 @@ Python the first time.
 This opens http://127.0.0.1:8017/world. Set **Speed** to 30× and give it a few minutes, because the beginning is slow.
 The world only runs while its page is open.
 
-Stop it with **Ctrl+C** in the terminal. That saves the world's fossils and history, but not the world itself: the next
-start is a new world.
+Stop it with **Ctrl+C** in the terminal. That saves the world, and you can go on with it later:
+
+    uv run viewer.py --load latest
+
+If port 8017 is taken, the next free one is used. The terminal says which.
+
+### Saving, loading and sharing worlds
+
+- **New world…** opens a pop-up where you can pick a seed and change the land, the light and how fast life mutates.
+  The map can be small (half of medium), medium, large (twice medium) or any size you type in. Bigger worlds hold more
+  life and run slower.
+  The same seed and settings always give the same world, so you can share one by sharing those. Releasing your own
+  creatures into it changes what follows.
+- **Save** keeps the world as it is at that moment. Going on from there never overwrites it.
+- **Load…** lists your saves. The world you leave is kept too, as it is every 5,000 ticks and when you stop the viewer.
+
+A save only opens in a version of the simulation that can go on with it exactly, so a big update may turn old ones away.
 
 ## Finding your way around
 
-**The world** is the live map. Its edges wrap around.
+**The world** is the live map. Its edges wrap around, unless you start it with walls.
 
 - Scroll to zoom, and drag to move. **Space** pauses.
 - Click a creature to see its body, what it eats, its abilities and its nervous system. **F** follows it.
@@ -39,6 +54,8 @@ start is a new world.
 - Under each chart, open the species list and click a name to visit one.
 - **Map** switches the view to soil moisture, fertility, rainfall or broth, the dissolved food that rises from vents on
   the sea floor.
+- Small creatures may be young. Click one to see how far it has grown.
+- At 1× speed you can watch night fall. Faster than that it would flicker, so only the season is shown, beside the clock.
 - Brown circles are remains. They feed scavengers, then rot into the soil and the broth.
 
 ![A close-up of a grazer among its neighbors, with a panel of facts about it](docs/creature.png)
@@ -57,7 +74,8 @@ into the world.
 ## What to look for
 
 Time is counted in ticks, and the first creatures live about 1,500. The ranges below show when each thing took hold,
-meaning ten or more alive at once, in five runs made during development. They are a rough guide, not a schedule.
+meaning ten or more alive at once, in five runs made during development. The rules have changed since, so they are only
+a rough guide.
 
 | Watch for | Took hold at tick | How to spot it |
 |---|---|---|
@@ -79,7 +97,7 @@ Some things to ask while you watch:
   neuron, for whether things are getting better or worse. Any more had to evolve.
 - **What got lost?** Evolution also removes things. Lines often drop their gills or tail when those don't pay.
 
-If there are still no plants after about 10,000 ticks, you can wait, or press **New world** for another try.
+If there are still no plants after about 10,000 ticks, you can wait, or press **New world…** for another try.
 
 ### Reading the names
 
@@ -100,14 +118,28 @@ A species here is simply every creature with the same name. Colors and markings 
 ## How it works
 
 - **DNA** is a list of numbers. Each gene adds a body part, a nerve or a wire, or sets the metabolism. Any list makes
-  a valid creature, so mutation can try anything. Mutation rates evolve too.
+  a valid creature, so mutation can try anything. Mutation rates evolve too, and the children of parents that have lately
+  been starving, parched, stifled or wounded mutate up to three times as much.
 - **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water, and a mouth's shape decides what it digests.
+- **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
+  until they are full-grown.
+- **One parent or two.** There are no sexes. A creature ready to breed first tries with whoever nearby is most like it,
+  and the child gets a mix of both parents' genes. The less their genes have in common, the less often it works. If
+  it doesn't, or nobody is near, it copies itself instead. That costs a quarter more than two parents pay between them.
+- **Living on broth** takes a small body, as food only soaks so far in, and a mouth gets in its way. The smallest cells
+  also breed cheaply and fast, so there is nearly always something at the bottom of the food chain.
+- **Leaves or a mouth.** A plant with a mouth loses light to neighbors without one, and only holds prey much smaller than
+  itself. Rooted ones eat like a sundew, mostly for fertilizer, so it pays best on poor soil.
+- **Taking the land.** Seeds only sprout on the surface they came from, land or water, except on the shore, which counts as
+  both. Plants without roots die when they dry out, so the way inland is through the tides.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
 - **The world pushes back.** Plants shade each other and use up the soil, the dead feed it, and storms and tides move
-  the water around.
+  the water around. Days last 200 ticks and years 3,000. Leaves earn nothing at midnight and less in winter, and eyes
+  see only a third as far in the dark.
 
 There is one nudge. While nothing lives on light, each birth has a small chance of bringing the first leaf. Mutation can find
-it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops.
+it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops. New sense organs also come with one weak
+wire. For half of first eyes it steers, toward what they see or away; whether that is any use is up to evolution.
 
 ### Hiding, bluffing and listening in
 
@@ -143,18 +175,22 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
 | Energy store | Outlasts lean times | Upkeep, and fat makes it heavy, slow and a richer meal |
 | Breeding reserve | Less risk of starving after a birth | Breeds later |
 | Child energy | Newborns start better fed | Fewer of them |
+| Birth size | Young are safer, and grown up sooner | Fewer of them |
 | Dormancy | Shuts down when starving, parched or stifled, and hardly ages meanwhile | Upkeep to stay ready; can't flee, breed or feed much |
 
 ## More commands
 
     uv run chronicle.py                       # report on the latest saved run, for a person or an LLM to read
-    uv run world.py --ticks 20000 --save      # run a world without a display, and keep it in the museum
+    uv run world.py --ticks 20000 --save      # run a world without a display, and keep it
+    uv run world.py --load latest --save      # go on with it for another 5,000 ticks
     uv run python -m unittest test_evolution  # run the tests
 
-`viewer.py` takes `--port N`, `--no-open` (don't open a browser) and `--classic` (start with ready-made plants and
-animals, for testing). `world.py` takes `--seed N` and `--classic`.
+Both `viewer.py` and `world.py` take `--seed N`, `--load NAME` and `--classic` (start with ready-made plants and
+animals, for testing). `viewer.py` also takes `--port N` and `--no-open` (don't open a browser), and `world.py` takes
+every setting in the pop-up, such as `--water 0.6`,
+`--size large`, `--size 1200x800` or `--no-wrap`. Ctrl+C stops `world.py` early, and `--save` still saves.
 
-Saved runs are files in the `museum` folder. If you closed the terminal with the viewer still running, stop it on macOS or Linux with:
+Fossils of past runs are files in the `museum` folder, and saved worlds in the `worlds` folder. Delete any you don't want. If you closed the terminal with the viewer still running, stop it on macOS or Linux with:
 
     kill -INT $(lsof -ti tcp:8017 -sTCP:LISTEN)
 

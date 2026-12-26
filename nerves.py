@@ -54,6 +54,7 @@ SENSES = (
     'alarm',            # how loudly my family is calling, 0 to 1
     'echo near',        # nearest animal, alive or dead, if I clicked last tick. Hiding and stillness don't help it
     'echo side',
+    'daylight',         # 0 at midnight to 1 at noon
     'choking',          # 0 breathing well to 1 not at all
     'in water',         # depth here, 0 to 1
     'deeper ahead',     # how much deeper the water is in front
@@ -91,6 +92,10 @@ SENSE_ORGANS = ('eye', 'antenna', 'ear')       # these arrive plugged in; a mout
 MOVERS = {'limb', 'fin', 'flagellum'}
 # An ear's first wire is one of these, as most of what it feels is silent until something calls or clicks.
 FIRST_HEARING = (('sound side', 'turn'), ('sound near', 'go'), ('sound near', 'tumble'), ('sound near', 'mood'))
+# How often a first eye is wired to turn its owner, toward what it sees or away, as the first light-sensing cells steered
+# simple swimmers. With all left to chance hardly any did anything of use, and eyes were lost before they could.
+EYE_STEERS = 0.5
+FIRST_STEERING = ('still side', 'moving side')
 FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
 SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
 SPROUT_RATE = 0.06      # chance per offspring of a weak new wire between things the body has
@@ -115,6 +120,10 @@ INNATE = tuple((SOURCES.index(source), TARGETS.index(target), weight) for source
     ('always', 'tumble', RESTLESS),
     ('mood', 'tumble', -1.0),
 ))
+
+# A mouth bites whatever tastes good. Genes that reach the mouth adjust this habit instead of replacing it,
+# so a first weak wire there leaves a creature able to eat. (Without any, the world works the mouth itself.)
+BITE_HABIT = 0.5
 
 _KIND, _ATTACH, _POSITION, _LENGTH, _WIDTH = (
     FIELDS.index(f) for f in ('kind', 'attach', 'position', 'length', 'width'))
@@ -158,6 +167,11 @@ def _ends(g):
     return _choose(g[_ATTACH], SOURCES), _choose(g[_POSITION], TARGETS)
 
 
+def wiring_token(g):
+    """What a nerve gene does, for matching it with another: which neuron it is, or what it joins to what."""
+    return _ends(g) if g[_KIND] >= NEURON_BELOW else _choose(g[_POSITION], NEURONS)
+
+
 def _is_wire(g):
     return is_nerve(g) and g[_KIND] >= NEURON_BELOW
 
@@ -188,8 +202,9 @@ def inherit(dna, rng=random, rate=1.0):
 def _plug_in(before, genes, rng):
     """Give the first eye, antenna or ear a weak wire to moving or mood, for better or worse.
 
-    What it feels, what that does and which way are all chance, so nothing is born knowing
-    what an eye is for. The mouth is left out, as a wire there replaces its reflex.
+    What it feels, what that does and which way are all chance, except that eyes are often wired
+    to steer. Even then nothing is born knowing whether to go toward what it sees or away. The mouth is left out,
+    as it has a reflex to go by.
     """
     had = _organs(before)
     for organ in SENSE_ORGANS:
@@ -199,6 +214,8 @@ def _plug_in(before, genes, rng):
             continue
         target = rng.choice([*_MOVES, len(ACTIONS)] if _organs(genes) & MOVERS else [len(ACTIONS)])
         ends = SOURCES[rng.choice(feels)], TARGETS[target]
+        if organ == 'eye' and _organs(genes) & MOVERS and rng.random() < EYE_STEERS:
+            ends = rng.choice(FIRST_STEERING), 'turn'
         if organ == 'ear':
             ends = rng.choice(FIRST_HEARING) if _organs(genes) & MOVERS else FIRST_HEARING[-1]
         new = wire(*ends, rng.uniform(-FIRST_WEIGHT, FIRST_WEIGHT))
@@ -211,8 +228,7 @@ def _usable(genes):
     organs, neurons = _organs(genes), sorted(_slots(genes))
     useless = {sense for organ, senses in FEELS.items() if organ not in organs for sense in senses}
     sources = [i for i, name in enumerate(SENSES) if name not in useless] + [len(SENSES) + n for n in neurons]
-    # Wires can still land on the mouth by chance, but aren't sent there, as they replace its reflex.
-    return sources, [*(_MOVES if organs & MOVERS else ()), *(_VOICE if 'ear' in organs else ()),
+    return sources, [*(_BITES[:1] if 'mouth' in organs and organs & MOVERS else ()), *(_MOVES if organs & MOVERS else ()), *(_VOICE if 'ear' in organs else ()),
                      *(len(ACTIONS) + n for n in neurons)]
 
 
@@ -284,14 +300,15 @@ class NervousSystem:
                 if self._exists(source - len(SENSES)) and self._exists(target - len(ACTIONS)):
                     self.grown.append((source, target, (g[_LENGTH] - 0.5) * 2 * MAX_WEIGHT))
 
-        self.wires = [*(INNATE if innate else ()), *self.grown]
+        self.bites = any(t in _BITES for _, t, _ in self.grown)     # whether genes control the mouth
+        habit = [(SENSES.index('taste'), _BITES[0], BITE_HABIT)] if innate and self.bites and BITE_HABIT else []
+        self.wires = [*(INNATE if innate else ()), *habit, *self.grown]
 
         # Everything needed to fire, in firing order: neurons by slot.
         self._plan = [(slot, bias, ACTIVATIONS[name],
                        [(s, w) for s, t, w in self.wires if t == slot + len(ACTIONS)])
                       for slot, (bias, name) in sorted(self.neurons.items())]
         self._outputs = [(s, t, w) for s, t, w in self.wires if t < len(ACTIONS)]
-        self.bites = any(t in _BITES for _, t, _ in self.grown)     # whether genes control the mouth
         self.steers = any(t in _MOVES for _, t, _ in self.grown)    # and whether they move it
         self.state = [0.0] * SLOTS
 
