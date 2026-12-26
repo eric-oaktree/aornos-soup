@@ -1,0 +1,94 @@
+"""Pictures of bodies as SVG, and DNA as text short enough for a web address."""
+import math
+
+from creatures import bounds
+from genome import GENE_SIZE, MAX_GENES
+
+DRAW_ORDER = ('root', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'gill', 'armor', 'antenna', 'mouth', 'eye')
+
+
+def encode(dna):
+    # Three digits per value, no separators, keeps the address short.
+    return ''.join(f'{min(int(v * 1000), 999):03d}' for v in dna)
+
+
+def decode(text):
+    """Read DNA from an address. Raises ValueError if it isn't valid."""
+    longest = 3 * GENE_SIZE * MAX_GENES
+    if not text or len(text) % (3 * GENE_SIZE) or len(text) > longest or not (text.isascii() and text.isdigit()):
+        raise ValueError('that is not valid creature DNA')
+    return [int(text[i:i + 3]) / 1000 for i in range(0, len(text), 3)]
+
+
+def _shape(part):
+    x, y = part.x, part.y
+    tx, ty = part.tip
+    fill = f'hsl({part.hue * 360:.0f} 45% 55%)'
+    dark = f'hsl({part.hue * 360:.0f} 45% 32%)'
+    if part.kind in ('trunk', 'limb'):
+        line = f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke-linecap="round"'
+        return (f'{line} stroke="{dark}" stroke-width="{part.width + 1.6:.1f}"/>'
+                f'{line} stroke="{fill}" stroke-width="{part.width:.1f}"/>')
+    # Unit vector across the part, for shapes with a base.
+    nx, ny = -math.sin(part.angle) * part.width / 2, math.cos(part.angle) * part.width / 2
+    if part.kind == 'spike':
+        return (f'<path d="M{x + nx:.1f} {y + ny:.1f}L{tx:.1f} {ty:.1f}L{x - nx:.1f} {y - ny:.1f}Z" '
+                f'fill="{dark}"/>')
+    if part.kind == 'mouth':
+        # Two jaws, open at the front.
+        return ''.join(
+            f'<path d="M{x:.1f} {y:.1f}L{x + s * nx * 1.6:.1f} {y + s * ny * 1.6:.1f}'
+            f'L{tx + s * nx * .7:.1f} {ty + s * ny * .7:.1f}Z" fill="#c4473a" stroke="#6e1f18" stroke-width=".6"/>'
+            for s in (1, -1))
+    if part.kind == 'eye':
+        # Drawn in its real shape, with the iris in the color it sees best.
+        r, turn = part.width / 2, math.degrees(part.angle)
+        px, py = x + math.cos(part.angle) * r * .35, y + math.sin(part.angle) * r * .35
+        return (f'<ellipse cx="{x:.1f}" cy="{y:.1f}" rx="{part.length / 2:.1f}" ry="{r:.1f}" '
+                f'transform="rotate({turn:.0f} {x:.1f} {y:.1f})" fill="#fff" stroke="#222" stroke-width=".7"/>'
+                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .62:.1f}" fill="{fill}"/>'
+                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .32:.1f}" fill="#111"/>')
+    if part.kind == 'fin':
+        # A fan, widest at the far edge.
+        return (f'<path d="M{x:.1f} {y:.1f}L{tx + nx * 2:.1f} {ty + ny * 2:.1f}Q{x * -.15 + tx * 1.15:.1f} '
+                f'{y * -.15 + ty * 1.15:.1f} {tx - nx * 2:.1f} {ty - ny * 2:.1f}Z" fill="{fill}" stroke="{dark}" '
+                f'fill-opacity=".8"/>')
+    if part.kind == 'claw':
+        return (f'<path d="M{x + nx:.1f} {y + ny:.1f}Q{tx + nx * 2:.1f} {ty + ny * 2:.1f} {tx - nx * 2:.1f} '
+                f'{ty - ny * 2:.1f}Q{tx:.1f} {ty:.1f} {x - nx:.1f} {y - ny:.1f}Z" fill="#3b3733"/>')
+    if part.kind == 'gill':
+        # Three slits across the body.
+        return ''.join(
+            f'<line x1="{gx + nx:.1f}" y1="{gy + ny:.1f}" x2="{gx - nx:.1f}" y2="{gy - ny:.1f}" '
+            f'stroke="#d0485f" stroke-width="1.6" stroke-linecap="round"/>'
+            for gx, gy in (part.along(t) for t in (0, 0.3, 0.6)))
+    if part.kind == 'root':
+        mx, my = part.along(0.5)
+        return (f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 3:.1f} {my + ny * 3:.1f} {tx:.1f} {ty:.1f}" fill="none" '
+                f'stroke="#8a6844" stroke-width="{part.width * .6:.1f}" stroke-linecap="round"/>')
+    if part.kind == 'antenna':
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
+                f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')
+    if part.kind == 'leaf':
+        mx, my = part.along(0.45)
+        return (f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 2:.1f} {my + ny * 2:.1f} {tx:.1f} {ty:.1f}'
+                f'Q{mx - nx * 2:.1f} {my - ny * 2:.1f} {x:.1f} {y:.1f}Z" fill="{fill}" stroke="{dark}"/>')
+    # Armor: a plate lying across the direction it faces.
+    ax, ay = -math.sin(part.angle) * part.length / 2, math.cos(part.angle) * part.length / 2
+    return (f'<line x1="{x + ax:.1f}" y1="{y + ay:.1f}" x2="{x - ax:.1f}" y2="{y - ay:.1f}" '
+            f'stroke="#777d85" stroke-width="{part.width:.1f}" stroke-linecap="round"/>')
+
+
+def frame(parts):
+    """The square a body is drawn in, as (left, top, side) in body units."""
+    left, top, right, bottom = bounds(parts)
+    # Small creatures aren't blown up to fill the frame, so size still shows.
+    side = max(right - left, bottom - top, 70) + 32
+    return (left + right - side) / 2, (top + bottom - side) / 2, side
+
+
+def svg(parts):
+    left, top, side = frame(parts)
+    shapes = ''.join(_shape(p) for kind in DRAW_ORDER for p in parts if p.kind == kind)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" '
+            f'viewBox="{left:.1f} {top:.1f} {side:.1f} {side:.1f}" aria-hidden="true">{shapes}</svg>')

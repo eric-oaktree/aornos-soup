@@ -13,7 +13,7 @@ h1 { font-size:18px; margin:0 } h2 { font-size:14px; margin:0 } a { color:var(--
 button, select { font:inherit; padding:4px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:inherit }
 main { display:grid; grid-template-columns:1fr 270px; gap:16px; align-items:start }
 @media (max-width:820px) { main { grid-template-columns:1fr } }
-#world { display:block; width:100%; aspect-ratio:10/7; background:var(--ground); border:1px solid var(--line); border-radius:8px; cursor:pointer }
+#world { display:block; width:100%; aspect-ratio:7/5; background:var(--ground); border:1px solid var(--line); border-radius:8px; cursor:pointer }
 aside { display:grid; gap:10px }
 .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px }
 .head { display:flex; justify-content:space-between; align-items:baseline }
@@ -36,19 +36,22 @@ h3 { font-size:14px; margin:10px 0 2px }
   <h1>World</h1>
   <button id="pause">Pause</button>
   <label>Speed <select id="speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option><option value="30">30×</option></select></label>
+  <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="rainfall">Rainfall</option></select></label>
   <button id="reset">New world</button>
   <a href="/">Breeder</a>
+  <a href="/museum" target="_blank" id="museum">Museum</a>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
 </header>
 <main>
-  <canvas id="world" width="2000" height="1400" aria-label="Map of living creatures. Click one to inspect it."></canvas>
+  <canvas id="world" width="2100" height="1500" aria-label="Map of living creatures. Click one to inspect it."></canvas>
   <aside>
     <div class="card" id="charts"></div>
+    <div class="dim" id="news"></div>
     <div class="card" id="picked"><span class="dim">Click a creature to inspect it.</span></div>
   </aside>
 </main>
 <script>
-const WIDTH = 1000, HEIGHT = 700, ZOOM = 2
+const WIDTH = 1400, HEIGHT = 1000, ZOOM = 1.5
 const canvas = document.getElementById('world'), pen = canvas.getContext('2d')
 const el = id => document.getElementById(id)
 const sprites = new Map()   // creature id -> {image, side}
@@ -68,9 +71,51 @@ function addSprite({id, svg, side}) {
   image.src = 'data:image/svg+xml,' + encodeURIComponent(svg)
 }
 
+// The ground is painted one pixel per tile, then stretched smoothly over the map.
+let ground = null, wet = '', storms = [], fetching = false
+const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
+const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
+
+function tileColor(i, view) {
+  if (ground.depth[i]) return mix([92, 158, 178], [28, 66, 112], ground.depth[i])
+  if (view !== 'land') {
+    const value = view === 'moisture' ? +wet[i] / 9 : ground[view][i]
+    return mix([226, 214, 180], view === 'fertility' ? [66, 92, 38] : [38, 92, 150], value)
+  }
+  if (ground.rock[i]) return mix([140, 136, 130], [104, 104, 106], +wet[i] / 9)
+  // Poor soil is sandy and rich soil is dark green; rain darkens both.
+  return mix(mix([196, 178, 128], [92, 116, 62], ground.fertility[i]), [48, 62, 40], +wet[i] / 9 * .55)
+}
+
+function paintGround() {
+  if (!ground || !wet) return
+  soil.width = ground.columns; soil.height = ground.rows
+  const image = soilPen.createImageData(ground.columns, ground.rows), view = el('view').value
+  for (let i = 0; i < wet.length; i++) image.data.set([...tileColor(i, view), 255], i * 4)
+  soilPen.putImageData(image, 0, 0)
+}
+
+async function loadGround() {
+  if (fetching) return
+  fetching = true
+  try { ground = await ask('/world/ground'); paintGround() } finally { fetching = false }
+}
+el('view').onchange = paintGround
+
+function drawStorms() {
+  pen.setTransform(ZOOM, 0, 0, ZOOM, 0, 0)
+  for (const [x, y, radius] of storms) {
+    const cloud = pen.createRadialGradient(x, y, 0, x, y, radius)
+    cloud.addColorStop(0, 'rgba(205,220,240,.38)'); cloud.addColorStop(1, 'rgba(205,220,240,0)')
+    pen.fillStyle = cloud
+    pen.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+  }
+}
+
 function draw() {
   pen.setTransform(1, 0, 0, 1, 0, 0)
   pen.clearRect(0, 0, canvas.width, canvas.height)
+  if (ground) pen.drawImage(soil, 0, 0, canvas.width, canvas.height)
   for (const [id, x, y, facing] of creatures) {
     const s = sprites.get(id)
     if (!s?.image) continue
@@ -83,10 +128,11 @@ function draw() {
     pen.rotate(facing * Math.PI / 180)
     pen.drawImage(s.image, -s.side / 2, -s.side / 2, s.side, s.side)
   }
+  drawStorms()
 }
 
 // One small chart per group: plants far outnumber hunters, so a shared scale would hide them.
-const charts = ['Plants', 'Grazers', 'Hunters'].map((name, i) => {
+const charts = ['Plants', 'Grazers', 'Hunters', 'Living in water'].map((name, i) => {
   const box = document.createElement('div')
   box.innerHTML = `<div class="head"><h2>${name}</h2><b></b></div>
     <svg class="plot" viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="${name} over time">
@@ -136,6 +182,12 @@ async function advance(ticks) {
     newest = s.newest
     creatures = s.creatures
     history = s.history
+    storms = s.storms
+    el('museum').textContent = `Museum (${s.fossils} fossil${s.fossils === 1 ? '' : 's'})`
+    if (wet !== s.moisture) { wet = s.moisture; paintGround() }
+    if (ground?.ground !== s.ground) loadGround()
+    el('news').textContent = s.arrivals.map(([tick, role, water]) =>
+      `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')
     const alive = new Set(creatures.map(c => c[0]))
     for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
     el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive`

@@ -11,17 +11,24 @@ import random
 from collections import defaultdict
 
 from body import body_plan
-from creatures import ANCESTOR, PLANT, Creature
+from creatures import ANCESTOR, FISH, HUNTER, PLANT, WATER_PLANT, Creature
 from genome import FIELDS, mutate
+from museum import Line, Museum
+from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
 
-WIDTH, HEIGHT = 1000, 700
 CELL = 50               # size of a grid square; also the patch plants compete for light in
-LIGHT = 0.60            # energy reaching each grid square per tick
+LIGHT = 1.40            # energy reaching each grid square per tick
 LEAF_HALF = 8.0         # leaf area that catches half the light in a square
-DIGESTION = 0.6         # share of eaten energy that is kept
+DEEP_SHADE = 0.6        # share of light lost at full depth
+THIRST = 0.004          # water lost per tick per unit of leaf area
+DRINK = 0.15            # water gained per tick per unit of root area in wet soil
+CHOKE = 0.03            # share of full health lost per tick with no breath at all
+YOUNG_UNTIL = 400       # age when parent and child stop recognizing each other
+CARE_RANGE = 150        # how far apart they can sense each other
+LOOK_AHEAD = 30         # how far in front the ground is felt out
 MUTATION_RATE = 0.3     # compared with the breeder; too high and good DNA decays faster than it spreads
 LIFESPAN = 1500         # average, in ticks
-MAX_POPULATION = 2000   # keeps the simulation responsive
+MAX_POPULATION = 3500   # keeps the simulation responsive
 HEAL_RATE = 0.01        # share of full health regained per tick
 BREED_AT = 1.8          # energy needed to try breeding, in multiples of build cost
 CHILD_ENERGY = 0.6      # what a newborn starts with, in multiples of its build cost
@@ -32,30 +39,79 @@ MAX_TURN = 60           # degrees per tick
 SMELL_HALF = 60.0       # amount of scent that smells half as strong as possible
 SAMPLE_EVERY = 20       # ticks between population samples
 MAX_SAMPLES = 300
+WANDER_EVERY = 400      # ticks between checks for a way of life that has died out
+WANDERERS = 6           # how many arrive to restart it
 ROLES = ('plant', 'grazer', 'hunter')
 
 
+# (DNA, how many, whether each gets its own color)
+FOUNDERS = (
+    (PLANT, 260, False),
+    (WATER_PLANT, 120, False),
+    (ANCESTOR, 100, True),
+    (FISH, 50, True),
+    (HUNTER, 8, False),
+)
+
+
 class World:
-    def __init__(self, seed=None, plants=150, animals=40):
+    def __init__(self, seed=None, founders=FOUNDERS, plain=False):
         self.rng = random.Random(seed)
+        self.terrain = Terrain(self.rng, plain)
         self.tick = 0
         self.creatures = []
-        self.history = []   # [tick, plants, grazers, hunters]
-        for _ in range(plants):
-            self.add(PLANT, role='plant')
-        for _ in range(animals):
-            # Varied colors, so there are several families from the start.
-            dna = list(ANCESTOR)
-            dna[FIELDS.index('hue')] = self.rng.random()
-            self.add(dna, role='grazer')
+        self.museum = Museum(random.Random(seed))   # its own dice, so fossils don't change history
+        self.niches = {}    # (role, lives in water) -> (DNA, line) of the latest to raise two children
+        self.arrivals = []  # [tick, role, lives in water] for each group of wanderers
+        self.history = []   # [tick, plants, grazers, hunters, all in water]
+        for dna, count, varied in founders:
+            for _ in range(count):
+                dna = list(dna)
+                if varied:  # so there are several families from the start
+                    dna[FIELDS.index('hue')] = self.rng.random()
+                founder = self.add(dna)
+                role, water = niche = self._niche(founder)
+                founder.line.origin = f'{"water" if water else "land"} {role}s'
+                self.niches[niche] = dna, founder.line
         self._sample()
 
-    def add(self, dna, role='new'):
-        """Place a new creature somewhere random."""
+    def add(self, dna, parent_line=None):
+        """Place a new creature somewhere random that suits it, if there is anywhere."""
         rng = self.rng
-        creature = Creature(list(dna), rng.uniform(0, WIDTH), rng.uniform(0, HEIGHT), rng.uniform(0, 360), role=role)
+        creature = Creature(list(dna), facing=rng.uniform(0, 360))
+        for _ in range(60):
+            creature.x, creature.y = rng.uniform(0, WIDTH), rng.uniform(0, HEIGHT)
+            if self._suits(creature):
+                break
+        creature.line = Line(creature.id, parent_line, self.tick, 'arrivals from the breeder')
         self._welcome(creature)
         return creature
+
+    @staticmethod
+    def _niche(c):
+        """Its way of life: role, and whether it is built for water."""
+        if c.is_plant:
+            return 'plant', not c.vitals['roots']
+        return c.role, c.vitals['breathe_water'] > c.vitals['breathe_air']
+
+    def _wander_in(self):
+        """If a way of life has died out, a few of its last successful kind arrive.
+
+        The world is small enough for bad luck to end a whole group, as on an island.
+        """
+        alive = {self._niche(c) for c in self.creatures}
+        for niche, (dna, line) in self.niches.items():
+            if niche not in alive:
+                for _ in range(WANDERERS):
+                    self.add(dna, line)
+                self.arrivals.append([self.tick, *niche])
+
+    def _suits(self, c):
+        tile = self.terrain.tile(c.x, c.y)
+        depth, rock = self.terrain.depth[tile], self.terrain.rock[tile]
+        if c.is_plant:
+            return bool(depth) != bool(c.vitals['roots']) and not rock
+        return c.breath(depth) > 0.95 and c.top_speed(depth, rock) > 0.6 * max(c.vitals['speed'], c.vitals['swim'])
 
     def _welcome(self, creature):
         creature.lifespan = LIFESPAN * self.rng.uniform(0.6, 1.4)
@@ -65,12 +121,13 @@ class World:
     def counts(self):
         tally = dict.fromkeys(ROLES, 0)
         for c in self.creatures:
-            if c.role in tally:
-                tally[c.role] += 1
+            tally[c.role] += 1
         return tally
 
     def _sample(self):
-        self.history.append([self.tick, *self.counts().values()])
+        depth, tile = self.terrain.depth, self.terrain.tile
+        in_water = sum(depth[tile(c.x, c.y)] > 0.3 for c in self.creatures)
+        self.history.append([self.tick, *self.counts().values(), in_water])
         del self.history[:-MAX_SAMPLES]
 
     # --- one tick ---
@@ -81,6 +138,8 @@ class World:
         for c in self.creatures:
             grid[int(c.x // CELL), int(c.y // CELL)].append(c)
 
+        if self.tick % WEATHER_EVERY == 0:
+            self.terrain.weather()
         self._shine(grid)
         newborns = []
         for c in list(self.creatures):
@@ -88,6 +147,7 @@ class World:
                 continue  # eaten earlier this tick
             c.age += 1
             c.energy -= c.upkeep
+            self._breathe(c)
             self._heal(c)
             if c.can_act:
                 self._act(c, grid)
@@ -97,19 +157,58 @@ class World:
                 if child:
                     newborns.append(child)
 
-        self.creatures = [c for c in self.creatures if c.alive and c.age < c.lifespan]
+        survivors = []
+        for c in self.creatures:
+            if c.alive and c.age < c.lifespan:
+                survivors.append(c)
+            else:
+                tile = self.terrain.tile(c.x, c.y)
+                self.museum.consider(c, self.tick, self.terrain.depth[tile], self.terrain.rock[tile],
+                                     self.terrain.moisture[tile])
+        self.creatures = survivors
         for child in newborns:
             self._welcome(child)
+        if self.tick % WANDER_EVERY == 0:
+            self._wander_in()
         if self.tick % SAMPLE_EVERY == 0:
             self._sample()
 
     def _shine(self, grid):
-        """Share each square's light by leaf area. Crowding means less for everyone."""
+        """Share each square's light by leaf area, so crowding means less for everyone.
+
+        How much of its share a plant can use depends on the soil and its water.
+        """
+        ground = self.terrain
         for residents in grid.values():
             leafy = [c for c in residents if c.vitals['light']]
             area = sum(c.vitals['light'] for c in leafy)
             for c in leafy:
-                c.gain(LIGHT * c.vitals['light'] / (area + LEAF_HALF), 'light')
+                tile = ground.tile(c.x, c.y)
+                depth = ground.depth[tile]
+                share = LIGHT * c.vitals['light'] / (area + LEAF_HALF)
+                growth = self._drink(c, depth, ground.moisture[tile]) * (0.3 + 1.1 * ground.fertility[tile])
+                c.gain(share * growth * (1 - DEEP_SHADE * depth), 'light')
+
+    @staticmethod
+    def _drink(c, depth, moisture):
+        """Update a plant's water and return how well it can grow, 0 parched to 1.
+
+        Leaves lose water, roots take it from damp soil, and the stem stores it for
+        dry spells. Under water there is always plenty, with or without roots.
+        """
+        tank = c.vitals['tank']
+        if depth:
+            c.water = tank
+            return 1.0
+        change = c.vitals['roots'] * DRINK * moisture - c.vitals['light'] * THIRST
+        c.water = min(max(c.water + change, 0.0), tank)
+        return min(1.0, c.water / tank * 3)
+
+    def _breathe(self, c):
+        breath = c.breath(self.terrain.depth[self.terrain.tile(c.x, c.y)])
+        c.choking = 1 - breath
+        if breath < 1:
+            c.health -= c.choking * CHOKE * c.vitals['health']
 
     def _heal(self, c):
         full = c.vitals['health']
@@ -120,34 +219,89 @@ class World:
 
     def _act(self, c, grid):
         """Sense, think, then do what the brain says."""
-        senses, touching, family = self._sense(c, grid)
-        turn, go, wants_bite, wants_family = c.brain.think(senses)
-        c.move(c.facing + turn * MAX_TURN, go * c.vitals['speed'])
-        c.moving = go * c.vitals['speed'] > 0.05
+        ground = self.terrain
+        tile = ground.tile(c.x, c.y)
+        depth = ground.depth[tile]
+        senses, touching, family = self._sense(c, grid, depth)
+        attacker = self._attacker(c)
+        turn, go, wants_bite, wants_family, wants_feed, wants_defend = c.brain.think(senses)
+        distance = go * c.top_speed(depth, ground.rock[tile])
+        c.move(c.facing + turn * MAX_TURN, distance)
+        if distance > 0.05:
+            c.last_moved = c.age
         c.x %= WIDTH    # the edges wrap around
         c.y %= HEIGHT
 
         target = touching if wants_bite and touching else family if wants_family else None
         if target and c.vitals['bite']:
-            source = 'animals' if target.role in ('grazer', 'hunter') else 'plants'
-            c.gain(c.bite(target) * DIGESTION, source)
+            kept = c.digestion(target)
+            c.gain(c.bite(target) * kept, 'plants' if target.is_plant else 'animals')
 
-    def _sense(self, c, grid):
-        """Return (senses for the brain, touched stranger or None, touched family or None)."""
+        if wants_defend and attacker and self._touching(c, attacker):
+            c.fight(attacker)
+        if wants_feed:
+            near = [child for child in c.young if self._touching(c, child)]
+            if near:
+                c.feed(min(near, key=lambda child: child.energy / child.build_cost))
+
+    @staticmethod
+    def _offset(c, other):
+        """(distance, direction in degrees) from one creature to another, the short way round."""
+        dx = (other.x - c.x + WIDTH / 2) % WIDTH - WIDTH / 2
+        dy = (other.y - c.y + HEIGHT / 2) % HEIGHT - HEIGHT / 2
+        return math.hypot(dx, dy), math.degrees(math.atan2(dy, dx))
+
+    def _touching(self, c, other):
+        return self._offset(c, other)[0] <= c.radius + other.radius + REACH
+
+    @staticmethod
+    def _attacker(c):
+        """Whatever recently bit it, or failing that, one of its young."""
+        return c.attacker or next((child.attacker for child in c.young if child.attacker), None)
+
+    def _sense_kin(self, c):
+        """The young, attacker and parent senses, in SENSES order."""
+        if c.young:
+            c.young = [child for child in c.young if child.alive and child.age < YOUNG_UNTIL]
+        if c.parent and (not c.parent.alive or c.age >= YOUNG_UNTIL):
+            c.parent = None
+
+        def near_and_side(other):
+            distance, direction = self._offset(c, other)
+            if distance > CARE_RANGE:
+                return 0.0, 0.0
+            return 1 - distance / CARE_RANGE, ((direction - c.facing + 180) % 360 - 180) / 180
+
+        values = [0.0] * 7
+        if c.young:
+            child = min(c.young, key=lambda other: self._offset(c, other)[0])
+            values[0], values[1] = near_and_side(child)
+            values[2] = min(max(1 - child.energy / child.build_cost, 0.0), 1.0)
+            values[3] = 1.0 if any(other.attacker for other in c.young) else 0.0
+        attacker = self._attacker(c)
+        if attacker:
+            values[4] = near_and_side(attacker)[1]
+        if c.parent:
+            values[5], values[6] = near_and_side(c.parent)
+        return values
+
+    def _sense(self, c, grid, depth):
+        """Return (senses for the brain, tastiest touched stranger or None, touched family or None)."""
         vitals = c.vitals
         smell_range = vitals['smell_range']
         widest = max(vitals['vision_range'], smell_range, c.radius * 2)
         # Nearest of each sort, as squared distance (cheap to compare), direction, creature.
         still = moving = family = (math.inf, 0.0, None)
         touched = touched_family = None
-        touched_gap = touched_family_gap = math.inf
+        touched_family_gap = math.inf
+        taste = 0.0
         scent = 0.0
 
-        reach = int(max(widest, CELL) // CELL) + 1
+        # The margin covers neighbours with big bodies, or that moved since the grid was made.
+        reach = widest + 15
         columns, rows = WIDTH // CELL, HEIGHT // CELL
-        cx, cy = int(c.x // CELL), int(c.y // CELL)
-        for gx in range(cx - reach, cx + reach + 1):
-            for gy in range(cy - reach, cy + reach + 1):
+        for gx in range(int((c.x - reach) // CELL), int((c.x + reach) // CELL) + 1):
+            for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
                     # This loop is most of the simulation's work, so cheap tests come first.
                     dx = (other.x - c.x + WIDTH / 2) % WIDTH - WIDTH / 2
@@ -161,10 +315,10 @@ class World:
                         if kin:
                             if gap < touched_family_gap:
                                 touched_family, touched_family_gap = other, gap
-                        elif gap < touched_gap:
-                            touched, touched_gap = other, gap
+                        elif c.digestion(other) > taste:
+                            touched, taste = other, c.digestion(other)
                     if gap < smell_range * smell_range:
-                        kind = 'smell_leaf' if other.vitals['light'] else 'smell_flesh'
+                        kind = 'smell_leaf' if other.is_plant else 'smell_flesh'
                         scent += vitals[kind] * other.vitals['mass'] * (1 - math.sqrt(gap) / smell_range)
                     if c.sight is None:
                         continue
@@ -194,14 +348,18 @@ class World:
         c.last_smell = smell
         pain = max(0.0, c.last_health - c.health) / vitals['health']
         c.last_health = c.health
+        heading = math.radians(c.facing)
+        ahead = self.terrain.tile(c.x + math.cos(heading) * LOOK_AHEAD, c.y + math.sin(heading) * LOOK_AHEAD)
+        depth_ahead, rock_ahead = self.terrain.depth[ahead], self.terrain.rock[ahead]
         size = 0.0
         if moving[2]:
             theirs = moving[2].vitals['mass']
             size = (theirs - vitals['mass']) / (theirs + vitals['mass'])
         senses = [1.0, self.rng.gauss(0, 1), max(0.0, 1 - c.energy / (c.build_cost * BREED_AT)),
-                  min(1.0, pain * 10), 1.0 if touched else 0.0,
+                  min(1.0, pain * 10), 1.0 if touched else 0.0, taste,
                   *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
-                  smell, smell_change]
+                  *self._sense_kin(c), smell, smell_change,
+                  c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead]
         return senses, touched, touched_family
 
     def _breed(self, parent):
@@ -211,13 +369,19 @@ class World:
         child = Creature(mutate(parent.dna, rng, MUTATION_RATE),
                          (parent.x + math.cos(angle) * distance) % WIDTH,
                          (parent.y + math.sin(angle) * distance) % HEIGHT,
-                         rng.uniform(0, 360), generation=parent.generation + 1, role=parent.role)
+                         rng.uniform(0, 360), generation=parent.generation + 1)
         child.energy = child.build_cost * CHILD_ENERGY
         price = child.build_cost + child.energy
         if price >= parent.energy:
             return None  # too big for this parent to afford
         parent.energy -= price
         parent.children += 1
+        if parent.children == 2:
+            self.niches[self._niche(parent)] = parent.dna, parent.line
+        child.line = Line(child.id, parent.line, self.tick, None)
+        if child.can_act and parent.can_act:
+            child.parent = parent
+            parent.young.append(child)
         return child
 
 
@@ -227,7 +391,7 @@ def main():
     parser.add_argument('--seed', type=int)
     args = parser.parse_args()
     world = World(args.seed)
-    print(f'{"tick":>7} {"plants":>7} {"grazers":>8} {"hunters":>8} {"body plans":>11} {"max gen":>8}')
+    print(f'{"tick":>7} {"plants":>7} {"grazers":>8} {"hunters":>8} {"in water":>9} {"body plans":>11} {"max gen":>8}')
     every = max(1, args.ticks // 20)
     for _ in range(args.ticks):
         world.step()
@@ -235,7 +399,7 @@ def main():
             n = world.counts()
             plans = len({body_plan(c.parts) for c in world.creatures})
             oldest = max((c.generation for c in world.creatures), default=0)
-            print(f'{world.tick:7} {n["plant"]:7} {n["grazer"]:8} {n["hunter"]:8} {plans:11} {oldest:8}')
+            print(f'{world.tick:7} {n["plant"]:7} {n["grazer"]:8} {n["hunter"]:8} {world.history[-1][4]:9} {plans:11} {oldest:8}')
 
 
 if __name__ == '__main__':

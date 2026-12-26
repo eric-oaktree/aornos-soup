@@ -19,18 +19,31 @@ SENSES = (
     'noise',            # random, different every tick
     'hunger',           # 0 full to 1 starving
     'pain',             # health lost recently
-    'touch',            # 1 when touching a creature that isn't family-colored
-    'still near',       # nearest unmoving stranger: closeness, 0 to 1
+    'touch',            # 1 when touching a creature that isn't family
+    'taste',            # how well I could digest what I'm touching, 0 to 1
+    'still near',       # nearest stranger that hasn't moved lately: closeness, 0 to 1
     'still side',       # and its direction: negative left, positive right, 0 ahead
     'moving near',      # nearest moving stranger
     'moving side',
     'moving size',      # -1 much smaller than me, 1 much bigger
     'family near',      # nearest creature of my own color
     'family side',
+    'young near',       # my nearest young child: closeness, 0 to 1
+    'young side',
+    'young hungry',     # how hungry it is, 0 to 1
+    'young hurt',       # 1 if any of my young was just bitten
+    'attacker side',    # direction of whatever last bit me or my young
+    'parent near',      # my parent, while I am young
+    'parent side',
     'smell',            # strength of scent, 0 to 1
     'smell change',     # whether it is getting stronger or weaker
+    'choking',          # 0 breathing well to 1 not at all
+    'in water',         # depth here, 0 to 1
+    'deeper ahead',     # how much deeper the water is in front
+    'shallower ahead',  # how much shallower
+    'rock ahead',       # 1 if the ground in front is rock
 )
-ACTIONS = ('turn', 'go', 'bite', 'bite family')
+ACTIONS = ('turn', 'go', 'bite', 'bite family', 'feed young', 'defend')
 SLOTS = 6               # most hidden neurons a brain can have
 NEURONS = tuple(f'neuron {i + 1}' for i in range(SLOTS))
 SOURCES = SENSES + NEURONS
@@ -110,7 +123,10 @@ class Brain:
         return slot < 0 or slot in self.neurons
 
     def think(self, senses):
-        """Turn senses (in SENSES order) into (turn, go, bite?, bite family?)."""
+        """Turn senses (in SENSES order) into actions (in ACTIONS order).
+
+        Turn is -1 to 1 and go is 0 to 1. The rest are yes or no, and no without a wire.
+        """
         values = senses + self.state
         for slot, bias, activation, inputs in self._plan:
             values[len(SENSES) + slot] = activation(bias + sum(values[s] * w for s, w in inputs))
@@ -118,5 +134,5 @@ class Brain:
         totals = [0.0] * len(ACTIONS)
         for source, target, weight in self._outputs:
             totals[target] += values[source] * weight
-        turn, go, bite, bite_family = totals
-        return math.tanh(turn), min(max(go, 0.0), 1.0), bite > 0, bite_family > 0
+        turn, go, *choices = totals
+        return (math.tanh(turn), min(max(go, 0.0), 1.0), *(choice > 0 for choice in choices))

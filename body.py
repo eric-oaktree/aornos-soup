@@ -11,16 +11,23 @@ from dataclasses import dataclass
 
 from genome import FIELDS, split
 
-KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna')
+KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna', 'fin', 'claw', 'gill', 'root')
 STRUCTURAL = ('trunk', 'limb')  # the kinds other parts can grow from
 MAX_PARTS = 120
-# The 'kind' value is split into six equal shares. Later additions took part of one:
-NERVE_BELOW = 1 / 12    # lower half of trunk: wiring for the brain, not a body part
-ANTENNA_FROM = 0.78     # top of eye
-LEAF_FROM = 11 / 12     # upper half of armor
+# Which part a gene's 'kind' value makes: the first whose limit is above the value.
+# Neighbours turn into each other by small mutations, so legs can become fins, and
+# roots leaves.
+NERVE_BELOW = 1 / 12    # wiring for the brain, not a body part
+KIND_LIMITS = (
+    (1 / 6, 'trunk'), (0.285, 'limb'), (1 / 3, 'fin'), (0.38, 'claw'), (0.5, 'spike'),
+    (0.62, 'mouth'), (2 / 3, 'gill'), (0.78, 'eye'), (5 / 6, 'antenna'),
+    (0.885, 'armor'), (11 / 12, 'root'), (1.0, 'leaf'),
+)
 MAX_REPEAT = 5
 HUE_BINS = 12
 LEAF_SCENT = 0.3
+EYE_POWER = 150         # scales how far every eye sees
+WATER_STORE = 6.0       # water held per unit of trunk mass
 MAX_STEPS_BACK = 4
 
 # (min length, max length, min width, max width)
@@ -33,12 +40,16 @@ SIZES = {
     'armor': (8, 24, 3, 9),
     'leaf': (10, 32, 6, 18),
     'antenna': (8, 30, 1, 4),
+    'fin': (8, 30, 4, 14),
+    'claw': (4, 14, 2, 5),
+    'gill': (6, 20, 3, 10),
+    'root': (8, 40, 1, 4),
 }
 DENSITY = {'trunk': 1.0, 'limb': 1.0, 'spike': 1.2, 'mouth': 1.0, 'eye': 1.0, 'armor': 2.5,
-           'leaf': 0.2, 'antenna': 1.0}
+           'leaf': 0.2, 'antenna': 1.0, 'fin': 0.5, 'claw': 1.2, 'gill': 0.4, 'root': 0.8}
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 1.5, 'eye': 6.0, 'armor': 0.4,
-          'leaf': 1.0, 'antenna': 6.0}
+          'leaf': 1.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0}
 
 
 @dataclass
@@ -75,10 +86,7 @@ def is_nerve(gene_values):
 
 
 def _kind(value):
-    if value >= LEAF_FROM:
-        return 'leaf'
-    kind = KINDS[int(value * 6)]
-    return 'antenna' if kind == 'eye' and value >= ANTENNA_FROM else kind
+    return next(kind for limit, kind in KIND_LIMITS if value < limit)
 
 
 def _repeats(value):
@@ -154,7 +162,7 @@ def eye_reach(eye):
     around. The same light is spread over the view, so only a bigger eye gets both.
     """
     half = 15 + 270 * (eye.width / (eye.width + eye.length) - 0.25)
-    return 110 * math.sqrt(eye.width * eye.length / half), half
+    return EYE_POWER * math.sqrt(eye.width * eye.length / half), half
 
 
 def color_match(a, b):
@@ -194,26 +202,56 @@ def field_of_view(parts):
     return seen
 
 
+def _push(pushers):
+    """Total thrust. Uneven left and right sides waste effort on turning."""
+    total = sum(force for _, force in pushers)
+    left = sum(force for p, force in pushers if math.sin(p.angle) > 0.01)
+    right = sum(force for p, force in pushers if math.sin(p.angle) < -0.01)
+    return total - abs(left - right)
+
+
 def stats(parts):
     """What this body can do. Nothing here is stored in the DNA directly."""
     by_kind = {kind: [p for p in parts if p.kind == kind] for kind in KINDS}
-    mass = sum(p.mass for p in parts)
+    mass = sum(p.mass for p in parts) or 1e-9     # an empty body still has to divide
 
-    # Limbs push. Uneven left and right limbs waste effort on turning.
-    left = sum(p.length for p in by_kind['limb'] if math.sin(p.angle) > 0.01)
-    right = sum(p.length for p in by_kind['limb'] if math.sin(p.angle) < -0.01)
-    push = sum(p.length for p in by_kind['limb'])
-    balance = 1 - abs(left - right) / push if push else 1
+    def area(kind):
+        return sum(p.length * p.width for p in by_kind[kind]) / 50
+
+    limbs = _push([(p, p.length) for p in by_kind['limb']])
+    paddles = _push([(p, p.length * p.width / 5) for p in by_kind['fin']]
+                    + [(p, p.length * 0.3) for p in by_kind['limb']])
+    claws = sum(p.length for p in by_kind['claw'])
+    leaves, gills = area('leaf'), area('gill')
+
+    # Gills work instead of lungs, not as well as them: the more a body has, the less
+    # air it can breathe. Leaves make their own oxygen, but only a real plant has enough.
+    gilled = gills / (gills + 0.1 * mass)
+    leaf_air = 0.2 * leaves / mass
+
+    # Long narrow jaws suit flesh and short broad ones suit leaves.
+    mouths = by_kind['mouth']
+    jaw = (sum(m.length for m in mouths) / sum(m.length + m.width for m in mouths)) if mouths else 0.5
+    flesh_eater = min(max((jaw - 0.3) / 0.4, 0.0), 1.0)
 
     eyes = by_kind['eye']
     return {
         'mass': mass,
         'health': sum(p.mass for p in by_kind['trunk']),
-        'speed': push * balance / (10 + 2 * mass),
+        'speed': limbs / (10 + 2 * mass),
+        'swim': paddles / (10 + 2 * mass),
+        'grip': claws / (claws + 15),
+        'breathe_air': min(1.0, 1.25 * (1 - gilled) + leaf_air),
+        'breathe_water': min(1.0, 1.25 * gilled + leaf_air),
         'attack': sum(p.length for p in by_kind['spike']) / 10,
-        'bite': sum(p.length * p.width for p in by_kind['mouth']) / 50,
-        'armor': sum(p.length * p.width for p in by_kind['armor']) / 50,
-        'light': sum(p.length * p.width for p in by_kind['leaf']) / 50,
+        'bite': area('mouth'),
+        'digest_leaf': 0.1 + 0.6 * (1 - flesh_eater),
+        'digest_flesh': 0.1 + 0.8 * flesh_eater,
+        'armor': area('armor'),
+        'light': leaves,
+        'leafiness': leaves / (leaves + mass),  # near 1 for plants, 0 for most animals
+        'roots': area('root'),
+        'tank': sum(p.mass for p in by_kind['trunk']) * WATER_STORE,
         'vision_range': max((eye_reach(e)[0] for e in eyes), default=0),
         'vision_angle': len(field_of_view(eyes)),
         # An antenna's length sets how far it smells and its width how strongly. Its

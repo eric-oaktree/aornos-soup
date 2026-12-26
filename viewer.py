@@ -3,7 +3,7 @@
     python3 viewer.py            open the world in a browser
     python3 viewer.py --port N   use another port
 
-The world is at /world and the breeder is at /. The world only runs while a page
+The world is at /world, its fossils at /museum and the breeder at /. The world only runs while a page
 is open on it.
 
 In the breeder, click an offspring to make it the next parent. The DNA is in the page address, so
@@ -11,26 +11,29 @@ the back button undoes a generation and a bookmark saves a creature.
 """
 import argparse
 import json
-import math
 import random
 import threading
+import time
 import webbrowser
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import museum
 from body import KINDS, body_plan, grow, stats
 from brain import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, Brain
-from creatures import ANCESTOR, SCALE, bounds, with_instinct
-from genome import GENE_SIZE, MAX_GENES, mutate, random_dna, split
+from creatures import ANCESTOR, SCALE, with_instinct
+from drawing import decode, encode, frame, svg
+from genome import mutability, mutate, random_dna, split
+from terrain import COLUMNS, HEIGHT, ROWS, WIDTH
 from world import World
 
 LITTER = 15
 RELEASED = 12       # copies added when a bred creature is released
 MAX_TICKS = 100     # most ticks one request may run
 DRIFT_STEPS = 24
-DRAW_ORDER = ('leaf', 'limb', 'spike', 'trunk', 'armor', 'antenna', 'mouth', 'eye')
+SAVE_EVERY = 1000   # ticks between saves of the museum
 
 STYLE = """
 :root { color-scheme: light dark; --bg:#f5f4ef; --card:#fff; --ink:#23241f; --dim:#6b6c64; --line:#dcdad0; --go:#2f6f4f }
@@ -58,75 +61,6 @@ h3 { font-size:14px; margin:10px 0 2px }
 table { width:100%; border-collapse:collapse; margin-top:8px }
 td { border-top:1px solid var(--line); padding:3px 0 } td:last-child { text-align:right; font-variant-numeric:tabular-nums }
 """
-
-
-def encode(dna):
-    # Three digits per value, no separators, keeps the address short.
-    return ''.join(f'{min(int(v * 1000), 999):03d}' for v in dna)
-
-
-def decode(text):
-    """Read DNA from an address. Raises ValueError if it isn't valid."""
-    longest = 3 * GENE_SIZE * MAX_GENES
-    if not text or len(text) % (3 * GENE_SIZE) or len(text) > longest or not (text.isascii() and text.isdigit()):
-        raise ValueError('that is not valid creature DNA')
-    return [int(text[i:i + 3]) / 1000 for i in range(0, len(text), 3)]
-
-
-def _shape(part):
-    x, y = part.x, part.y
-    tx, ty = part.tip
-    fill = f'hsl({part.hue * 360:.0f} 45% 55%)'
-    dark = f'hsl({part.hue * 360:.0f} 45% 32%)'
-    if part.kind in ('trunk', 'limb'):
-        line = f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke-linecap="round"'
-        return (f'{line} stroke="{dark}" stroke-width="{part.width + 1.6:.1f}"/>'
-                f'{line} stroke="{fill}" stroke-width="{part.width:.1f}"/>')
-    # Unit vector across the part, for shapes with a base.
-    nx, ny = -math.sin(part.angle) * part.width / 2, math.cos(part.angle) * part.width / 2
-    if part.kind == 'spike':
-        return (f'<path d="M{x + nx:.1f} {y + ny:.1f}L{tx:.1f} {ty:.1f}L{x - nx:.1f} {y - ny:.1f}Z" '
-                f'fill="{dark}"/>')
-    if part.kind == 'mouth':
-        # Two jaws, open at the front.
-        return ''.join(
-            f'<path d="M{x:.1f} {y:.1f}L{x + s * nx * 1.6:.1f} {y + s * ny * 1.6:.1f}'
-            f'L{tx + s * nx * .7:.1f} {ty + s * ny * .7:.1f}Z" fill="#c4473a" stroke="#6e1f18" stroke-width=".6"/>'
-            for s in (1, -1))
-    if part.kind == 'eye':
-        # Drawn in its real shape, with the iris in the color it sees best.
-        r, turn = part.width / 2, math.degrees(part.angle)
-        px, py = x + math.cos(part.angle) * r * .35, y + math.sin(part.angle) * r * .35
-        return (f'<ellipse cx="{x:.1f}" cy="{y:.1f}" rx="{part.length / 2:.1f}" ry="{r:.1f}" '
-                f'transform="rotate({turn:.0f} {x:.1f} {y:.1f})" fill="#fff" stroke="#222" stroke-width=".7"/>'
-                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .62:.1f}" fill="{fill}"/>'
-                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{r * .32:.1f}" fill="#111"/>')
-    if part.kind == 'antenna':
-        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
-                f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')
-    if part.kind == 'leaf':
-        mx, my = part.along(0.45)
-        return (f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 2:.1f} {my + ny * 2:.1f} {tx:.1f} {ty:.1f}'
-                f'Q{mx - nx * 2:.1f} {my - ny * 2:.1f} {x:.1f} {y:.1f}Z" fill="{fill}" stroke="{dark}"/>')
-    # Armor: a plate lying across the direction it faces.
-    ax, ay = -math.sin(part.angle) * part.length / 2, math.cos(part.angle) * part.length / 2
-    return (f'<line x1="{x + ax:.1f}" y1="{y + ay:.1f}" x2="{x - ax:.1f}" y2="{y - ay:.1f}" '
-            f'stroke="#777d85" stroke-width="{part.width:.1f}" stroke-linecap="round"/>')
-
-
-def frame(parts):
-    """The square a body is drawn in, as (left, top, side) in body units."""
-    left, top, right, bottom = bounds(parts)
-    # Small creatures aren't blown up to fill the frame, so size still shows.
-    side = max(right - left, bottom - top, 70) + 32
-    return (left + right - side) / 2, (top + bottom - side) / 2, side
-
-
-def svg(parts):
-    left, top, side = frame(parts)
-    shapes = ''.join(_shape(p) for kind in DRAW_ORDER for p in parts if p.kind == kind)
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" '
-            f'viewBox="{left:.1f} {top:.1f} {side:.1f} {side:.1f}" aria-hidden="true">{shapes}</svg>')
 
 
 def describe(plan):
@@ -204,7 +138,7 @@ def page(heading, links, content):
 
 def _links(code):
     return [('New litter', f'/?dna={code}'), ('Drift from here', f'/drift?dna={code}'),
-            ('Random creature', '/random'), ('Start over', '/'), ('World', '/world')]
+            ('Random creature', '/random'), ('Start over', '/'), ('World', '/world'), ('Museum', '/museum')]
 
 
 def breed_page(dna, rng=random):
@@ -239,11 +173,41 @@ class Simulation:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self._begin()
+
+    def _begin(self):
         self.world = World()
+        self.run = time.strftime('%Y-%m-%d-%H%M%S')
+        taken = museum.saved_runs()
+        if self.run in taken:   # two worlds in one second
+            self.run += f'-{len(taken)}'
+        self.saved_at = 0
+
+    def _save(self):
+        """Keep this run's fossils on disk, if it has any."""
+        self.saved_at = self.world.tick
+        if self.world.museum.fossils:
+            museum.save(self.run, self._tree())
+
+    def _tree(self):
+        return self.world.museum.tree(self.world.creatures, self.world.tick)
+
+    def close(self):
+        with self.lock:
+            self._save()
 
     def reset(self):
         with self.lock:
-            self.world = World()
+            self._save()
+            self._begin()
+
+    def tree(self, run):
+        """One run's fossil tree, with the list of runs to choose from."""
+        with self.lock:
+            now = run in ('', self.run)
+            tree = self._tree() if now else museum.load(run)
+            others = [name for name in museum.saved_runs() if name != self.run]
+            return {**tree, 'run': self.run if now else run, 'current': self.run, 'runs': [self.run, *others]}
 
     def release(self, dna):
         dna = with_instinct(dna)
@@ -256,6 +220,8 @@ class Simulation:
         with self.lock:
             for _ in range(ticks):
                 self.world.step()
+            if self.world.tick - self.saved_at >= SAVE_EVERY:
+                self._save()
             alive = self.world.creatures
             return {
                 'tick': self.world.tick,
@@ -264,7 +230,20 @@ class Simulation:
                 'bodies': [{'id': c.id, 'svg': svg(c.parts), 'side': round(frame(c.parts)[2] * SCALE, 1)}
                            for c in alive if c.id > since],
                 'history': self.world.history,
+                # One digit per tile, to keep a message sent many times a second small.
+                'moisture': ''.join(str(min(9, int(m * 10))) for m in self.world.terrain.moisture),
+                'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
+                'fossils': len(self.world.museum.fossils),
+                'arrivals': self.world.arrivals[-3:],
+                'ground': id(self.world.terrain),
             }
+
+    def ground(self):
+        with self.lock:
+            t = self.world.terrain
+            return {'ground': id(t), 'width': WIDTH, 'height': HEIGHT, 'columns': COLUMNS, 'rows': ROWS,
+                    'depth': [round(v, 2) for v in t.depth], 'rock': [int(v) for v in t.rock],
+                    'fertility': [round(v, 2) for v in t.fertility], 'rainfall': [round(v, 2) for v in t.rainfall]}
 
     def inspect(self, creature_id):
         with self.lock:
@@ -273,9 +252,17 @@ class Simulation:
                 return {'html': '<span class="dim">That creature has died.</span>'}
             facts = [('Generation', c.generation), ('Age', c.age), ('Children', c.children),
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
-                     ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%')]
+                     ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
+                     ('Mutation rate', f'{mutability(c.dna):.2f}×')]
+            if c.is_plant:
+                facts.append(('Water', f'{100 * c.water / c.vitals["tank"]:.0f}%'))
+            else:
+                facts.append(('Young to care for', len(c.young)))
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
-                      for name in ('mass', 'speed', 'attack', 'bite', 'armor', 'light', 'vision_range', 'vision_angle', 'smell_range')]
+                      for name in ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
+                                   'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots',
+                                   'vision_range', 'vision_angle', 'smell_range')
+                      if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
             return {'html': f'{svg(c.parts)}<h2>{c.role.capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
@@ -296,7 +283,15 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == '/random':
                 self._redirect(f'/?dna={encode(random_dna())}')
             elif url.path == '/world':
-                self._send(200, Path(__file__).with_name('world.html').read_text(encoding='utf-8'))
+                self._send_file('world.html')
+            elif url.path == '/museum':
+                self._send_file('museum.html')
+            elif url.path == '/museum/tree':
+                self._send_json(self.simulation.tree(query.get('run', '')))
+            elif url.path == '/d3.min.js':
+                self._send_file('d3.min.js', 'text/javascript; charset=utf-8')
+            elif url.path == '/world/ground':
+                self._send_json(self.simulation.ground())
             elif url.path == '/world/creature':
                 self._send_json(self.simulation.inspect(int(query.get('id', 0))))
             else:
@@ -339,6 +334,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', '0')
         self.end_headers()
 
+    def _send_file(self, name, kind='text/html; charset=utf-8'):
+        self._send(200, Path(__file__).with_name(name).read_text(encoding='utf-8'), kind)
+
     def _send_json(self, value):
         self._send(200, json.dumps(value), 'application/json')
 
@@ -347,8 +345,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:
+            pass    # the page was closed before the answer arrived
 
     def log_message(self, *args):
         pass
@@ -369,6 +370,8 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        Handler.simulation.close()
 
 
 if __name__ == '__main__':

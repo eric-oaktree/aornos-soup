@@ -52,6 +52,15 @@ def random_dna(rng=random, genes=6):
     return [rng.random() for _ in range(genes * GENE_SIZE)]
 
 
+def mutability(dna):
+    """How fast this lineage mutates, from 1/4 to 4 times normal.
+
+    Read from the root gene's 'attach' value, which means nothing for a root. It is
+    inherited and mutates like everything else, so mutation rates evolve too.
+    """
+    return 4 ** (2 * dna[FIELDS.index('attach')] - 1) if len(dna) >= GENE_SIZE else 1.0
+
+
 def _nudge(value, slot, rng):
     value += rng.gauss(0, POINT_SIZE)
     if slot in WRAPPING:
@@ -73,6 +82,7 @@ def _pick_run(genes, rng):
 def mutate(dna, rng=random, rate=1.0):
     """Return a mutated copy; `rate` scales every chance. The parent's DNA is not changed."""
     genes = split(dna)
+    rate *= mutability(dna)
 
     if genes and rng.random() < STRUCTURAL_RATES['duplicate'] * rate:
         start, end = _pick_run(genes, rng)

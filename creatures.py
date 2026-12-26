@@ -14,37 +14,80 @@ SCALE = 0.25            # world units per body unit
 BUILD_COST = 4.0        # energy to grow one unit of mass
 MAX_STORE = 4           # most energy a creature can hold, in multiples of its build cost
 BASE_UPKEEP = 0.05      # energy per tick just for existing, whatever the size
-UPKEEP_RATE = 0.06
+UPKEEP_RATE = 0.045
 NERVE_UPKEEP = 0.002    # per nerve gene, so useless wiring has a small price
-MOVE_COST = 0.008       # energy per unit of mass per unit moved
+MOVE_COST = 0.004       # energy per unit of mass per unit moved
+KIN_DIET = 0.25         # and whose ability to digest flesh is this close
 BITE_STRENGTH = 0.05
+SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
+RAM_STRENGTH = 0.01     # damage per unit of mass when defending
+ATTACK_MEMORY = 30      # ticks an attacker is remembered
+FEED_RATE = 0.05        # share of a parent's energy it can pass on per tick
+FEED_RESERVE = 0.5      # a parent stops feeding below this multiple of its build cost
+FEED_KEPT = 0.9         # share of fed energy that reaches the child
+FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
+MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
 KIN_HUE = 0.08          # creatures whose trunks are this close in color look like family
 
-# A starting mind with one hidden neuron, which steers toward things that don't move.
-# It also wanders, and stops to bite on touch. It ignores everything that moves and
-# can't smell; the rest is left to evolution.
-INSTINCT = (
-    neuron('neuron 1')
-    + wire('still side', 'neuron 1', 3.0)
-    + wire('neuron 1', 'turn', 1.2)
-    + wire('noise', 'turn', 0.4)
-    + wire('always', 'go', 0.9)
-    + wire('touch', 'go', -2.0)
-    + wire('always', 'bite', 1.0)
-    + wire('always', 'bite family', -1.0)
-)
-# A plain starting animal: trunk, a pair of legs, a pair of eyes and a mouth.
+# Starting minds have one hidden neuron, which steers toward whatever they eat. They
+# wander, turn back from ground they can't breathe on, and stop to eat what tastes good.
+# None can smell, runs away, or cares for its young; the rest is left to evolution.
+def _instinct(prey, avoid, pace=0.9, wobble=0.4, appetite='always'):
+    return (
+        neuron('neuron 1')
+        + wire(prey, 'neuron 1', 3.0)
+        + wire('neuron 1', 'turn', 1.2)
+        + wire('noise', 'turn', wobble)
+        + wire(avoid, 'turn', 3.5)
+        + wire('always', 'go', pace)
+        + wire('taste', 'go', -2.5)
+        + wire(appetite, 'bite', 1.0)
+        + wire('always', 'bite family', -1.0)
+    )
+
+
+INSTINCT = _instinct('still side', 'deeper ahead')
+
+# A plain starting animal: trunk, a pair of legs, a pair of eyes and a broad mouth.
 ANCESTOR = (
     gene(length=0.6, width=0.45, repeat=0.1, hue=0.45)
     + gene(kind=0.25, attach=0.1, position=0.4, angle=0.75, length=0.4, mirror=0.8, repeat=0.2, hue=0.5)
-    + gene(kind=0.75, attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
-    + gene(kind=0.58, attach=0.4, position=0.95, angle=0.5, mirror=0.2, repeat=0.2, hue=0.0)
+    + gene(kind=0.73, attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
+    + gene(kind=0.56, attach=0.4, position=0.95, angle=0.5, length=0.25, width=0.75, mirror=0.2, repeat=0.2, hue=0.0)
     + INSTINCT
 )
-# A plain starting plant: a small stem with two pairs of leaves.
+# The same animal for water: fins for legs, and gills.
+FISH = (
+    gene(length=0.6, width=0.35, repeat=0.1, hue=0.6)
+    + gene(kind=0.31, attach=0.1, position=0.4, angle=0.7, length=0.5, width=0.5, mirror=0.8, repeat=0.2, hue=0.65)
+    + gene(kind=0.64, attach=0.4, position=0.6, angle=0.7, length=0.4, width=0.5, mirror=0.8, repeat=0.5, hue=0.0)
+    + gene(kind=0.73, attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
+    + gene(kind=0.56, attach=0.4, position=0.95, angle=0.5, length=0.25, width=0.75, mirror=0.2, repeat=0.2, hue=0.0)
+    + _instinct('still side', 'shallower ahead')
+)
+# A hunter: three pairs of long legs, far-seeing eyes, narrow jaws and a pair of spikes.
+HUNTER = (
+    gene(length=0.6, width=0.2, repeat=0.1, hue=0.95)
+    + gene(kind=0.25, attach=0.1, position=0.3, angle=0.75, length=0.7, width=0.1, mirror=0.8, repeat=0.65, hue=0.98)
+    + gene(kind=0.73, attach=0.4, position=0.85, angle=0.58, length=0.9, width=0.7, mirror=0.8, repeat=0.2, hue=0.5)
+    + gene(kind=0.56, attach=0.4, position=0.95, angle=0.5, length=0.9, width=0.15, mirror=0.2, repeat=0.2, hue=0.0)
+    + gene(kind=0.44, attach=0.4, position=0.95, angle=0.55, length=0.5, mirror=0.8, repeat=0.2, hue=0.1)
+    # Hunt only when hungry: hunters that kill all they can soon starve together.
+    # Prowl slowly and sprint at prey, since running all the time costs more than hunting
+    # earns. Roam in long lines, or it searches the same empty patch until it starves.
+    + _instinct('moving side', 'deeper ahead', pace=0.45, wobble=0.08, appetite='hunger')
+    + wire('moving near', 'go', 3.0)
+)
+# A plain land plant: a small stem, two pairs of leaves and a pair of roots.
 PLANT = (
     gene(length=0.3, width=0.05, repeat=0.1, hue=0.27)
     + gene(kind=0.96, attach=0.1, position=0.2, angle=0.7, length=0.5, width=0.5, mirror=0.8, repeat=0.7, hue=0.3)
+    + gene(kind=0.9, attach=0.1, position=0.1, angle=0.93, length=0.5, width=0.5, mirror=0.8, repeat=0.2, hue=0.1)
+)
+# A water plant needs no roots.
+WATER_PLANT = (
+    gene(length=0.3, width=0.05, repeat=0.1, hue=0.4)
+    + gene(kind=0.96, attach=0.1, position=0.2, angle=0.6, length=0.7, width=0.3, mirror=0.8, repeat=0.7, hue=0.42)
 )
 
 _ids = itertools.count(1)
@@ -63,7 +106,7 @@ def with_instinct(dna):
 
 
 class Creature:
-    def __init__(self, dna, x=0.0, y=0.0, facing=0.0, energy=None, generation=0, role='new'):
+    def __init__(self, dna, x=0.0, y=0.0, facing=0.0, energy=None, generation=0):
         self.id = next(_ids)
         self.dna = dna
         self.x = x
@@ -73,15 +116,20 @@ class Creature:
         self.age = 0
         self.children = 0
         self.eaten = {'light': 0.0, 'plants': 0.0, 'animals': 0.0}
-        self.inherited_role = role
 
         self.parts = grow(dna)
         self.vitals = stats(self.parts)
         self.sight = sight_table(self.parts)
         self.brain = Brain(dna)
-        self.can_act = bool(self.brain.wires) and bool(self.vitals['speed'] or self.vitals['bite'])
-        self.moving = False     # whether it moved on its last turn
+        self.can_act = bool(self.brain.wires) and any(self.vitals[k] for k in ('speed', 'swim', 'bite'))
+        self.last_moved = -MOTION_MEMORY    # its age when it last moved
+        self.water = self.vitals['tank']
         self.last_smell = 0.0
+        self.choking = 0.0
+        self.parent = None      # only kept while young
+        self.young = []         # children still young enough to care for
+        self.bitten_by = None
+        self.bitten_at = 0      # its age when last bitten
         self.hue = self.parts[0].hue
         self.color = int(self.hue * HUE_BINS)
         left, top, right, bottom = bounds(self.parts)
@@ -94,11 +142,19 @@ class Creature:
 
     @property
     def role(self):
-        """How it makes its living, judged by what it has actually eaten."""
-        if not any(self.eaten.values()):
-            return self.inherited_role
-        best = max(self.eaten, key=self.eaten.get)
-        return {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter'}[best]
+        """How it is built to make a living: 'plant', 'grazer' or 'hunter'."""
+        if self.is_plant:
+            return 'plant'
+        return 'hunter' if self.vitals['digest_flesh'] > self.vitals['digest_leaf'] else 'grazer'
+
+    @property
+    def moving(self):
+        return self.age - self.last_moved < MOTION_MEMORY
+
+    @property
+    def is_plant(self):
+        """Mostly leaf, or at least unable to eat anything."""
+        return self.vitals['leafiness'] > 0.5 or not self.vitals['bite']
 
     @property
     def alive(self):
@@ -108,18 +164,36 @@ class Creature:
         self.eaten[source] += amount
         self.energy = min(self.energy + amount, self.build_cost * MAX_STORE)
 
+    def top_speed(self, depth, rock):
+        """Fastest it can go here: legs on land, fins in water, a mix in the shallows."""
+        v = self.vitals
+        land = v['speed'] * (0.2 + 0.8 * v['grip'] if rock else 1.0)
+        wet = min(1.0, depth * 2)
+        return land * (1 - wet) + v['swim'] * wet
+
+    def breath(self, depth):
+        """How well it breathes here, 0 to 1. In the shallows it can still reach the air."""
+        v = self.vitals
+        wet = min(1.0, depth * 2)
+        return v['breathe_air'] * (1 - wet) + v['breathe_water'] * wet
+
     def move(self, direction, distance):
-        """Turn to face `direction` (degrees) and go forward, no faster than top speed."""
-        distance = min(distance, self.vitals['speed'])
+        """Turn to face `direction` (degrees) and go forward."""
         self.facing = direction % 360
         self.x += math.cos(math.radians(direction)) * distance
         self.y += math.sin(math.radians(direction)) * distance
         self.energy -= distance * self.vitals['mass'] * MOVE_COST
 
     def looks_like(self, other):
-        """Family is a similar color and build. With color alone, plants evolve to match
-        the animals' color, can't be eaten at all, and every animal starves."""
-        if bool(self.vitals['light']) != bool(other.vitals['light']):
+        """Family is a similar color, build and diet.
+
+        Color alone is too easy to fake. Plants, then grazers, evolved to match the color
+        of whatever ate them, became inedible, and starved every animal above them.
+        Matching jaws too means a grazer can only pass as a hunter by eating like one.
+        """
+        if self.is_plant != other.is_plant:
+            return False
+        if abs(self.vitals['digest_flesh'] - other.vitals['digest_flesh']) > KIN_DIET:
             return False
         gap = abs(self.hue - other.hue)
         return min(gap, 1 - gap) < KIN_HUE
@@ -133,15 +207,44 @@ class Creature:
         """Damage per tick to `other`. Spikes help, but it takes a mouth to eat."""
         if not self.vitals['bite']:
             return 0.0
-        return (self.vitals['bite'] + self.vitals['attack']) * BITE_STRENGTH / (1 + other.vitals['armor'])
+        strength = self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
+        return strength / (1 + other.vitals['armor'])
+
+    def digestion(self, other):
+        """The share of `other`'s energy it could keep."""
+        # A plant's stem and roots are plant food too, not flesh.
+        leafy = 1.0 if other.is_plant else other.vitals['leafiness']
+        return self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy)
 
     def bite(self, other):
         """Take a bite. The share of health removed is the share of energy gained."""
         damage = min(self.bite_damage(other), other.health)
         share = damage / other.vitals['health']
         other.health -= damage
+        other.bitten_by, other.bitten_at = self, other.age
         stored = other.energy * share
         other.energy -= stored
         # Being spiky hurts whoever is biting.
         self.health -= other.vitals['attack'] * BITE_STRENGTH / (1 + self.vitals['armor'])
         return other.build_cost * share + stored
+
+    @property
+    def attacker(self):
+        """Whatever bit it recently, if that is still alive."""
+        if self.bitten_by and (not self.bitten_by.alive or self.age - self.bitten_at > ATTACK_MEMORY):
+            self.bitten_by = None
+        return self.bitten_by
+
+    def fight(self, other):
+        """Hurt an attacker without eating it. Works without a mouth, but spikes help a lot."""
+        strength = (self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
+                    + self.vitals['mass'] * RAM_STRENGTH)
+        other.health -= strength / (1 + other.vitals['armor'])
+
+    def feed(self, child):
+        """Pass some energy to a child, keeping enough to live on. Some is lost on the way."""
+        room = child.build_cost * FULL_CHILD - child.energy
+        amount = min(self.energy * FEED_RATE, self.energy - self.build_cost * FEED_RESERVE, room)
+        if amount > 0:
+            self.energy -= amount
+            child.energy += amount * FEED_KEPT
