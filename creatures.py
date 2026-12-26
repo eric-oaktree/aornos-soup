@@ -23,6 +23,7 @@ BITE_STRENGTH = 0.05
 SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
 RAM_STRENGTH = 0.01     # damage per unit of mass when defending
 ATTACK_MEMORY = 30      # ticks an attacker is remembered
+MAX_HEAP = 12           # radius of the largest pile of remains
 FEED_RATE = 0.05        # share of a parent's energy it can pass on per tick
 FEED_RESERVE = 0.5      # a parent stops feeding below this multiple of its build cost
 FEED_KEPT = 0.9         # share of fed energy that reaches the child
@@ -164,7 +165,8 @@ class Creature:
 
         self.build_cost = self.vitals['mass'] * BUILD_COST
         mass = self.vitals['mass']
-        self.upkeep = BASE_UPKEEP * mass / (mass + BASE_MASS) + self.vitals['upkeep'] * UPKEEP_RATE + self.brain.cost * NERVE_UPKEEP
+        self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + self.vitals['upkeep'] * UPKEEP_RATE
+                       + self.brain.cost * NERVE_UPKEEP)
         self.health = self.last_health = self.vitals['health']
         self.energy = self.build_cost if energy is None else energy
 
@@ -289,7 +291,7 @@ class Creature:
 
 
 class Remains:
-    """What is left of a dead creature: food that lies still, or drifts, until it rots away.
+    """What is left of the dead: food that lies still, or drifts, until it is eaten or rots.
 
     It has just enough of a creature's attributes to be seen, smelled and bitten like one.
     """
@@ -315,6 +317,23 @@ class Remains:
     def alive(self):
         """Whether there is anything left to eat."""
         return self.health > 0
+
+    def add(self, other):
+        """Pile another body onto this one."""
+        mine, both = self.vitals, self.health + other.health
+        leafy = [1.0 if r.is_plant else r.vitals['leafiness'] for r in (self, other)]
+        # What has already gone from either is left out, so the pile starts whole.
+        self.build_cost = sum(r.build_cost * r.left for r in (self, other))
+        mine['mass'] = sum(r.vitals['mass'] * r.left for r in (self, other))
+        mine['leafiness'] = (leafy[0] * self.health + leafy[1] * other.health) / both
+        self.is_plant = self.is_plant and other.is_plant
+        self.radius = min(MAX_HEAP, math.hypot(self.radius, other.radius))
+        self.energy += other.energy
+        self.health = mine['health'] = both
+
+    @property
+    def left(self):
+        return max(0.0, self.health / self.vitals['health'])
 
     def rot(self, share):
         """Lose a share of the whole body, and return the energy that was in it."""

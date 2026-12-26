@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import chronicle
 import museum
 from body import KINDS, body_plan, grow, stats
 from brain import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, Brain
@@ -192,7 +193,7 @@ class Simulation:
         """Keep this run's fossils on disk, if it has any."""
         self.saved_at = self.world.tick
         if self.world.museum.fossils:
-            museum.save(self.run, self._tree())
+            museum.save(self.run, museum.record(self.world))
 
     def _tree(self):
         return self.world.museum.tree(self.world.creatures, self.world.tick)
@@ -211,8 +212,16 @@ class Simulation:
         with self.lock:
             now = run in ('', self.run)
             tree = self._tree() if now else museum.load(run)
+            tree.pop('truth', None)     # the page doesn't show it
             others = [name for name in museum.saved_runs() if name != self.run]
             return {**tree, 'run': self.run if now else run, 'current': self.run, 'runs': [self.run, *others]}
+
+    def report(self, run, truth):
+        """(run, everything about it as text) for reading or giving to an LLM."""
+        with self.lock:
+            now = run in ('', self.run)
+            name, record = (self.run, museum.record(self.world)) if now else (run, museum.load(run))
+        return name, chronicle.report(name, record, truth)
 
     def release(self, dna):
         dna = with_instinct(dna)
@@ -301,6 +310,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file('museum.html')
             elif url.path == '/museum/tree':
                 self._send_json(self.simulation.tree(query.get('run', '')))
+            elif url.path == '/museum/report':
+                truth = query.get('truth') != '0'
+                run, text = self.simulation.report(query.get('run', ''), truth)
+                self._send(200, text, 'text/markdown; charset=utf-8',
+                           f'evolution-{run}{"" if truth else "-fossils"}.md')
             elif url.path == '/d3.min.js':
                 self._send_file('d3.min.js', 'text/javascript; charset=utf-8')
             elif url.path == '/world/ground':
@@ -353,11 +367,13 @@ class Handler(BaseHTTPRequestHandler):
     def _send_json(self, value):
         self._send(200, json.dumps(value), 'application/json')
 
-    def _send(self, status, text, kind='text/html; charset=utf-8'):
+    def _send(self, status, text, kind='text/html; charset=utf-8', download=None):
         data = text.encode()
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(data)))
+        if download:
+            self.send_header('Content-Disposition', f'attachment; filename="{download}"')
         try:
             self.end_headers()
             self.wfile.write(data)

@@ -11,6 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from body import KINDS, body_plan
+from chronicle import Chronicle, diet, parts_of, wiring
 from drawing import encode, svg
 from genome import split
 
@@ -78,11 +79,13 @@ class Museum:
     def __init__(self, rng):
         self.rng = rng
         self.fossils = {}   # Line -> what is known about the fossil
+        self.chronicle = Chronicle()
 
     def consider(self, creature, tick, depth, rock, moisture):
         """Give a dead creature its chance to become a fossil."""
         if creature.age < MIN_AGE:
             return
+        self.chronicle.consider(creature, tick, name)
         chance = DRY_CHANCE + (WET_CHANCE - DRY_CHANCE) * moisture
         if creature.role != 'plant':
             chance *= ANIMAL_BONUS
@@ -90,7 +93,6 @@ class Museum:
             return
         if len(self.fossils) >= MAX_FOSSILS:    # the oldest rocks wear away unevenly
             del self.fossils[self.rng.choice(list(self.fossils))]
-        plan = body_plan(creature.parts)
         self.fossils[creature.line] = {
             'name': name(creature),
             'role': creature.role,
@@ -103,7 +105,9 @@ class Museum:
             'children': creature.children,
             'genes': len(split(creature.dna)),
             'neurons': len(creature.brain.neurons),
-            'parts': {kind: n for kind, n in zip(KINDS, plan) if n},
+            'parts': parts_of(creature),
+            'diet': diet(creature),
+            'wiring': wiring(creature.brain),
             'stats': {key: round(creature.vitals[key], 2) for key in STATS},
             'dna': encode(creature.dna),
             'svg': svg(creature.parts),
@@ -150,6 +154,11 @@ class Museum:
                         else {'kind': 'inferred', 'label': 'Common ancestor, never found'})
             nodes.append(node)
         return {'tick': tick, 'fossils': len(self.fossils), 'nodes': nodes}
+
+
+def record(world):
+    """All there is to save about a run: the fossil tree, and what really happened."""
+    return {**world.museum.tree(world.creatures, world.tick), 'truth': world.museum.chronicle.truth(world, name)}
 
 
 # --- museums of past runs, on disk ---

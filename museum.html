@@ -44,6 +44,8 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
   <span id="roles"></span>
   <label><input type="checkbox" id="life"> Colors in life</label>
   <button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="fit">Whole tree</button>
+  <a id="report" title="A text file of the whole run, made for an LLM to read">Save report</a>
+  <label title="Leave out what no fossil hunter could know"><input type="checkbox" id="fossils-only"> Fossils only</label>
   <a href="/world">World</a><a href="/">Breeder</a>
   <span class="dim" id="count" role="status"></span>
 </header>
@@ -252,11 +254,18 @@ async function load(run, keepView) {
   d3.select('#count').text(`${data.fossils} fossil${data.fossils === 1 ? '' : 's'}, up to tick ${data.tick.toLocaleString()}`)
   d3.select('#empty').attr('hidden', data.fossils ? '' : null)
     .text('Nothing has been dug up yet. Leave the world running and fossils will turn up here.')
+  linkReport()
   layout()
   draw()
   describe()
   if (!keepView) whole(false)
 }
+
+function linkReport() {
+  const truth = d3.select('#fossils-only').property('checked') ? 0 : 1
+  d3.select('#report').attr('href', `/museum/report?run=${encodeURIComponent(data.run)}&truth=${truth}`)
+}
+d3.select('#fossils-only').on('change', () => data && linkReport())
 
 for (const [role, title] of Object.entries(ROLES)) {
   const label = d3.select('#roles').append('label').style('margin-right', '10px')

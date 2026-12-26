@@ -4,15 +4,20 @@ Life starts as leafy specks in the water. There is no fitness score. A creature'
 energy to copy itself before it starves, is eaten, or grows old.
 
     python3 world.py --ticks 5000 --seed 1     run without a display and print counts
+    python3 world.py --ticks 50000 --save      keep the run in the museum, to read with chronicle.py
     python3 world.py --classic                 start with ready-made plants, animals and hunters instead
 """
 import argparse
 import math
 import random
+import time
 from collections import defaultdict
 
+import museum
 from body import body_plan
-from creatures import ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, ROLES, SCATTER, WATER_PLANT, Creature, Remains
+from chronicle import EVERY
+from creatures import (ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, ROLES, SCATTER, WATER_PLANT, Creature,
+                       Remains)
 from genome import FIELDS, mutate
 from museum import Line, Museum
 from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
@@ -47,7 +52,9 @@ ROOT_HALF = 1.0         # root area that gets half of what the silt there offers
 FEEDS_SOIL = 0.01       # fertility a tile gains per unit of energy that rots there
 USES_SOIL = 0.003       # fertility a tile loses per unit of energy grown there. Less than comes back,
                         # since most of what a plant catches is burned to stay alive
-ROT = 1 / 250           # share of a dead body that rots away per tick
+ROT = 1 / 10000         # share of a dead body that rots away per tick with nothing to eat it
+HEAP_EVERY = 10         # ticks between piling up remains that lie on the same tile
+SMOTHER = 0.3           # light that remains block, as leaf area per unit of mass
 REACH = 0.5             # creatures this close count as touching
 MAX_TURN = 60           # degrees per tick
 SMELL_HALF = 60.0       # amount of scent that smells half as strong as possible
@@ -168,6 +175,8 @@ class World:
             if self.origins:
                 self._float(r)
             grid[int(r.x // CELL), int(r.y // CELL)].append(r)
+        if self.tick % HEAP_EVERY == 0:
+            self._pile_up()
 
         if self.tick % WEATHER_EVERY == 0:
             self.terrain.weather()
@@ -209,6 +218,8 @@ class World:
             self._wander_in()
         if self.tick % SAMPLE_EVERY == 0:
             self._sample()
+        if self.tick % EVERY == 0:
+            self.museum.chronicle.look(self)
 
     def _shine(self, grid):
         """Share each square's light by leaf area, so crowding means less for everyone.
@@ -221,7 +232,8 @@ class World:
             area = sum(c.vitals['light'] for c in leafy)
             # Whoever is there first gets the best light, so seeds that sprout in a crowd struggle.
             claims = [c.vitals['light'] * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED) for c in leafy]
-            caught = self.light * area / (area + LEAF_HALF) / (sum(claims) or 1)
+            litter = sum(r.vitals['mass'] * r.left for r in residents if r.role == 'remains')
+            caught = self.light * area / (area + LEAF_HALF + litter * SMOTHER) / (sum(claims) or 1)
             for c, claim in zip(leafy, claims):
                 tile = ground.tile(c.x, c.y)
                 depth = ground.depth[tile]
@@ -275,7 +287,7 @@ class World:
         senses, touching, family = self._sense(c, grid, depth)
         attacker = self._attacker(c)
         turn, go, wants_bite, wants_family, wants_feed, wants_defend = c.brain.think(senses)
-        distance = go * c.top_speed(depth, ground.rock[tile])
+        distance = 0.0 if self._anchored(c) else go * c.top_speed(depth, ground.rock[tile])
         c.move(c.facing + turn * MAX_TURN, distance)
         if distance > 0.05:
             c.last_moved = c.age
@@ -293,20 +305,37 @@ class World:
             if near:
                 c.feed(min(near, key=lambda child: child.energy / child.build_cost))
 
-    @staticmethod
-    def _eat(c, target, strength=1.0):
+    def _pile_up(self):
+        """Merge remains lying on the same tile, the smaller onto the larger."""
+        heaps = {}
+        for r in sorted(self.remains, key=lambda r: -r.health):
+            if r.alive:
+                heap = heaps.setdefault(self.terrain.tile(r.x, r.y), r)
+                if heap is not r:
+                    heap.add(r)
+                    r.health = 0
+        self.remains = list(heaps.values())
+
+    def _anchored(self, c):
+        """Whether it has roots in the ground, which hold it fast. They can't reach the bottom of deep water."""
+        return c.vitals['roots'] > 0 and self.terrain.depth[self.terrain.tile(c.x, c.y)] < ROOT_REACH
+
+    def _eat(self, c, target, strength=1.0):
+        """Bite, keep what it can digest, and leave the rest as droppings."""
         kept = c.digestion(target)
         source = {'plant': 'plants', 'remains': 'remains'}.get(target.role, 'animals')
-        c.gain(c.bite(target, strength) * kept, source)
+        taken = c.bite(target, strength)
+        c.gain(taken * kept, source)
+        self.terrain.enrich(self.terrain.tile(c.x, c.y), taken * (1 - kept) * FEEDS_SOIL)
 
     def _drift(self, c):
-        """Let water carry it, the lighter the further. Roots hold on, and shores stop it.
+        """Let water carry it, the lighter the further. Shores stop it, and so do roots in the bottom.
 
         Limbs that no brain controls row blindly, which costs energy like any movement.
         """
         depth = self.terrain.depth
         here = depth[self.terrain.tile(c.x, c.y)]
-        if not here or c.clinging:
+        if not here or c.clinging or self._anchored(c):
             return
         steers = c.can_act and c.brain.goes
         if steers:          # it keeps its heading, and is only jostled
@@ -319,7 +348,7 @@ class World:
             rowed = PADDLE * c.top_speed(here, 0)
             distance += rowed
             c.energy -= rowed * c.vitals['mass'] * MOVE_COST
-        self._carry(c, heading, distance / (1 + c.vitals['roots']))
+        self._carry(c, heading, distance)
 
     def _float(self, remains):
         if self.terrain.depth[self.terrain.tile(remains.x, remains.y)]:
@@ -516,6 +545,7 @@ def main():
     parser.add_argument('--ticks', type=int, default=5000)
     parser.add_argument('--seed', type=int)
     parser.add_argument('--classic', action='store_true', help='start with ready-made plants and animals')
+    parser.add_argument('--save', action='store_true', help='keep the run in the museum when it ends')
     args = parser.parse_args()
     world = World(args.seed, origins=not args.classic)
     print(f'{"tick":>7} {"plants":>7} {"grazers":>8} {"hunters":>8} {"in water":>9} {"body plans":>11} {"max gen":>8}')
@@ -527,6 +557,10 @@ def main():
             plans = len({body_plan(c.parts) for c in world.creatures})
             oldest = max((c.generation for c in world.creatures), default=0)
             print(f'{world.tick:7} {n["plant"]:7} {n["grazer"]:8} {n["hunter"]:8} {world.history[-1][4]:9} {plans:11} {oldest:8}')
+    if args.save:
+        run = time.strftime('%Y-%m-%d-%H%M%S')
+        museum.save(run, museum.record(world))
+        print(f'Saved. Read it with: python3 chronicle.py {run}')
 
 
 if __name__ == '__main__':

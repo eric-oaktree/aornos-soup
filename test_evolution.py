@@ -10,6 +10,7 @@ from unittest import mock
 from body import MAX_PARTS, Part, body_plan, color_match, eye_reach, grow, sight_table, stats
 from brain import SENSES, TARGETS, Brain, neuron, wire
 from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, WATER_PLANT, Creature, Remains, with_instinct
+import chronicle
 import museum
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
 from viewer import Simulation, breed_page, decode, encode
@@ -277,20 +278,26 @@ class OriginsTest(unittest.TestCase):
         eater, _ = self.touching(GERM + self.MOUTH + wire('always', 'bite', -1))
         self.assertEqual(eater.eaten['plants'], 0)
 
-    def test_specks_drift_but_stay_in_the_water_and_roots_hold(self):
+    def test_specks_drift_but_stay_in_the_water(self):
         world = World(seed=3)
         speck = next(c for c in world.creatures if world.terrain.depth[world.terrain.tile(c.x, c.y)])
-        rooted = world.add(GERM + gene(kind=0.9, attach=0.1, length=0.9, width=0.9, repeat=0.9))
-        rooted.x, rooted.y, rooted.facing = speck.x, speck.y, speck.facing
-        paths = {speck: 0.0, rooted: 0.0}
+        travelled = 0.0
         for _ in range(300):
-            for c in paths:
-                x, y = c.x, c.y
-                world._drift(c)
-                paths[c] += abs(c.x - x) % 1300 + abs(c.y - y) % 900
-                self.assertTrue(world.terrain.depth[world.terrain.tile(c.x, c.y)])
-        self.assertGreater(paths[speck], 50)
-        self.assertLess(paths[rooted], paths[speck] / 3)
+            x, y = speck.x, speck.y
+            world._drift(speck)
+            travelled += abs(speck.x - x) % 1300 + abs(speck.y - y) % 900
+            self.assertTrue(world.terrain.depth[world.terrain.tile(speck.x, speck.y)])
+        self.assertGreater(travelled, 50)
+
+    def test_even_a_small_root_anchors_in_the_shallows_but_not_in_deep_water(self):
+        world = World(seed=3, founders=())
+        rooted = world.add(GERM + gene(kind=0.9, attach=0.1, length=0, width=0, mirror=0))
+        for depth, held in ((0.3, True), (0.8, False)):
+            world.terrain.depth = [depth] * len(world.terrain.depth)
+            rooted.x, rooted.y = 500, 500
+            for _ in range(20):
+                world._drift(rooted)
+            self.assertEqual((rooted.x, rooted.y) == (500, 500), held)
 
     def test_role_follows_diet_and_is_inherited_until_proven(self):
         c = Creature(GERM + self.MOUTH)
@@ -357,12 +364,44 @@ class RemainsTest(unittest.TestCase):
         self.assertAlmostEqual(left[1], 0.25)
         self.assertAlmostEqual(world.remains[0].energy, whole.energy, delta=0.2)
 
-    def test_remains_rot_away(self):
-        world = World(seed=1, founders=(), plain=True, origins=False)
+    def test_remains_last_for_lifetimes_but_not_forever(self):
+        world = World(seed=1, founders=(), plain=True)
         self.dead(world)
-        for _ in range(300):
+        for _ in range(1500):
+            world.step()
+        self.assertGreater(world.remains[0].left, 0.8)
+        for _ in range(9000):
             world.step()
         self.assertEqual(world.remains, [])
+
+    def test_piling_up_loses_nothing(self):
+        world = World(seed=1, founders=(), plain=True)
+        for lost in (0, 0.5, 0.25):
+            self.dead(world, lost=lost)
+        world.step()
+        def total():
+            return (sum(r.build_cost * r.left + r.energy for r in world.remains),
+                    sum(r.vitals['mass'] * r.left for r in world.remains))
+        before = total()
+        world._pile_up()
+        self.assertEqual(len(world.remains), 1)
+        for was, now in zip(before, total()):
+            self.assertAlmostEqual(was, now)
+
+    def test_remains_smother_plants_until_eaten(self):
+        world = World(seed=1, founders=(), plain=True)
+        plant, heap = world.add(GERM), Remains(Creature(HUNTER))
+        world._shine({(0, 0): [plant]})
+        clear = plant.eaten['light']
+        world._shine({(0, 0): [plant, heap]})
+        self.assertLess(plant.eaten['light'] - clear, clear)
+
+    def test_what_an_eater_cannot_digest_feeds_the_ground(self):
+        world = World(seed=1, founders=(), plain=True)
+        eater, heap = world.add(ANCESTOR), Remains(Creature(PLANT))
+        world.terrain.fertility = [0.5] * len(world.terrain.fertility)
+        world._eat(eater, heap)
+        self.assertGreater(max(world.terrain.fertility), 0.5)
 
     def test_living_on_remains_makes_a_scavenger(self):
         world = World(seed=1, founders=(), plain=True)
@@ -507,6 +546,46 @@ class MuseumTest(unittest.TestCase):
         world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True, origins=False)
         line = weakref.ref(self.child(world, world.creatures[0], 5).line)
         self.assertIsNone(line())
+
+
+class ReportTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        world = World(seed=2, origins=False)
+        with mock.patch.object(museum, 'DRY_CHANCE', 0.2), mock.patch.object(museum, 'WET_CHANCE', 0.2):
+            for _ in range(250):
+                world.step()
+        cls.world, cls.record = world, json.loads(json.dumps(museum.record(world)))
+
+    def test_report_tells_the_fossils_and_the_truth_apart(self):
+        full, dug = chronicle.report('x', self.record), chronicle.report('x', self.record, truth=False)
+        fossil = next(n for n in self.record['nodes'] if n['kind'] == 'fossil')
+        for text in (full, dug):
+            self.assertIn(f"| {fossil['id']} | {fossil['label']} |", text)
+        for secret in ('Record holders', 'children', 'what really happened', 'generation'):
+            self.assertIn(secret, full)
+            self.assertNotIn(secret, dug)
+        self.assertNotIn('<svg', full)
+
+    def test_records_include_the_living_and_are_in_order(self):
+        holders = self.record['truth']['champions']['longest life']
+        scores = [h['score'] for h in holders]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertEqual(scores[0], 250)
+        self.assertEqual(self.record['truth']['ancestry']['living'], len(self.world.creatures))
+
+    def test_history_is_thinned_but_spans_the_run(self):
+        kept, world = chronicle.Chronicle(), World(seed=1, founders=())
+        for tick in range(chronicle.EVERY, 50001, chronicle.EVERY):
+            world.tick = tick
+            kept.look(world)
+        self.assertLessEqual(len(kept.samples), chronicle.MAX_SAMPLES)
+        self.assertLess(kept.samples[0]['tick'], 1000)
+        self.assertGreater(kept.samples[-1]['tick'], 49000)
+
+    def test_runs_saved_before_the_chronicle_still_have_a_report(self):
+        old = {k: v for k, v in self.record.items() if k != 'truth'}
+        self.assertIn('before the chronicle existed', chronicle.report('x', old))
 
 
 class HabitatTest(unittest.TestCase):
