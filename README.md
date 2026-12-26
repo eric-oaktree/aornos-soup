@@ -1,38 +1,113 @@
 <img src="static/logo.svg" width="120" alt="An owl-eyed soup pot with the first cell swimming out of it">
 
-# Aornos Soup Kitchen
+# Aornos Soup
 
-Artificial life that starts from floating specks and evolves from there. Nothing is scored or designed:
-creatures grow from DNA, and spread only by gathering enough energy to breed.
+An artificial life simulation you watch in your browser. It starts with a few specks drifting in the sea, living on
+free soup. Leave it running and their descendants may grow leaves, mouths, eyes and nerves, hunt each other,
+and crawl ashore.
 
-You need [uv](https://docs.astral.sh/uv/). It fetches the right Python the first time you run something.
+![The world: islands in a shallow sea, scattered with creatures, beside charts of how many live each way of life](docs/world.png)
 
-## Watch a world
+Nobody designs the creatures, and nothing scores them. Each one grows its body and its nervous system from DNA, and
+its DNA is copied, with mistakes, only if it gathers enough energy to breed before it starves, is eaten or grows old.
+Every world is different, and some never get far.
 
-Start it, from this folder:
+## Quick start
 
+You need [uv](https://docs.astral.sh/uv/) and a browser. There is nothing else to install: uv fetches the right
+Python the first time.
+
+    git clone https://github.com/eric-oaktree/aornos-soup-kitchen.git
+    cd aornos-soup-kitchen
     uv run viewer.py
 
-This opens http://127.0.0.1:8017/world in your browser. The world only runs while that page is open.
+This opens http://127.0.0.1:8017/world. Set **Speed** to 30× and give it a few minutes, because the beginning is slow.
+The world only runs while its page is open.
 
-Stop it with **Ctrl+C** in the same terminal. If you no longer have that terminal:
+Stop it with **Ctrl+C** in the terminal. That saves the world's fossils and history, but not the world itself: the next
+start is a new world.
 
-    kill -INT $(lsof -ti tcp:8017 -sTCP:LISTEN)
+## Finding your way around
 
-Both ways save the world's fossils and history to the museum, but not the world itself: the next start
-is a new world.
+**The world** is the live map. Its edges wrap around.
+
+- Scroll to zoom, and drag to move. **Space** pauses.
+- Click a creature to see its body, what it eats, its abilities and its nervous system. **F** follows it.
+- **What changed?** compares it with the species it came from, or with any other living species.
+- Under each chart, open the species list and click a name to visit one.
+- **Map** switches the view to soil moisture, fertility, rainfall or broth, the dissolved food that rises from vents on
+  the sea floor.
+- Brown circles are remains. They feed scavengers, then rot into the soil and the broth.
+
+![A close-up of a grazer among its neighbors, with a panel of facts about it](docs/creature.png)
+
+**The museum** is the family tree, worked out from fossils. Only a few of the dead become fossils, so it has gaps, as a
+real fossil record does. Choose **Species as bars** for the clearest picture, and click anything to see what
+changed. You can also open past runs here.
+
+![The museum: species as bars through layers of rock, with tags such as "First hunters"](docs/museum.png)
+
+**The breeder** lets you do the choosing. Click an offspring to make it the next parent, then release your creation
+into the world.
 
 **Theme**, at the top right of every page, switches between light, dark and your system's setting, which is the default.
 
-Options: `--port N`, `--no-open` (don't open a browser), `--classic` (start with ready-made plants and animals).
+## What to look for
 
-## Other commands
+Time is counted in ticks, and the first creatures live about 1,500. The ranges below show when each thing took hold,
+meaning ten or more alive at once, in five runs made during development. They are a rough guide, not a schedule.
 
-    uv run chronicle.py                       # report on the latest saved run, for a person or an LLM to read
-    uv run world.py --ticks 20000 --save      # run a world without a display
-    uv run python -m unittest test_evolution  # run the tests
+| Watch for | Took hold at tick | How to spot it |
+|---|---|---|
+| The first mouths | 2,700–6,800 | Red jaws at the front of a speck, then the first hunters and scavengers |
+| The first leaf | 4,100–39,200 | A note under the charts, then a boom in plants |
+| Eyes | 3,900–41,200 | Click a creature and look for eyes among its parts |
+| Grazers | 11,700–44,200 | Their chart leaves zero, once there are plants to eat |
+| Hunters in numbers | 10,100–48,800 | Their chart jumps about and often crashes |
+| Roots, and plants ashore | 11,300–46,600 | Names ending in *-phyton* |
+| Walking | 15,800 and 33,600, in two of the five | *Speed* in a creature's facts |
 
-## Hiding, bluffing and listening in
+Some things to ask while you watch:
+
+- **Who depends on whom?** Compare the charts. When plants boom, do grazers follow, and then hunters?
+- **What does the tide do?** The sea rises and falls every 500 ticks, and the *Living in water* chart rises and falls with it.
+  Creatures at the shore have to cope with both.
+- **Is anyone bluffing?** Some creatures taste of poison without having any. That only works while eaters avoid bitter food.
+- **What is it thinking?** The wiring diagram shows which senses drive which actions. Every creature starts with one
+  neuron, for whether things are getting better or worse. Any more had to evolve.
+- **What got lost?** Evolution also removes things. Lines often drop their gills or tail when those don't pay.
+
+If there are still no plants after about 10,000 ticks, you can wait, or press **New world** for another try.
+
+### Reading the names
+
+Names are mock Latin that describes the creature. *Microtherium flagellostomatus* is a tiny (*Micro-*) grazer that breathes
+well in air (*-therium*), with a flagellum and a mouth (*flagello-stom-*). The end of the first word is its way of life:
+
+| Ending | Way of life |
+|---|---|
+| *-bacter* | Soaks up broth |
+| *-phycus*, *-phyton* | Plant without roots, plant with roots |
+| *-monas* | Lives mainly on light, but eats too |
+| *-ichthys*, *-therium* | Grazer that breathes best in water, or well in air |
+| *-pristis*, *-raptor* | Hunter that breathes best in water, or well in air |
+| *-saprus* | Scavenger |
+
+A species here is simply every creature with the same name. Colors and markings vary within one.
+
+## How it works
+
+- **DNA** is a list of numbers. Each gene adds a body part, a nerve or a wire, or sets the metabolism. Any list makes
+  a valid creature, so mutation can try anything. Mutation rates evolve too.
+- **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water, and a mouth's shape decides what it digests.
+- **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
+- **The world pushes back.** Plants shade each other and use up the soil, the dead feed it, and storms and tides move
+  the water around.
+
+There is one nudge. While nothing lives on light, each birth has a small chance of bringing the first leaf. Mutation can find
+it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops.
+
+### Hiding, bluffing and listening in
 
 Each sense has ways to beat it, and each of those has a price.
 
@@ -55,7 +130,7 @@ Each sense has ways to beat it, and each of those has a price.
 Wounded animals also smell stronger. A gland's color says what it makes: pink lure, gray mask, white antidote,
 green poison, orange bitters, brown stink. Calling and clicking cost energy, and take a wire in the nervous system.
 
-## Metabolism
+### Metabolism
 
 One gene sets how a body runs. The first specks have it at its ordinary values, and every part of it evolves.
 
@@ -67,6 +142,19 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
 | Breeding reserve | Less risk of starving after a birth | Breeds later |
 | Child energy | Newborns start better fed | Fewer of them |
 | Dormancy | Shuts down when starving, parched or stifled, and hardly ages meanwhile | Upkeep to stay ready; can't flee, breed or feed much |
+
+## More commands
+
+    uv run chronicle.py                       # report on the latest saved run, for a person or an LLM to read
+    uv run world.py --ticks 20000 --save      # run a world without a display, and keep it in the museum
+    uv run python -m unittest test_evolution  # run the tests
+
+`viewer.py` takes `--port N`, `--no-open` (don't open a browser) and `--classic` (start with ready-made plants and
+animals, for testing). `world.py` takes `--seed N` and `--classic`.
+
+Saved runs are files in the `museum` folder. If you closed the terminal with the viewer still running, stop it on macOS or Linux with:
+
+    kill -INT $(lsof -ti tcp:8017 -sTCP:LISTEN)
 
 ## License
 

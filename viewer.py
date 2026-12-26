@@ -135,13 +135,13 @@ def page(heading, links, content):
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Creature breeder · Aornos Soup Kitchen</title>
+<title>Creature breeder · Aornos Soup</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/aornos.css">
 <style>{STYLE}</style>
 <header>
-  <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup Kitchen</span>{heading}</h1></div>
+  <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup</span>{heading}</h1></div>
   {nav}
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
