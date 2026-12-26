@@ -50,3 +50,16 @@ Each sense has ways to beat it, and each of those has a price.
 
 Wounded animals also smell stronger. A gland's color says what it makes: pink lure, gray mask, white antidote,
 green poison, orange bitters, brown stink. Calling and clicking cost energy, and take a wire in the nervous system.
+
+## Metabolism
+
+One gene sets how a body runs. The first specks have it at its ordinary values, and every part of it evolves.
+
+| Trait | More of it gains | And costs |
+|---|---|---|
+| Metabolic pace | Feeds, moves and heals faster | Upkeep rises faster still, needs more water and air, ages sooner |
+| Muscle power | Faster, and hits harder when defending | Every step costs more |
+| Energy store | Outlasts lean times | Upkeep, and fat makes it heavy, slow and a richer meal |
+| Breeding reserve | Less risk of starving after a birth | Breeds later |
+| Child energy | Newborns start better fed | Fewer of them |
+| Dormancy | Shuts down when starving, parched or stifled, and hardly ages meanwhile | Upkeep to stay ready; can't flee, breed or feed much |

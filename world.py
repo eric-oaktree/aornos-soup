@@ -19,6 +19,7 @@ from chronicle import EVERY
 from creatures import (ABSORB, ANCESTOR, FIRST_LEAF, FISH, HUNTER, LOUDEST, MOVE_COST, PLANT, SCATTER, SOAKER, VOICE_COST,
                        WATER_PLANT, WAYS, Creature, Remains)
 from genome import FIELDS, GENE_SIZE
+from metabolism import metabolism
 from museum import Line, Museum
 from nerves import inherit
 from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
@@ -45,8 +46,12 @@ PARCH = 0.02            # share of full health lost per tick with no water left
 MAX_POPULATION = 3500   # keeps the simulation responsive
 HEAL_RATE = 0.01        # share of full health regained per tick
 HEAL_RESERVE = 0.1      # no healing with less energy than this multiple of the build cost
-BREED_AT = 1.8          # energy needed to try breeding, in multiples of build cost
-CHILD_ENERGY = 0.6      # what a newborn starts with, in multiples of its build cost
+DORMANT_AT = 0.4        # with less energy than this multiple of its build cost, and falling, it goes dormant if it can,
+PARCHED = 0.25          # or with less than this share of its water,
+STIFLED = 0.5           # or when it is this far from breathing at all
+WAKE_AT = 0.8           # and this much energy wakes it early
+SPELL = 120             # ticks it stays dormant before looking about again
+WATCH = 40              # ticks it looks about for
 BREED_WAIT = 25         # ticks between attempts
 SEED_COST = 0.1         # extra energy to throw seeds the typical distance, as a share of the child's price
 DRIFT = 0.4             # how far water carries a weightless creature per tick
@@ -86,7 +91,7 @@ FOUNDERS = (
     (FISH, 50, True),
     (HUNTER, 8, False),
 )
-ORIGINS = ((SOAKER, 150, False),)
+ORIGINS = ((SOAKER + metabolism(), 150, False),)     # ordinary in every way, but free to change
 FIND_LIGHT = 1 / 1600   # chance per birth of the first leaf, while nothing in an origins world lives on light.
                         # Plain mutation gets there too, but can take 40,000 ticks. Once the light is
                         # taken there are no more such gifts, so eaters are left to be eaters
@@ -223,7 +228,9 @@ class World:
             c.age += 1
             c.held = self._anchored(c)
             # A stump has less to keep alive than a whole plant.
-            c.energy -= c.upkeep * (c.health / c.vitals['health'] if c.held else 1)
+            if c.vitals['dormancy']:
+                self._rest(c)
+            c.energy -= c.upkeep * c.activity * (c.health / c.vitals['health'] if c.held else 1)
             self._breathe(c)
             if self.origins and not c.is_plant:
                 self._dry(c)
@@ -231,15 +238,15 @@ class World:
             if self.origins:
                 self._drift(c)
                 self._soak(c)
-            if c.can_act:
+            if c.can_act and not c.dormant:
                 if not c.simple:
                     self._act(c, grid)
                 elif c.age % TWITCH_EVERY == 0:
                     self._twitch(c)
-            if self.origins and c.vitals['bite'] and not c.nerves.bites and c.age % SIP_EVERY == 0:
+            if self.origins and c.vitals['bite'] and not c.dormant and not c.nerves.bites and c.age % SIP_EVERY == 0:
                 self._sip(c, grid)
             room = len(self.creatures) + len(newborns) < MAX_POPULATION
-            if room and c.alive and c.age >= c.next_breeding and c.energy > c.build_cost * BREED_AT:
+            if room and c.alive and not c.dormant and c.age >= c.next_breeding and c.energy > c.build_cost * c.breed_at:
                 child = self._breed(c, grid)
                 if child:
                     newborns.append(child)
@@ -273,12 +280,13 @@ class World:
         self.lit = False
         for residents in grid.values():
             leafy = [c for c in residents if c.vitals['light']]
-            area = sum(c.vitals['light'] for c in leafy)
+            working = [c.vitals['light'] * c.appetite * c.activity for c in leafy]
+            area = sum(working)
             self.lit = self.lit or bool(leafy)
             # Whoever is there first gets the best light, so seeds that sprout in a crowd struggle,
             # and so does whoever stands under a tree.
-            claims = [c.vitals['light'] * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED)
-                      * (1 + TALL * c.vitals['height'] if self._anchored(c) else 1) for c in leafy]
+            claims = [leaves * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED)
+                      * (1 + TALL * c.vitals['height'] if self._anchored(c) else 1) for c, leaves in zip(leafy, working)]
             litter = sum(r.vitals['mass'] * r.left for r in residents if r.role == 'remains')
             caught = self.light * area / (area + LEAF_HALF + litter * SMOTHER) / (sum(claims) or 1)
             for c, claim in zip(leafy, claims):
@@ -312,7 +320,7 @@ class World:
         if depth:
             c.water = tank
             return 1.0
-        change = c.vitals['roots'] * DRINK * moisture - c.vitals['light'] * THIRST
+        change = c.vitals['roots'] * DRINK * moisture - c.vitals['light'] * THIRST * c.thirst * c.activity
         c.water = min(max(c.water + change, 0.0), tank)
         return min(1.0, c.water / tank * 3)
 
@@ -320,7 +328,7 @@ class World:
         breath = c.breath(self.terrain.depth[self.terrain.tile(c.x, c.y)])
         c.choking = 1 - breath
         if breath < 1:
-            c.health -= c.choking * CHOKE * c.vitals['health']
+            c.health -= c.choking * CHOKE * c.vitals['health'] * c.vitals['metabolic_pace'] * c.activity
 
     def _dry(self, c):
         """Animals lose water through their skin on land. Scales hold it in, and food has some."""
@@ -328,15 +336,42 @@ class World:
         if self.terrain.depth[tile]:
             c.water = c.vitals['tank']
             return
-        skin = c.vitals['mass'] ** (2 / 3) * (1 - c.vitals['sealed'])
+        skin = c.vitals['mass'] ** (2 / 3) * (1 - c.vitals['sealed']) * c.thirst * c.activity
         c.water = max(0.0, c.water - SKIN_THIRST * skin * (1 - DAMP_SAVES * self.terrain.moisture[tile]))
         if not c.water:
-            c.health -= PARCH * c.vitals['health']
+            c.health -= PARCH * c.vitals['health'] * c.activity
+
+    @staticmethod
+    def _rest(c):
+        """Go dormant when things are going badly, and wake now and then to see whether they still are.
+
+        A bite always wakes it. Time spent dormant hardly ages it.
+        """
+        bitten = c.bitten_by and c.age - c.bitten_at <= 1
+        stressed = c.choking > STIFLED or c.water < c.vitals['tank'] * PARCHED
+        if c.dormant:
+            c.lifespan += 1 - c.activity
+            if bitten or c.energy > c.build_cost * WAKE_AT and not stressed:
+                c.wake(WATCH)
+            elif c.age >= c.rest_until:
+                if stressed:
+                    c.sleep(SPELL)
+                else:
+                    c.wake(WATCH)
+        elif bitten:
+            pass
+        elif stressed:
+            c.sleep(SPELL)
+        elif c.age >= c.rest_until:
+            if c.energy < c.build_cost * DORMANT_AT and c.energy < c.energy_then:
+                c.sleep(SPELL)
+            else:
+                c.wake(WATCH)
 
     def _heal(self, c):
         full = c.vitals['health']
         if c.health < full and c.energy > c.build_cost * HEAL_RESERVE:
-            healed = min(full * HEAL_RATE, full - c.health)
+            healed = min(full * HEAL_RATE * c.vitals['metabolic_pace'] * c.activity, full - c.health)
             c.health += healed
             c.lost = max(0.0, c.lost - healed / full)
             c.energy -= healed / full * c.build_cost
@@ -405,7 +440,7 @@ class World:
         """Take in broth through the skin."""
         broth, tile = self.terrain.broth, self.terrain.tile(c.x, c.y)
         if broth[tile] and self.terrain.depth[tile]:
-            taken = broth[tile] * min(0.5, SOAK * c.vitals['soak'])
+            taken = broth[tile] * min(0.5, SOAK * c.vitals['soak'] * c.activity)
             broth[tile] -= taken
             c.gain(taken, 'broth')
 
@@ -631,7 +666,7 @@ class World:
         if moving[2]:
             theirs = moving[2].vitals['mass']
             size = (theirs - vitals['mass']) / (theirs + vitals['mass'])
-        senses = [1.0, self.rng.gauss(0, 1), max(0.0, 1 - c.energy / (c.build_cost * BREED_AT)),
+        senses = [1.0, self.rng.gauss(0, 1), max(0.0, 1 - c.energy / (c.build_cost * c.breed_at)),
                   min(1.0, pain * 10), 1.0 if touched else 0.0, taste, bitter,
                   *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
                   *self._sense_kin(c), smell, smell_change, *side(sound), alarm, *side(echo),
@@ -682,7 +717,7 @@ class World:
             dna = dna[:GENE_SIZE] + FIRST_LEAF + dna[GENE_SIZE:]
         child = Creature(dna, x, y,
                          rng.uniform(0, 360), generation=parent.generation + 1)
-        child.energy = child.build_cost * CHILD_ENERGY
+        child.energy = child.build_cost * parent.vitals['child_energy']
         price = child.build_cost + child.energy
         if rooted:
             price *= 1 + SEED_COST * throw / SCATTER

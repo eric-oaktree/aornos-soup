@@ -14,6 +14,7 @@ from body import KINDS, body_plan
 from chronicle import Chronicle, diet, parts_of, wiring
 from drawing import decode, encode, svg
 from genome import FIELDS, split
+from metabolism import TRAITS as METABOLIC
 
 FOLDER = Path(__file__).with_name('museum')
 MAX_FOSSILS = 5000
@@ -26,7 +27,8 @@ HUE = FIELDS.index('hue')
 MIN_AGE = 60            # newborns that starve at once would fill the museum
 
 STATS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite', 'digest_leaf',
-         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing', 'vision_range', 'vision_angle', 'smell_range')
+         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing', 'vision_range', 'vision_angle', 'smell_range',
+         *METABOLIC)
 # Names once ended in a color, and runs saved then still do.
 COLORS = ('ruber', 'aurantius', 'flavus', 'viridis', 'cyaneus', 'caeruleus', 'violaceus', 'roseus')
 

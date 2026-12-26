@@ -9,15 +9,17 @@ import math
 from body import CAMOUFLAGE, DAZZLE, HUE_BINS, grow, marking_of, sight_table, stats
 from nerves import INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
+from metabolism import (DEEPEST, DORMANT_UPKEEP, PACE_AGES, PACE_FEEDS, PACE_MOVES, PACE_THIRST, POWER_MOVES, STORE,
+                        STORE_UPKEEP, metabolic_traits)
 
 SCALE = 0.25            # world units per body unit
 BUILD_COST = 4.0        # energy to grow one unit of mass
-MAX_STORE = 4           # most energy a creature can hold, in multiples of its build cost
+FAT_WEIGHT = 0.1        # how much heavier each multiple of its build cost makes it, held beyond an ordinary store
 BASE_UPKEEP = 0.06      # energy per tick just for existing, for the largest bodies
 BASE_MASS = 4.0         # mass at which it is half that. A flat price would starve every small eater
 UPKEEP_RATE = 0.045
 NERVE_UPKEEP = 0.002    # per nerve gene, so useless wiring has a small price
-MOVE_COST = 0.004       # energy per unit of mass per unit moved
+MOVE_COST = 0.004       # energy per unit of mass per unit moved, with ordinary muscles
 KIN_DIET = 0.25         # and whose ability to digest flesh is this close
 BITE_STRENGTH = 0.05
 SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
@@ -188,7 +190,22 @@ class Creature:
         self.longevity = LIFESPAN * years
 
         self.parts = grow(dna)
-        self.vitals = stats(self.parts)
+        self.vitals = stats(self.parts) | metabolic_traits(dna)
+        v = self.vitals
+        pace = v['metabolic_pace']
+        self.longevity /= pace ** PACE_AGES
+        self.appetite = pace ** PACE_FEEDS      # how fast it takes in food of any kind, light included
+        self.thirst = pace ** PACE_THIRST
+        v['bite'] *= self.appetite
+        v['soak'] *= self.appetite
+        quick = pace ** PACE_MOVES * v['muscle_power'] ** POWER_MOVES
+        v['speed'] *= quick
+        v['swim'] *= quick
+        self.breed_at = max(v['breeding_reserve'], 1 + v['child_energy'])   # it must at least afford the child
+        self.dormant = False
+        self.activity = 1.0     # share of its usual pace it is living at, less when dormant
+        self.rest_until = 0     # its age when it next decides whether to go dormant or wake
+        self.energy_then = 0.0  # what it had when it last did
         self.sight = sight_table(self.parts)
         self.marking = marking_of(self.parts[0].marking)
         self.camouflaged, self.dazzles = self.marking in CAMOUFLAGE, self.marking in DAZZLE
@@ -222,6 +239,7 @@ class Creature:
             self.upkeep *= 1 + PIGMENT
         spared = min(1, WOOD_LASTS * self.vitals['woody'] + ROOTS_LAST * self.vitals['buried']) if years > 1 else 0
         self.upkeep *= years ** (REPAIR * (1 - spared))
+        self.upkeep *= pace * (1 + STORE_UPKEEP * (v['energy_store'] / STORE - 1)) * (1 + DORMANT_UPKEEP * v['dormancy'])
         self.health = self.last_health = self.vitals['health']
         self.energy = self.build_cost if energy is None else energy
 
@@ -300,14 +318,35 @@ class Creature:
 
     def gain(self, amount, source):
         self.eaten[source] += amount
-        self.energy = min(self.energy + amount, self.build_cost * MAX_STORE)
+        self.energy = min(self.energy + amount, self.build_cost * self.vitals['energy_store'])
+
+    @property
+    def load(self):
+        """How heavy it is with fat, compared with its bare weight."""
+        return 1 + FAT_WEIGHT * max(0.0, self.energy / self.build_cost - STORE)
+
+    def sleep(self, spell):
+        """Go dormant, or stay so, for this many ticks at most."""
+        self.dormant = True
+        self.activity = 1 - DEEPEST * self.vitals['dormancy']
+        self.rest_until = self.age + spell
+        self.pace = 0.0
+        self.calling = self.clicking = self.clinging = False
+
+    def wake(self, watch):
+        """Live as usual, for this many ticks at least unless something is badly wrong."""
+        self.dormant = False
+        self.activity = 1.0
+        self.rest_until = self.age + watch
+        self.energy_then = self.energy
+        self.last_health = self.health      # so old wounds don't hurt afresh
 
     def top_speed(self, depth, rock):
         """Fastest it can go here: legs on land, fins in water, a mix in the shallows."""
         v = self.vitals
         land = v['speed'] * (0.2 + 0.8 * v['grip'] if rock else 1.0)
         wet = min(1.0, depth * 2)
-        return land * (1 - wet) + v['swim'] * wet
+        return (land * (1 - wet) + v['swim'] * wet) / self.load
 
     def breath(self, depth):
         """How well it breathes here, 0 to 1. In the shallows it can still reach the air."""
@@ -320,7 +359,7 @@ class Creature:
         self.facing = direction % 360
         self.x += math.cos(math.radians(direction)) * distance
         self.y += math.sin(math.radians(direction)) * distance
-        self.energy -= distance * self.vitals['mass'] * MOVE_COST
+        self.energy -= distance * self.vitals['mass'] * self.load * self.vitals['muscle_power'] * MOVE_COST
 
     def looks_like(self, other):
         """Family is a similar color, build and diet.
@@ -402,7 +441,7 @@ class Creature:
     def fight(self, other):
         """Hurt an attacker without eating it. Works without a mouth, but spikes help a lot."""
         strength = (self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
-                    + self.vitals['mass'] * RAM_STRENGTH)
+                    + self.vitals['mass'] * self.vitals['muscle_power'] * RAM_STRENGTH)
         other.health -= strength / (1 + other.protection)
 
     def feed(self, child):

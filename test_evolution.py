@@ -18,6 +18,7 @@ import museum
 import world as world_module
 from drawing import DRAW_ORDER, looks, svg
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
+from metabolism import TRAITS, metabolic_traits, metabolism
 from viewer import Simulation, breed_page, decode, encode
 from world import World
 
@@ -583,12 +584,12 @@ class OriginsTest(unittest.TestCase):
         parent.energy = 1000
         with mock.patch('world.FIND_LIGHT', 1), mock.patch('world.MUTATION_RATE', 1e-9):
             child = world._breed(parent, {})
-            self.assertEqual(child.dna, GERM)
+            self.assertEqual(child.dna, GERM + metabolism())
             world.tick = 7
             world._welcome(child)
             self.assertTrue(child.leafy_line and not parent.leafy_line)
             self.assertEqual((world.lit, world.light_found), (True, 7))
-            self.assertEqual(world._breed(parent, {}).dna, SOAKER)
+            self.assertEqual(world._breed(parent, {}).dna, SOAKER + metabolism())
             child.energy, child.age = 1000, 1000
             self.assertTrue(world._breed(child, {}).leafy_line)
         world.creatures.remove(child)
@@ -606,10 +607,10 @@ class OriginsTest(unittest.TestCase):
             parent.energy = parent.build_cost * 2.5
             before = parent.energy
             child = world._breed(parent, {})
-            self.assertEqual(child.dna, GERM)
+            self.assertEqual(child.dna, GERM + metabolism())
             self.assertAlmostEqual(before - parent.energy, child.build_cost + child.energy)
             parent.energy = before
-            self.assertEqual(world._breed(parent, {}).dna, SOAKER)
+            self.assertEqual(world._breed(parent, {}).dna, SOAKER + metabolism())
 
     def test_broth_feeds_small_bare_bodies_best(self):
         def worth(dna):
@@ -758,7 +759,7 @@ class OriginsTest(unittest.TestCase):
 
     def test_origins_starts_from_specks_alone_and_nobody_wanders_in(self):
         world = World(seed=5)
-        self.assertEqual({tuple(c.dna) for c in world.creatures}, {tuple(SOAKER)})
+        self.assertEqual({tuple(c.dna) for c in world.creatures}, {tuple(SOAKER + metabolism())})
         self.assertEqual(world.counts()['soaker'], 150)
         world.creatures.clear()
         for _ in range(401):
@@ -1406,6 +1407,144 @@ class HabitatTest(unittest.TestCase):
         before = terrain.moisture[dry]
         terrain.weather()
         self.assertGreater(terrain.moisture[dry], before)
+
+
+class MetabolismTest(unittest.TestCase):
+    """Each trait gains something and costs something, and an ordinary gene changes nothing."""
+
+    @staticmethod
+    def made(dna=ANCESTOR, **traits):
+        return Creature(list(dna) + metabolism(**traits))
+
+    def test_an_ordinary_gene_is_the_same_as_none(self):
+        for dna in (SOAKER, GERM, PLANT, ANCESTOR, HUNTER):
+            bare, ordinary = Creature(dna), self.made(dna)
+            self.assertEqual(bare.vitals, ordinary.vitals)
+            self.assertEqual((bare.upkeep, bare.longevity, len(bare.parts)), (ordinary.upkeep, ordinary.longevity, len(ordinary.parts)))
+
+    def test_the_first_gene_counts_and_the_rest_are_spares(self):
+        both = SOAKER + metabolism(metabolic_pace=0.9) + metabolism(metabolic_pace=0.1)
+        self.assertGreater(metabolic_traits(both)['metabolic_pace'], 1.5)
+        self.assertLess(metabolic_traits(SOAKER + both[-GENE_SIZE:])['metabolic_pace'], 0.7)
+        self.assertEqual(metabolic_traits([]), metabolic_traits(SOAKER))
+
+    def test_the_gene_lasts_while_its_values_vary(self):
+        rng, dna = random.Random(3), SOAKER + metabolism()
+        children = [mutate(dna, rng, 0.3) for _ in range(2000)]
+        kept = [metabolic_traits(c) for c in children if any(1 / 12 <= v < 0.1 for v in c[GENE_SIZE::GENE_SIZE])]
+        self.assertGreater(len(kept), 1900)
+        for trait in TRAITS:
+            self.assertGreater(len({t[trait] for t in kept}), 20)
+
+    def test_a_fast_metabolism_does_everything_sooner_at_a_price(self):
+        slow, fast = self.made(metabolic_pace=0.1), self.made(metabolic_pace=0.9)
+        for what in ('speed', 'bite', 'soak'):
+            self.assertGreater(fast.vitals[what], slow.vitals[what])
+        self.assertLess(fast.longevity, slow.longevity)
+        # Feeding doesn't keep up with upkeep, so it takes plenty to pay for.
+        self.assertGreater(fast.upkeep / slow.upkeep, fast.vitals['bite'] / slow.vitals['bite'])
+
+    def test_a_fast_metabolism_heals_faster_and_chokes_and_dries_sooner(self):
+        def after(pace, what, prepare):
+            world = World(seed=1, founders=(), plain=True)
+            c = world.add(ANCESTOR + metabolism(metabolic_pace=pace))
+            prepare(world, c)
+            getattr(world, what)(c)
+            return c
+        def hurt(world, c): c.health /= 2
+        def drown(world, c): world.terrain.depth = [1.0] * len(world.terrain.depth)
+        healed = [after(pace, '_heal', hurt).health for pace in (0.1, 0.9)]
+        choked = [after(pace, '_breathe', drown).health for pace in (0.1, 0.9)]
+        dried = [after(pace, '_dry', lambda world, c: None).water for pace in (0.1, 0.9)]
+        self.assertLess(healed[0], healed[1])
+        self.assertGreater(choked[0], choked[1])
+        self.assertGreater(dried[0], dried[1])
+
+    def test_fast_leaves_claim_more_of_the_same_light(self):
+        world = World(seed=1, founders=(), plain=True)
+        slow, fast = (world.add(PLANT + metabolism(metabolic_pace=pace)) for pace in (0.1, 0.9))
+        world._shine({(0, 0): [slow, fast]})
+        self.assertGreater(fast.eaten['light'], slow.eaten['light'] * 1.5)
+
+    def test_strong_muscles_are_fast_and_dear(self):
+        weak, strong = self.made(muscle_power=0.1), self.made(muscle_power=0.9)
+        self.assertGreater(strong.vitals['speed'], weak.vitals['speed'])
+        for c in (weak, strong):
+            c.spent = c.energy
+            c.move(0, 10)
+            c.spent -= c.energy
+        self.assertGreater(strong.spent, weak.spent * 3)
+        left = []
+        for c in (weak, strong):
+            enemy = Creature(ANCESTOR)
+            c.fight(enemy)
+            left.append(enemy.health)
+        self.assertGreater(left[0], left[1])
+
+    def test_a_big_store_holds_more_but_fat_slows_it(self):
+        small, big = self.made(energy_store=0.1), self.made(energy_store=0.95)
+        self.assertGreater(big.upkeep, small.upkeep)
+        speed = big.top_speed(0, 0)
+        for c in (small, big):
+            c.gain(10**6, 'plants')
+        self.assertGreater(big.energy, 3 * small.energy)
+        self.assertLess(big.top_speed(0, 0), speed)
+        self.assertEqual(small.load, 1)
+
+    def test_every_metabolism_can_hold_enough_to_breed(self):
+        rng = random.Random(4)
+        for _ in range(500):
+            c = self.made(SOAKER, **{trait: rng.random() for trait in TRAITS})
+            self.assertLess(c.breed_at, c.vitals['energy_store'])
+            self.assertGreaterEqual(c.breed_at, 1 + c.vitals['child_energy'])
+
+    def test_a_parent_decides_what_its_child_starts_with(self):
+        given = []
+        for value in (0.1, 0.9):
+            world = World(seed=1, founders=(), plain=True)
+            parent = world.add(ANCESTOR + metabolism(child_energy=value))
+            parent.energy = parent.build_cost * 4
+            with mock.patch.object(world_module, 'inherit', lambda dna, rng, rate: list(dna)):
+                child = world._breed(parent, {})
+            given.append((child.energy, parent.energy))
+        self.assertLess(given[0][0], given[1][0])
+        self.assertGreater(given[0][1], given[1][1])
+
+    def starving(self, dormancy):
+        world = World(seed=1, founders=(), plain=True)
+        c = world.add(PLANT[:GENE_SIZE] + metabolism(dormancy=dormancy))
+        c.energy, c.energy_then, c.lifespan = c.build_cost * 0.3, c.build_cost, 10**6
+        return world, c
+
+    def test_dormancy_outlasts_hunger(self):
+        lasted = []
+        for dormancy in (0.2, 0.95):
+            world, c = self.starving(dormancy)
+            while c.alive and world.tick < 5000:
+                world.step()
+            lasted.append(world.tick)
+        self.assertGreater(lasted[1], 1.5 * lasted[0])
+
+    def test_dormancy_ends_with_a_bite_or_better_times_and_slows_aging(self):
+        world, c = self.starving(0.95)
+        world.step()
+        self.assertTrue(c.dormant)
+        world.step()
+        self.assertGreater(c.lifespan, 10**6)
+        c.bitten_by, c.bitten_at = c, c.age
+        world._rest(c)
+        self.assertFalse(c.dormant)
+        c.bitten_by = None
+        c.sleep(100)
+        c.energy = c.build_cost
+        world._rest(c)
+        self.assertFalse(c.dormant)
+        self.assertEqual(c.activity, 1)
+
+    def test_staying_ready_for_dormancy_costs_upkeep_and_half_of_values_give_none(self):
+        self.assertGreater(self.made(dormancy=0.95).upkeep, self.made().upkeep)
+        self.assertEqual(self.made(dormancy=0.2).upkeep, self.made().upkeep)
+        self.assertEqual(self.made(dormancy=0.2).vitals['dormancy'], 0)
 
 
 if __name__ == '__main__':

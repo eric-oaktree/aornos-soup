@@ -9,7 +9,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 
-from genome import FIELDS, NERVE_BELOW, is_nerve, split
+from genome import FIELDS, NERVE_BELOW, is_metabolism, is_nerve, split
 
 KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna', 'fin', 'claw', 'gill', 'root',
          'wood', 'scales', 'gland', 'flagellum', 'ear')
@@ -143,7 +143,7 @@ def grow(dna):
     hosts = []  # one entry per structural gene: the parts it made
 
     for index, values in enumerate(split(dna)):
-        if hosts and is_nerve(values):
+        if hosts and (is_nerve(values) or is_metabolism(values)):
             continue
         g = dict(zip(FIELDS, values))
         kind = kind_of(g['kind']) if hosts else 'trunk'

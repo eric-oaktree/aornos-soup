@@ -25,11 +25,12 @@ from urllib.parse import parse_qs, urlparse
 
 import chronicle
 import museum
-from body import KINDS, body_plan, grow, stats
+from body import KINDS, body_plan, grow
 from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, looks, svg
 from genome import mutability, random_dna, split
+from metabolism import TRAITS as METABOLIC
 from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH
 from world import World
 
@@ -40,7 +41,7 @@ DRIFT_STEPS = 24
 SAVE_EVERY = 1000   # ticks between saves of the museum
 TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
           'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing',
-          'vision_range', 'vision_angle', 'smell_range')
+          'vision_range', 'vision_angle', 'smell_range', *METABOLIC)
 
 STYLE = """
 :root { color-scheme: light dark; --bg:#f5f4ef; --card:#fff; --ink:#23241f; --dim:#6b6c64; --line:#dcdad0; --go:#2f6f4f }
@@ -149,7 +150,7 @@ def _links(code):
 def breed_page(dna, rng=random):
     parts = grow(dna)
     plan = body_plan(parts)
-    rows = ''.join(f'<tr><td>{k.replace("_", " ")}</td><td>{v:.1f}</td></tr>' for k, v in stats(parts).items())
+    rows = ''.join(f'<tr><td>{k.replace("_", " ")}</td><td>{v:.1f}</td></tr>' for k, v in Creature(dna).vitals.items())
     litter = ''.join(card(inherit(dna, rng), plan) for _ in range(LITTER))
     return page('Pick the next parent', _links(encode(dna)),
                 f'<main><div class="card">{svg(parts)}<strong>Parent</strong>'
@@ -384,6 +385,8 @@ class Simulation:
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
+            if c.dormant:
+                facts.append(('Dormant', 'waiting for better times'))
             if self.world.origins:
                 facts.append(('Ancestors with leaves', 'yes' if c.leafy_line else 'never'))
             earned = sum(c.eaten.values())

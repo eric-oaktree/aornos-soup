@@ -14,6 +14,7 @@ from body import KINDS, body_plan
 from nerves import SOURCES, TARGETS
 from creatures import MIXED, ROLES, WAYS
 from drawing import encode
+from metabolism import TRAITS as METABOLIC
 
 EVERY = 100             # ticks between looks at the world
 MAX_SAMPLES = 160       # when there are more, every other one is dropped
@@ -47,6 +48,10 @@ ABILITIES = {
     'ears': lambda c: c.vitals['hearing'] > 0,
     'an alarm call': lambda c: c.calling,
     'echolocation': lambda c: c.clicking and c.vitals['hearing'] > 0,
+    'a fast metabolism': lambda c: c.vitals['metabolic_pace'] >= 1.4,
+    'a slow metabolism': lambda c: c.vitals['metabolic_pace'] <= 0.7,
+    'a big store of energy': lambda c: c.vitals['energy_store'] >= 6,
+    'dormancy': lambda c: c.dormant,
     'a kind that lives 5,000 ticks': lambda c: c.longevity >= 5000,
     'nerves of its own that move the body': lambda c: c.can_act and c.nerves.steers,
     'nerves of its own that work the mouth': lambda c: c.nerves.bites and c.vitals['bite'] > 0,
@@ -139,6 +144,8 @@ class Chronicle:
             'eared': sum(c.vitals['hearing'] > 0 for c in living),
             'spotted': sum(c.camouflaged for c in living),
             'striped': sum(c.dazzles for c in living),
+            'dormant': sum(c.dormant for c in living),
+            **{trait.replace('_', ' '): mean(c.vitals[trait] for c in living) for trait in METABOLIC},
         }
 
     def consider(self, creature, tick, name):
