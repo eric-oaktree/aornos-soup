@@ -7,7 +7,7 @@ ends vanish by themselves and a long run stays small.
 import json
 import os
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from body import KINDS, body_plan
@@ -274,7 +274,8 @@ class Museum:
             node.update({'kind': 'fossil', 'label': fossil['name'], 'fossil': fossil} if fossil
                         else {'kind': 'inferred', 'label': 'Common ancestor, never found'})
             nodes.append(node)
-        return {'tick': tick, 'fossils': len(self.fossils), 'most': MAX_FOSSILS, 'species': species, 'nodes': nodes}
+        return {'tick': tick, 'fossils': len(self.fossils), 'most': MAX_FOSSILS, 'species': species,
+                'lineage': lineage(self.fossils), 'nodes': nodes}
 
 
 def _hues(found, most=60):
@@ -330,44 +331,89 @@ def add_tags(tree):
     return {**tree, 'nodes': [{**n, 'tags': tags[n['id']]} if n['id'] in tags else n for n in tree['nodes']]}
 
 
+def lineage(fossils):
+    """Where each species found came from, as {name: {'from', 'since', 'times'}}, given {Line: fossil}.
+
+    `from` is the nearest species above it that was also found, or None. `since` is when it split off,
+    and `times` how often the name evolved. This is the true history, which the fossils only hint at.
+    """
+    starts, seen = defaultdict(list), set()
+    for line, fossil in fossils.items():
+        kind = line.species
+        if not kind or kind.name != fossil['name']:     # it came to live another way than it was born to
+            kind = Species(fossil['name'], line.born, 0, kind, None)
+        while kind and id(kind) not in seen:
+            seen.add(id(kind))
+            starts[kind.name].append(kind)
+            kind = kind.parent
+    found, history = {f['name'] for f in fossils.values()}, {}
+    for label in found:
+        first = min(starts[label], key=lambda kind: (kind.born, kind.parent is not None))
+        above = first.parent
+        while above and above.name not in found:
+            above = above.parent
+        history[label] = {'from': above.name if above else None, 'since': first.born,
+                          'times': sum(k.parent is not None for k in starts[label]) + any(k.parent is None for k in starts[label])}
+    return history
+
+
+def _guess_lineage(tree):
+    """What `lineage` would say, for runs saved without it. The unfound are taken to be what needs the fewest changes."""
+    nodes = [n for n in tree['nodes'] if n['kind'] != 'life']       # parents come before their children
+    age = {}
+    for n in nodes:
+        if n['kind'] == 'fossil':
+            age[n['label']] = min(n['born'], age.get(n['label'], n['born']))
+    votes, could = defaultdict(Counter), {}
+    for n in reversed(nodes):
+        tally = votes[n['id']]
+        could[n['id']] = {n['label']} if n['kind'] == 'fossil' else {k for k, v in tally.items() if v == max(tally.values())}
+        votes[n['parent']].update(could[n['id']])
+    kind, history, changes = {}, {}, defaultdict(set)
+    born = {n['id']: n['born'] for n in nodes}
+    for n in nodes:
+        above = kind.get(n['parent'])
+        options = could[n['id']]
+        if not options:
+            continue
+        label = kind[n['id']] = above if above in options else min(options, key=lambda name: (age[name], name))
+        if label != above:
+            changes[label].add(n['parent'])
+            history.setdefault(label, {'from': above, 'since': born.get(n['parent'], 0)})
+    return {label: {**h, 'times': len(changes[label])} for label, h in history.items()}
+
+
 def by_species(tree):
     """The tree with all fossils of a name joined into one node, from the first of them to the last.
 
-    Its parent is the species of the nearest older fossil with another name, above the first
-    find. That one was born earlier, so no two species can each come from the other.
+    Its parent is the species it came from. That one arose earlier, so no two can each come from the other.
     """
     nodes = {n['id']: n for n in tree['nodes']}
     groups = defaultdict(list)
     for node in tree['nodes']:
         if node['kind'] == 'fossil':
             groups[node['label']].append(node)
+    history = tree['lineage'] if 'lineage' in tree else _guess_lineage(tree)
 
-    def ancestor(node):
-        """The nearest fossil above it, or the origin it goes back to."""
-        node = nodes[node['parent']]
-        while node['kind'] == 'inferred':
+    def origin(node):
+        while node['kind'] != 'origin':
             node = nodes[node['parent']]
-        return node
-
-    def other(node):
-        label = node['label']
-        while node['kind'] == 'fossil' and node['label'] == label:
-            node = ancestor(node)
-        return node
+        return node['id']
 
     joined = [n for n in tree['nodes'] if n['kind'] in ('life', 'origin')]
     for label, found in groups.items():
         first, last = min(found, key=lambda n: n['born']), max(found, key=lambda n: n['fossil']['died'])
-        above = other(first)
-        node = {'id': label, 'label': label, 'kind': 'species', 'parent': above['id'], 'born': first['born'],
+        past = history[label]
+        node = {'id': label, 'label': label, 'kind': 'species', 'parent': past['from'] or origin(first), 'born': first['born'],
                 'last': last['fossil']['died'], 'finds': len(found), 'first': first['id'],
                 'hues': _hues(found),
                 'tags': sorted(tag for n in found for tag in n.get('tags', ())),
                 'living': tree.get('species', {}).get(label, 0), 'fossil': first['fossil'], 'latest': last['fossil'],
-                # The same name can evolve again. Finds below the same ancestor count once.
-                'arose': len({above['id'] for above in map(ancestor, found) if above['label'] != label})}
-        if above['kind'] == 'fossil':
-            node.update(parent=above['label'], branch=above['born'],
+                'arose': past['times']}
+        if past['from']:
+            # Of the species it came from, the find closest in time to the split.
+            above = min(groups[past['from']], key=lambda n: abs(n['born'] - past['since']))
+            node.update(branch=past['since'],
                         before={key: above['fossil'][key] for key in ('parts', 'stats', 'neurons', 'genes')})
         joined.append(node)
     return {**tree, 'nodes': joined}

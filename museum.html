@@ -21,6 +21,7 @@ main { display:grid; grid-template-columns:1fr 300px; min-height:0 }
 aside { overflow:auto; padding:16px; border:1px solid var(--line); border-width:1px 0 0 1px; background:var(--card) }
 .key { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:4px; vertical-align:-1px }
 .link { fill:none; stroke:#cbbda3; stroke-opacity:.55; stroke-width:1.6; vector-effect:non-scaling-stroke }
+.stem { stroke-width:3; stroke-opacity:.8; stroke-dasharray:6 5 }
 .alive { stroke:#a5d66f; stroke-opacity:.8; stroke-dasharray:3 4 }
 .on-path { stroke:var(--go); stroke-opacity:1; stroke-width:3.5 }
 .node { cursor:pointer; outline:none } .faded { opacity:.13 }
@@ -64,6 +65,10 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
 // A fossil, or a species standing for all of its fossils.
 const isFind = d => Boolean(d.data.fossil), isSpecies = d => d.data.kind === 'species'
 const barTop = d => isSpecies(d) ? y(d.data.last) : d.y
+// How far a species must have reached for the ones it gave rise to: back before its first fossil, or on past its last.
+const splits = d => (d.children || []).filter(isSpecies).map(c => c.data.branch)
+const stemFoot = d => isSpecies(d) ? y(Math.min(d.data.born, ...splits(d))) : d.y
+const stemTop = d => Math.min(barTop(d), y(Math.max(d.data.last, ...splits(d))))
 const COLUMN = 112, SLAB = 92
 const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers', soaker: 'Broth feeders'}
 const ROCK = ['#5b4a3a', '#6b5844', '#4e4338', '#76624a', '#5f5140', '#473d35']
@@ -108,14 +113,16 @@ function draw() {
     return d3.line().curve(d3.curveBasis)(edge) + `V${d.from + 9}H${extent.left - 3000}Z`
   })
 
-  // A species branches off the bar of the one before it at the age of the fossil they share.
+  // A species branches off the one before it at the time it split.
   const curve = d3.linkVertical().source(d => [d.source.x, d.target.data.branch === undefined ? d.source.y : y(d.target.data.branch)])
-    .target(d => [d.target.x, d.target.y])
+    .target(d => [d.target.x, stemFoot(d.target)])
   links.selectAll('.branch').data(root.links(), d => d.target.data.id).join('path')
     .attr('class', 'link branch').attr('d', curve)
+  links.selectAll('.stem').data(root.descendants().filter(isSpecies), d => d.data.id).join('path')
+    .attr('class', 'link stem').attr('d', d => `M${d.x},${stemFoot(d)}V${stemTop(d)}`)
   // Dashed lines run up to the present from fossils with living descendants.
   links.selectAll('.alive').data(root.descendants().filter(d => d.data.living), d => d.data.id).join('path')
-    .attr('class', 'link alive').attr('d', d => `M${d.x},${barTop(d)}V${extent.top + 60}`)
+    .attr('class', 'link alive').attr('d', d => `M${d.x},${isSpecies(d) ? stemTop(d) : barTop(d)}V${extent.top + 60}`)
 
   const all = nodes.selectAll('.node').data(root.descendants(), d => d.data.id).join(enter => {
     const g = enter.append('g').attr('tabindex', 0).attr('role', 'button')
@@ -238,7 +245,8 @@ function describe() {
     say('h2', 'What the rocks tell us')
     if (data.view === 'species') {
       say('p', 'Each bar is a species: every fossil with the same name. It runs from the birth of the first one found to the death of the last, with the oldest layers at the bottom. The picture is the first find.')
-      say('p', 'Lines show which species each came from, as far as the fossils tell. A dashed green line means some are alive today. A species surely lived somewhat before its first fossil and after its last.')
+      say('p', 'Lines show which species each came from, and when it split off. Dashed stems show where a species must have lived without leaving fossils. A dashed green line means some are alive today.')
+      if (!data.lineage) say('p', 'This run was saved before ancestry was kept, so its branches are a best guess from the fossils.')
       say('p', 'Tags mark the first find of each new thing, and the record holders. They point at the start of a bar, even if a later member of the species earned them.')
       say('p', 'Click a bar to see what changed.')
       return
@@ -332,7 +340,7 @@ function describeSpecies(panel, say) {
     say('h3', 'Colors, oldest to newest')
     panel.append('div').attr('class', 'hues').selectAll('span').data(node.hues).join('span').style('background', hue => `hsl(${hue} 45% 55%)`)
   }
-  if (node.arose > 1) say('p', `The fossils suggest it evolved ${node.arose} separate times. The bar joins them all, and the line shows where the first came from.`)
+  if (node.arose > 1) say('p', `It evolved ${node.arose} separate times${data.lineage ? '' : ', going by the fossils'}. The bar joins them all, and the line shows where the first came from.`)
   if (parent) {
     panel.append('p').append('button').text(`Go to ${parent.data.label}, which it came from`).on('click', () => pick(parent))
     renamed(panel, parent.data.label, node.label)
@@ -356,7 +364,7 @@ function describeSpecies(panel, say) {
   table('Body', all('parts'), (f, key) => f.parts[key])
   table('Abilities', all('stats'), (f, key) => f.stats[key])
   table('Nerves and DNA', ['neurons', 'genes'], (f, key) => f[key])
-  say('p', (before ? `“Before” is the ${parent.data.label} fossil it came from. ` : '') + 'Colored numbers differ from the one to their left.', 'dim')
+  say('p', (before ? `“Before” is the ${parent.data.label} fossil closest in time to the split. ` : '') + 'Colored numbers differ from the one to their left.', 'dim')
 }
 
 // Which fossils a tree holds. A full museum loses one for each it gains, so a count won't do.

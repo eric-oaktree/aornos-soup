@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from body import KINDS, MAX_PARTS, SECRETIONS, Part, body_plan, color_match, eye_reach, grow, marking_of, sight_table, stats
-from nerves import FEELS, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
+from nerves import FEELS, FIRST_HEARING, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
 from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, SOAKER, WATER_PLANT, Creature, Remains, with_instinct
 import chronicle
 import museum
@@ -82,6 +82,14 @@ class EvolutionTest(unittest.TestCase):
             wired = eyed + wire('still side', 'turn', 2)
         with mock.patch('nerves.mutate', lambda dna, rng, rate: wired):
             self.assertEqual(inherit(GERM, random.Random(1), 0), wired)     # and only if it needs one
+
+    def test_a_first_ear_is_wired_to_sounds_either_way(self):
+        eared, ways = SOAKER + SensesWarTest.EAR, set()
+        with mock.patch('nerves.mutate', lambda dna, rng, rate: eared):
+            for seed in range(200):
+                (source, target, weight), = NervousSystem(inherit(SOAKER, random.Random(seed), 0)).grown
+                ways.add((SOURCES[source], TARGETS[target], weight > 0))
+        self.assertEqual(ways, {(*ends, way) for ends in FIRST_HEARING for way in (True, False)})
 
     def test_most_new_wires_join_things_the_body_has(self):
         def useful(source, target):
@@ -1197,6 +1205,31 @@ class MuseumTest(unittest.TestCase):
         self.assertEqual((b['parent'], b['born'], b['last'], b['finds'], b['arose'], b['living']), ('A', 200, 350, 2, 1, 7))
         self.assertEqual((b['branch'], b['before']['genes']), (100, 2))
         self.assertEqual(a['hues'], [36, 72, 216])
+
+    def test_unfound_ancestors_still_join_species(self):
+        def node(i, parent, label, born):
+            return {**self.forest()['nodes'][2], 'id': i, 'parent': parent, 'label': label, 'born': born}
+        def unfound(i, parent, born):
+            return {'id': i, 'parent': parent, 'born': born, 'living': 0, 'kind': 'inferred', 'label': ''}
+        # Every A but one is found late, on side branches, and no fossil is above another.
+        tree = {'tick': 900, 'nodes': [*self.forest()['nodes'][:2], node(1, 'cells', 'A', 5), node(2, 'cells', 'A', 8), unfound(3, 'cells', 20),
+                                       node(4, 3, 'A', 300), unfound(5, 3, 100), node(6, 5, 'B', 150), node(7, 5, 'B', 160)]}
+        found = {n['id']: n for n in museum.by_species(tree)['nodes']}
+        self.assertEqual((found['A']['parent'], found['B']['parent'], found['B']['branch']), ('cells', 'A', 20))
+
+    def test_the_true_lineage_is_kept_and_skips_species_never_found(self):
+        def line(species, born):
+            made = museum.Line(born, None, born, 'cells')
+            made.species = species
+            return made
+        a = museum.Species('A', 0, 0, None, None)
+        b = museum.Species('B', 50, 1, a, None)
+        c = museum.Species('C', 90, 2, b, None)
+        again = museum.Species('A', 120, 3, c, None)
+        fossils = {line(c, 95): {'name': 'C'}, line(again, 130): {'name': 'A'}, line(a, 140): {'name': 'D'}}
+        self.assertEqual(museum.lineage(fossils), {
+            'A': {'from': None, 'since': 0, 'times': 2}, 'C': {'from': 'A', 'since': 90, 'times': 1},
+            'D': {'from': 'A', 'since': 140, 'times': 1}})
 
     def test_tags_mark_the_first_of_each_new_thing(self):
         tree = self.forest()

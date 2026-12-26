@@ -89,6 +89,8 @@ FEELS = {
 }
 SENSE_ORGANS = ('eye', 'antenna', 'ear')       # these arrive plugged in; a mouth has its own reflex
 MOVERS = {'limb', 'fin', 'flagellum'}
+# An ear's first wire is one of these, as most of what it feels is silent until something calls or clicks.
+FIRST_HEARING = (('sound side', 'turn'), ('sound near', 'go'), ('sound near', 'tumble'), ('sound near', 'mood'))
 FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
 SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
 SPROUT_RATE = 0.06      # chance per offspring of a weak new wire between things the body has
@@ -196,7 +198,10 @@ def _plug_in(before, genes, rng):
                 or any(_is_wire(g) and _ends(g)[0] in feels for g in genes[1:])):
             continue
         target = rng.choice([*_MOVES, len(ACTIONS)] if _organs(genes) & MOVERS else [len(ACTIONS)])
-        new = wire(SOURCES[rng.choice(feels)], TARGETS[target], rng.uniform(-FIRST_WEIGHT, FIRST_WEIGHT))
+        ends = SOURCES[rng.choice(feels)], TARGETS[target]
+        if organ == 'ear':
+            ends = rng.choice(FIRST_HEARING) if _organs(genes) & MOVERS else FIRST_HEARING[-1]
+        new = wire(*ends, rng.uniform(-FIRST_WEIGHT, FIRST_WEIGHT))
         at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == organ)
         genes.insert(at + 1, new)       # next to the organ, so the two tend to be copied together
 

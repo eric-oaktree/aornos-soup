@@ -72,7 +72,7 @@ DENSITY = {'trunk': 1.0, 'limb': 1.0, 'spike': 1.2, 'mouth': 1.0, 'eye': 1.0, 'a
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 5.0, 'eye': 6.0, 'armor': 0.4,
           'leaf': 4.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0,
-          'wood': 0.1, 'scales': 0.4, 'gland': 6.0, 'flagellum': 4.0, 'ear': 6.0}
+          'wood': 0.1, 'scales': 0.4, 'gland': 6.0, 'flagellum': 4.0, 'ear': 4.0}
 # What a gland makes goes by its color, in equal shares around the circle starting from red:
 # a lure smells of leaves, a mask hides scent, an antidote is proof against poison, bitters
 # only taste of poison, and stink drives noses off. With what each costs, compared with poison.
