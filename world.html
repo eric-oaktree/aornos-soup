@@ -137,6 +137,7 @@ const nearness = () => eye.zoom * MEDIUM / WIDTH      // the zoom at which a med
 const scale = () => canvas.width / WIDTH * eye.zoom   // canvas pixels per world unit
 const canvas = document.getElementById('world'), pen = canvas.getContext('2d')
 const el = id => document.getElementById(id)
+let painted = 0             // how many times a sprite or the ground has been painted
 const sprites = new Map()   // creature id -> {image, side}
 let epoch = '', daylight = 1, newest = 0, creatures = [], paused = false, picked = null, history = [], remains = [], busy = false
 
@@ -156,6 +157,7 @@ function paintSprite(sprite) {
   c.width = c.height = size
   c.getContext('2d').drawImage(sprite.source, 0, 0, size, size)
   sprite.image = c
+  painted++
 }
 
 // The simulation's tiles are coarse. Here heights and soil are blended between their centers, FINE
@@ -261,6 +263,7 @@ function paintGround() {
     data[p] = color[0]; data[p + 1] = color[1]; data[p + 2] = color[2]; data[p + 3] = 255
   }
   soilPen.putImageData(image, 0, 0)
+  painted++
 }
 
 // Shape the canvas like the world.
@@ -294,6 +297,17 @@ function drawStorms() {
     pen.fillStyle = cloud
     pen.fillRect(x - radius, y - radius, radius * 2, radius * 2)
   }
+}
+
+// Whether the map would look any different from when this was last asked. Drawing thousands of creatures is slow, and
+// it holds up the next update.
+let shown = []
+function changed() {
+  const now = [creatures, remains, storms, species, ground, pointed, picked, following, painted, daylight, el('speed').value,
+               eye.x, eye.y, eye.zoom, canvas.width, canvas.height]
+  const same = !flight && now.every((value, i) => value === shown[i])
+  shown = now
+  return !same
 }
 
 function draw() {
@@ -470,18 +484,25 @@ async function ask(path, method = 'GET') {
   return reply.json()
 }
 
+// Ask for more ticks, unless it is too soon or some are on their way.
+function goOn() {
+  const now = performance.now()
+  if (!paused && !busy && now - lastAsk > 33) { lastAsk = now; advance(+el('speed').value) }
+}
+
 async function advance(ticks) {
   if (busy) return
   busy = true
   try {
-    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&epoch=${epoch}`, 'POST')
+    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&epoch=${epoch}`, 'POST').finally(() => { busy = false })
     if (epoch !== s.epoch) {    // another world, where the same ids are other creatures
       if (epoch) dismiss()
       epoch = s.epoch
       sprites.clear()
     }
-    s.bodies.forEach(addSprite)
     newest = s.newest
+    if (!document.hidden) goOn()    // so that the world runs on while this is drawn
+    s.bodies.forEach(addSprite)
     creatures = s.creatures
     history = s.history
     if (!charts.length) makeCharts([...(s.ways ?? ['Plants', 'Mixed feeders', 'Grazers', 'Hunters', 'Scavengers']), 'Living in water'])
@@ -509,7 +530,7 @@ async function advance(ticks) {
     drawCharts()
   } catch (error) {
     el('problem').textContent = `Lost contact with the simulation (${error.message}). Is viewer.py running?`
-  } finally { busy = false }
+  }
 }
 
 async function inspect(id) {
@@ -814,11 +835,11 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--top', `${
 
 let lastAsk = 0, lastInspect = 0, lastList = 0
 function frame(now) {
-  if (!paused && !busy && now - lastAsk > 33) { lastAsk = now; advance(+el('speed').value) }
+  goOn()
   if (picked && !dead && !paused && now - lastInspect > 1000) { lastInspect = now; inspect(picked).catch(() => {}) }
   const tick = history.length && el('clock').textContent
   if (tick && tick !== speciesTick && now - lastList > 1500) { lastList = now; speciesTick = tick; loadSpecies().catch(() => {}) }
-  draw()
+  if (changed()) draw()
   requestAnimationFrame(frame)
 }
 advance(0)

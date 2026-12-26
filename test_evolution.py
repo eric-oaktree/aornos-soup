@@ -253,6 +253,11 @@ class WorldTest(unittest.TestCase):
         self.assertEqual(len(first['bodies']), len(first['creatures']))
         self.assertEqual(simulation.step(0, first['newest'])['bodies'], [])
 
+    def test_a_request_stops_when_its_time_is_up(self):
+        simulation = Simulation()
+        self.assertEqual(simulation.step(100, 0, patience=0)['tick'], 1)       # never none, or a slow world would stand still
+        self.assertEqual(simulation.step(5, 0, patience=60)['tick'], 6)
+
     def test_every_living_creature_is_listed_under_its_way_of_life_and_species(self):
         simulation = Simulation()
         simulation.step(100, 0)
@@ -901,13 +906,14 @@ class StressTest(unittest.TestCase):
 
     def test_a_hard_time_tells_soon_and_fades_slowly(self):
         world = World(seed=1, founders=(), plain=True)
+        world.usual_light = 0       # so that it only has the energy it is given
         c = world.add(PLANT)
         def live(ticks, energy):
             for _ in range(ticks):
                 c.energy, c.next_breeding = energy, 10**6
                 world.step()
             return c.strain
-        starved = live(60, c.build_cost * 0.01)
+        starved = live(60, c.build_cost * 0.05)
         self.assertGreater(starved, 0.6)
         after = live(100, c.build_cost)
         self.assertTrue(0.6 * starved < after < starved)
@@ -1604,6 +1610,25 @@ class TissueTest(unittest.TestCase):
             world.step()
         self.assertTrue(stump.alive)
         self.assertGreater(stump.above, 0.9)
+
+    def test_living_several_ticks_at_once_comes_to_the_same_for_the_rooted(self):
+        def life(every, wounded, wet):
+            with mock.patch.object(world_module, 'ROOTED_EVERY', every):
+                world = World(seed=1, founders=(), plain=True)
+                world.terrain.moisture = [wet] * len(world.terrain.moisture)
+                plant = world.add(PLANT)
+                plant.lifespan = plant.next_breeding = 10**6
+                plant.energy = plant.build_cost * 0.5
+                if wounded:
+                    plant.health /= 2
+                for _ in range(200):
+                    world.step()
+                self.assertTrue(plant.held)
+                self.assertEqual(plant.age, 200)
+                return plant.energy, plant.health, plant.water, plant.eaten['light']
+        for wounded, wet in ((False, 0.8), (True, 0.8), (False, 0.02)):
+            for lumps, single in zip(life(4, wounded, wet), life(1, wounded, wet)):
+                self.assertAlmostEqual(lumps, single, delta=0.03 * single)
 
     def test_bigger_roots_keep_more_safe_and_make_long_life_cheaper(self):
         small, big = GERM + self.ROOT, GERM + self.ROOT * 3

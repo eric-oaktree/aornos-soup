@@ -15,10 +15,12 @@ the back button undoes a generation and a bookmark saves a creature.
 import argparse
 import errno
 import json
+import math
 import random
 import secrets
 import statistics
 import threading
+import time
 import webbrowser
 from collections import defaultdict
 from html import escape
@@ -42,6 +44,7 @@ from world import World
 LITTER = 15
 RELEASED = 12       # copies added when a bred creature is released
 MAX_TICKS = 100     # most ticks one request may run
+PATIENCE = 0.05     # seconds after which it answers with those it has run, so that a busy world still moves smoothly
 DRIFT_STEPS = 24
 SAVE_EVERY = 1000   # ticks between saves of the museum
 KEEP_EVERY = 5000   # and of the world itself, which takes longer
@@ -338,13 +341,18 @@ class Simulation:
             for _ in range(RELEASED):
                 self.world.add(dna)
 
-    def step(self, ticks, since, epoch=None):
-        """Run some ticks. Bodies are only sent for creatures the page hasn't seen, or all if it last saw another world."""
+    def step(self, ticks, since, epoch=None, patience=math.inf):
+        """Run some ticks, or as many of them as fit in `patience` seconds, but at least one.
+
+        Bodies are only sent for creatures the page hasn't seen, or all if it last saw another world."""
         with self.lock:
             if epoch is not None and epoch != self.epoch:
                 ticks = since = 0
+            started = time.monotonic()
             for _ in range(ticks):
                 self.world.step()
+                if time.monotonic() - started >= patience:
+                    break
             if self.world.tick - self.saved_at >= SAVE_EVERY:
                 self._save()
             if self.world.tick - self.kept_at >= KEEP_EVERY:
@@ -520,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == '/world/step':
                 ticks = min(max(int(query.get('ticks', 1)), 0), MAX_TICKS)
-                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch')))
+                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch'), PATIENCE))
             elif url.path == '/world/reset':
                 self.simulation.reset(Settings.make(query))
                 self._send_json({})

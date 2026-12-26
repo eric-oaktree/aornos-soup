@@ -537,17 +537,17 @@ class Creature:
             self.bitten_by = None
         return self.bitten_by
 
-    def fight(self, other):
+    def fight(self, other, ticks=1):
         """Hurt an attacker without eating it. Works without a mouth, but spikes help a lot."""
         strength = (self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
                     + self.vitals['mass'] * self.vitals['muscle_power'] * RAM_STRENGTH)
-        other.health -= strength / (1 + other.protection)
-        self.energy -= self.vitals['mass'] * self.vitals['muscle_power'] * FIGHT_COST
+        other.health -= strength / (1 + other.protection) * ticks
+        self.energy -= self.vitals['mass'] * self.vitals['muscle_power'] * FIGHT_COST * ticks
 
-    def feed(self, child):
+    def feed(self, child, ticks=1):
         """Pass some energy to a child, keeping enough to live on. Some is lost on the way."""
         room = child.build_cost * FULL_CHILD - child.energy
-        amount = min(self.energy * FEED_RATE, self.energy - self.build_cost * FEED_RESERVE, room)
+        amount = min(self.energy * FEED_RATE * ticks, self.energy - self.build_cost * FEED_RESERVE, room)
         if amount > 0:
             self.energy -= amount
             child.energy += amount * FEED_KEPT

@@ -73,6 +73,9 @@ TUMBLE = 60             # degrees a full tumble turns, on average, per tick
 TWITCH_EVERY = 4        # ticks between moves of a creature with only innate nerves
 RECENT, USUAL = 0.1, 0.02   # how quickly a creature's sense of its income, now and lately, is updated
 SIP_EVERY = 4           # ticks between feeds for a mouth with no nerves to work it
+ROOTED_EVERY = 4        # ticks between turns of anything rooted in the ground, which live through them all at once.
+                        # It goes nowhere, so it has little to miss, and it saves a lot of work. The two above have
+                        # to be multiples of this
 ROOT_REACH = 0.5        # depth at which roots can no longer touch the bottom
 ROOT_HALF = 1.0         # root area that gets half of what the silt there offers
 FEEDS_SOIL = 0.01       # fertility a tile gains per unit of energy that rots there
@@ -282,32 +285,8 @@ class World:
             if not c.alive:
                 continue  # eaten earlier this tick
             c.age += 1
-            c.held = self._anchored(c)
-            # A stump has less to keep alive than a whole plant.
-            if c.vitals['dormancy']:
-                self._rest(c)
-            c.energy -= c.upkeep * c.activity * (c.health / c.vitals['health'] if c.held else 1)
-            self._breathe(c)
-            if self.origins and not c.is_plant:
-                self._dry(c)
-            self._heal(c)
-            if not c.dormant:
-                c.grow_up()
-            if c.age % STRAIN_EVERY == 0:
-                worse = c.hardship - c.strain
-                c.strain += worse * STRAIN_EVERY / (STRAIN_TAKES if worse > 0 else STRAIN_LASTS)
-            if c.parents and c.age >= YOUNG_UNTIL:
-                c.leave_home()
-            if self.origins:
-                self._drift(c)
-                self._soak(c)
-            if c.can_act and not c.dormant:
-                if not c.simple:
-                    self._act(c, grid)
-                elif c.age % TWITCH_EVERY == 0:
-                    self._twitch(c)
-            if self.origins and c.vitals['bite'] and not c.dormant and not c.nerves.bites and c.age % SIP_EVERY == 0:
-                self._sip(c, grid)
+            if not c.held or c.age % ROOTED_EVERY == 0:
+                self._live(c, grid, ROOTED_EVERY if c.held else 1)
             room = len(self.creatures) + len(newborns) < self.most
             if room and self._fertile(c) and c.energy > c.build_cost * c.breed_at:
                 child = self._breed(c, grid)
@@ -337,6 +316,36 @@ class World:
         if self.tick % EVERY == 0:
             self.museum.chronicle.look(self)
 
+    def _live(self, c, grid, ticks):
+        """Everything a creature does in a tick but breed, or in several `ticks` at once if it is rooted."""
+        if c.age % ROOTED_EVERY == 0:       # only then, so that no tick is lived twice or left out
+            c.held = self._anchored(c)
+        if c.vitals['dormancy']:
+            self._rest(c, ticks)
+        # A stump has less to keep alive than a whole plant.
+        c.energy -= c.upkeep * c.activity * (c.health / c.vitals['health'] if c.held else 1) * ticks
+        self._breathe(c, ticks)
+        if self.origins and not c.is_plant:
+            self._dry(c, ticks)
+        self._heal(c, ticks)
+        if not c.dormant:
+            c.grow_up()
+        if c.age % STRAIN_EVERY < ticks:
+            worse = c.hardship - c.strain
+            c.strain += worse * STRAIN_EVERY / (STRAIN_TAKES if worse > 0 else STRAIN_LASTS)
+        if c.parents and c.age >= YOUNG_UNTIL:
+            c.leave_home()
+        if self.origins:
+            self._drift(c)
+            self._soak(c, ticks)
+        if c.can_act and not c.dormant:
+            if not c.simple:
+                self._act(c, grid, ticks)
+            elif c.age % TWITCH_EVERY == 0:
+                self._twitch(c)
+        if self.origins and c.vitals['bite'] and not c.dormant and not c.nerves.bites and c.age % SIP_EVERY == 0:
+            self._sip(c, grid)
+
     def _shine(self, grid):
         """Share each square's light by leaf area, so crowding means less for everyone.
 
@@ -353,14 +362,19 @@ class World:
             # and so does whoever stands under a tree.
             # Mouths cost their owners some of their share, which goes to their neighbors, so there is no more light in all.
             claims = [leaves * c.vitals['leaf_focus'] * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED)
-                      * (1 + TALL * c.vitals['height'] if self._anchored(c) else 1) for c, leaves in zip(leafy, working)]
-            litter = sum(r.vitals['mass'] * r.left for r in residents if r.role == 'remains')
+                      * (1 + TALL * c.vitals['height'] if c.vitals['height'] and self._anchored(c) else 1) for c, leaves in zip(leafy, working)]
+            litter = sum(r.vitals['mass'] * r.left for r in residents if isinstance(r, Remains))
             caught = self.light * area / (area + LEAF_HALF + litter * SMOTHER) / (sum(claims) or 1)
             for c, claim in zip(leafy, claims):
+                ticks = 1
+                if c.held:
+                    if (c.age + 1) % ROOTED_EVERY:
+                        continue        # it gets all its light on its turn, which is later this tick
+                    ticks = ROOTED_EVERY
                 tile = ground.tile(c.x, c.y)
                 depth = ground.depth[tile]
-                share = caught * claim
-                drunk = self._drink(c, depth, ground.moisture[tile])
+                share = caught * claim * ticks
+                drunk = self._drink(c, depth, ground.moisture[tile], ticks)
                 if not c.water and not c.vitals['roots']:
                     # Nothing holds it up or feeds it water here. With roots it would only stop growing until the rain.
                     c.health -= PARCH * c.vitals['health'] * c.activity
@@ -384,7 +398,7 @@ class World:
         return fertility + (1 - fertility) * roots / (roots + ROOT_HALF) * (1 - depth / ROOT_REACH)
 
     @staticmethod
-    def _drink(c, depth, moisture):
+    def _drink(c, depth, moisture, ticks=1):
         """Update a plant's water and return how well it can grow, 0 parched to 1.
 
         Leaves lose water, roots take it from damp soil, and the stem stores it for
@@ -395,36 +409,36 @@ class World:
             c.water = tank
             return 1.0
         change = c.vitals['roots'] * DRINK * moisture - c.vitals['light'] * THIRST * c.thirst * c.activity
-        c.water = min(max(c.water + change, 0.0), tank)
+        c.water = min(max(c.water + change * ticks, 0.0), tank)
         return min(1.0, c.water / tank * 3)
 
-    def _breathe(self, c):
+    def _breathe(self, c, ticks=1):
         breath = c.breath(self.terrain.depth[self.terrain.tile(c.x, c.y)])
         c.choking = 1 - breath
         if breath < 1:
-            c.health -= c.choking * CHOKE * c.vitals['health'] * c.vitals['metabolic_pace'] * c.activity
+            c.health -= c.choking * CHOKE * c.vitals['health'] * c.vitals['metabolic_pace'] * c.activity * ticks
 
-    def _dry(self, c):
+    def _dry(self, c, ticks=1):
         """Animals lose water through their skin on land. Scales hold it in, and food has some."""
         tile = self.terrain.tile(c.x, c.y)
         if self.terrain.depth[tile]:
             c.water = c.vitals['tank']
             return
         skin = c.vitals['mass'] ** (2 / 3) * (1 - c.vitals['sealed']) * c.thirst * c.activity
-        c.water = max(0.0, c.water - SKIN_THIRST * skin * (1 - DAMP_SAVES * self.terrain.moisture[tile]))
+        c.water = max(0.0, c.water - SKIN_THIRST * skin * (1 - DAMP_SAVES * self.terrain.moisture[tile]) * ticks)
         if not c.water:
-            c.health -= PARCH * c.vitals['health'] * c.activity
+            c.health -= PARCH * c.vitals['health'] * c.activity * ticks
 
     @staticmethod
-    def _rest(c):
+    def _rest(c, ticks=1):
         """Go dormant when things are going badly, and wake now and then to see whether they still are.
 
         A bite always wakes it. Time spent dormant hardly ages it.
         """
-        bitten = c.bitten_by and c.age - c.bitten_at <= 1
+        bitten = c.bitten_by and c.age - c.bitten_at <= ticks
         stressed = c.choking > STIFLED or c.water < c.vitals['tank'] * PARCHED
         if c.dormant:
-            c.lifespan += 1 - c.activity
+            c.lifespan += (1 - c.activity) * ticks
             if bitten or c.energy > c.build_cost * WAKE_AT and not stressed:
                 c.wake(WATCH)
             elif c.age >= c.rest_until:
@@ -442,23 +456,23 @@ class World:
             else:
                 c.wake(WATCH)
 
-    def _heal(self, c):
+    def _heal(self, c, ticks=1):
         full = c.vitals['health']
         if c.health < full and c.energy > c.build_cost * HEAL_RESERVE:
-            healed = min(full * HEAL_RATE * c.vitals['metabolic_pace'] * c.activity, full - c.health)
+            healed = min(full * HEAL_RATE * c.vitals['metabolic_pace'] * c.activity * ticks, full - c.health)
             c.health += healed
             c.lost = max(0.0, c.lost - healed / full)
             c.energy -= healed / full * c.build_cost
 
-    def _act(self, c, grid):
-        """Sense, think, then do what its nerves say."""
+    def _act(self, c, grid, ticks=1):
+        """Sense, think, then do what its nerves say. Whatever is rooted thinks once in several `ticks`, but does as much."""
         ground = self.terrain
         tile = ground.tile(c.x, c.y)
         depth = ground.depth[tile]
-        senses, touching, family = self._sense(c, grid, depth)
+        senses, touching, family = self._sense(c, grid, depth, ticks)
         attacker = self._attacker(c)
         turn, go, wants_bite, wants_family, wants_feed, wants_defend, c.calling, c.clicking, tumble = c.nerves.think(senses)
-        c.energy -= (c.calling + c.clicking) * VOICE_COST * c.upkeep
+        c.energy -= (c.calling + c.clicking) * VOICE_COST * c.upkeep * ticks
         if self._anchored(c):
             go = 0.0
         elif c.clinging:
@@ -470,14 +484,14 @@ class World:
 
         target = touching if wants_bite and touching else family if wants_family else None
         if target and c.vitals['bite']:
-            self._eat(c, target)
+            self._eat(c, target, ticks)
 
         if wants_defend and attacker and self._touching(c, attacker):
-            c.fight(attacker)
+            c.fight(attacker, ticks)
         if wants_feed:
             near = [child for child in c.young if self._touching(c, child)]
             if near:
-                c.feed(min(near, key=lambda child: child.energy / child.build_cost))
+                c.feed(min(near, key=lambda child: child.energy / child.build_cost), ticks)
 
     def _pile_up(self):
         """Merge remains lying on the same tile, the smaller onto the larger."""
@@ -521,11 +535,12 @@ class World:
         if self.origins:
             self.terrain.stir(tile, energy * CRUMBS)
 
-    def _soak(self, c):
+    def _soak(self, c, ticks=1):
         """Take in broth through the skin."""
         broth, tile = self.terrain.broth, self.terrain.tile(c.x, c.y)
         if broth[tile] and self.terrain.depth[tile]:
-            taken = broth[tile] * min(0.5, SOAK * c.vitals['soak'] * c.activity)
+            share = min(0.5, SOAK * c.vitals['soak'] * c.activity)
+            taken = broth[tile] * (share if ticks == 1 else 1 - (1 - share) ** ticks)
             broth[tile] -= taken
             c.gain(taken, 'broth')
 
@@ -671,7 +686,7 @@ class World:
             c.facing = math.degrees(math.atan2(along if y == c.y else -along, across if x == c.x else -across)) % 360
         c.x, c.y = x, y
 
-    def _sense(self, c, grid, depth):
+    def _sense(self, c, grid, depth, ticks=1):
         """Return (senses for its nerves, tastiest touched stranger or None, touched family or None)."""
         vitals = c.vitals
         smell_range = vitals['smell_range']
@@ -755,7 +770,7 @@ class World:
         smell = scent / (abs(scent) + SMELL_HALF)
         smell_change = max(-1.0, min(1.0, (smell - c.last_smell) * 20))
         c.last_smell = smell
-        pain = max(0.0, c.last_health - c.health) / vitals['health']
+        pain = max(0.0, c.last_health - c.health) / vitals['health'] / ticks
         c.last_health = c.health
         heading = math.radians(c.facing)
         ahead = self.terrain.tile(c.x + math.cos(heading) * LOOK_AHEAD, c.y + math.sin(heading) * LOOK_AHEAD)
@@ -768,7 +783,7 @@ class World:
                   min(1.0, pain * 10), 1.0 if touched else 0.0, taste, bitter,
                   *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
                   *self._sense_kin(c), smell, smell_change, *side(sound), alarm, *side(echo),
-                  self.daylight, c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead, self._gaining(c)]
+                  self.daylight, c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead, self._gaining(c, ticks)]
         return senses, touched, touched_family
 
     def _dazzle(self, c, target, grid):
