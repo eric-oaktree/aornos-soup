@@ -6,6 +6,8 @@ An artificial life simulation you watch in your browser. It starts with a few sp
 free soup. Leave it running and their descendants may grow leaves, mouths, eyes and nerves, hunt each other,
 and crawl ashore.
 
+This was built by AI with guidance from a HI.
+
 ![The world: islands in a shallow sea, scattered with creatures, beside charts of how many live each way of life](docs/world.png)
 
 Nobody designs the creatures, and nothing scores them. Each one grows its body and its nervous system from DNA, and
