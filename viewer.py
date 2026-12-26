@@ -43,29 +43,23 @@ TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'atta
           'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing',
           'vision_range', 'vision_angle', 'smell_range', *METABOLIC)
 
+TYPES = {'.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2'}
+STATIC = {f'/static/{file.name}': file for file in (Path(__file__).parent / 'static').iterdir() if file.suffix in TYPES}
+
+# The breeder's own layout. The colors and the rest are in static/aornos.css.
 STYLE = """
-:root { color-scheme: light dark; --bg:#f5f4ef; --card:#fff; --ink:#23241f; --dim:#6b6c64; --line:#dcdad0; --go:#2f6f4f }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#181a17; --card:#222520; --ink:#e9e8e0; --dim:#9d9f94; --line:#363a33; --go:#7cc29c } }
-* { box-sizing:border-box }
-body { margin:0; padding:20px; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui,sans-serif }
-header { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:baseline; margin-bottom:16px }
-h1 { font-size:18px; margin:0 } a { color:var(--go) }
+body { padding:16px 20px }
+header { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:center; margin-bottom:16px }
 main { display:grid; grid-template-columns:minmax(240px,320px) 1fr; gap:20px; align-items:start }
 @media (max-width:760px) { main { grid-template-columns:1fr } }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px }
 .card { display:block; background:var(--card); border:1px solid var(--line); border-radius:8px;
   padding:8px; color:inherit; text-decoration:none }
-a.card:hover, a.card:focus-visible { border-color:var(--go); outline:1px solid var(--go) }
+a.card:hover, a.card:focus-visible { color:inherit; border-color:var(--go); outline:1px solid var(--go) }
 .card svg { display:block; width:100%; height:auto; aspect-ratio:1 }
-button { font:inherit; margin-top:10px; padding:4px 10px }
-.note { color:var(--dim); font-size:12px } .new { color:var(--go); font-weight:600 }
+form button { margin-top:10px }
+.new { color:var(--go); font-weight:600 }
 h3 { font-size:14px; margin:10px 0 2px }
-.card svg.brain, #picked svg.brain { width:100%; height:auto; aspect-ratio:auto }
-.brain text { font-size:10px; fill:var(--ink) }
-.brain .neuron { fill:var(--card); stroke:var(--ink); stroke-width:1.5 }
-.plus { stroke:#257de0; background:#257de0 } .minus { stroke:#f47230; background:#f47230 }
-.key { display:inline-block; width:14px; height:3px; vertical-align:middle }
 table { width:100%; border-collapse:collapse; margin-top:8px }
 td { border-top:1px solid var(--line); padding:3px 0 } td:last-child { text-align:right; font-variant-numeric:tabular-nums }
 """
@@ -137,9 +131,22 @@ def card(dna, previous_plan, title=''):
 
 def page(heading, links, content):
     nav = ' '.join(f'<a href="{href}">{label}</a>' for label, href in links)
-    return (f'<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Creature breeder</title>'
-            f'<meta name="viewport" content="width=device-width"><style>{STYLE}</style>'
-            f'<header><h1>{heading}</h1>{nav}</header>{content}</html>')
+    return f'''<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Creature breeder · Aornos Soup Kitchen</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/aornos.css">
+<style>{STYLE}</style>
+<header>
+  <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup Kitchen</span>{heading}</h1></div>
+  {nav}
+  <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+</header>
+{content}
+</html>'''
 
 
 def _links(code):
@@ -432,6 +439,8 @@ class Handler(BaseHTTPRequestHandler):
                            f'evolution-{run}{"" if truth else "-fossils"}.md')
             elif url.path == '/d3.min.js':
                 self._send_file('d3.min.js', 'text/javascript; charset=utf-8')
+            elif url.path in STATIC:
+                self._send_file(STATIC[url.path], TYPES[STATIC[url.path].suffix])
             elif url.path == '/world/ground':
                 self._send_json(self.simulation.ground())
             elif url.path == '/world/species':
@@ -481,13 +490,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _send_file(self, name, kind='text/html; charset=utf-8'):
-        self._send(200, Path(__file__).with_name(name).read_text(encoding='utf-8'), kind)
+        self._send(200, (Path(__file__).parent / name).read_bytes(), kind)
 
     def _send_json(self, value):
         self._send(200, json.dumps(value), 'application/json')
 
-    def _send(self, status, text, kind='text/html; charset=utf-8', download=None):
-        data = text.encode()
+    def _send(self, status, content, kind='text/html; charset=utf-8', download=None):
+        data = content if isinstance(content, bytes) else content.encode()
         self.send_response(status)
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(data)))

@@ -1,3 +1,5 @@
+<img src="static/logo.svg" width="120" alt="An owl-eyed soup pot with the first cell swimming out of it">
+
 # Aornos Soup Kitchen
 
 Artificial life that starts from floating specks and evolves from there. Nothing is scored or designed:
@@ -19,6 +21,8 @@ Stop it with **Ctrl+C** in the same terminal. If you no longer have that termina
 
 Both ways save the world's fossils and history to the museum, but not the world itself: the next start
 is a new world.
+
+**Theme**, at the top right of every page, switches between light, dark and your system's setting, which is the default.
 
 Options: `--port N`, `--no-open` (don't open a browser), `--classic` (start with ready-made plants and animals).
 
@@ -67,3 +71,4 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
 ## License
 
 GPL-3.0-or-later; see [LICENSE](LICENSE). The bundled D3 library is under the ISC license; see [d3.LICENSE](d3.LICENSE).
+The Marcellus and IBM Plex Sans fonts in `static/` are under the SIL Open Font License; their licenses are beside them.

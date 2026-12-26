@@ -1,0 +1,37 @@
+/* The Aornos house style, shared by every page: black glaze, clay and cream, as in Oak Home.
+   The theme follows the system, unless theme.js has put data-theme="light" or "dark" on <html>. */
+@font-face { font-family:"IBM Plex Sans"; font-weight:400 600; font-display:swap; src:url(ibm-plex-sans.woff2) format("woff2") }
+@font-face { font-family:Marcellus; font-display:swap; src:url(marcellus.woff2) format("woff2") }
+:root { color-scheme:light dark;
+  --bg:light-dark(#f6f0e6,#1e1916); --card:light-dark(#fffaf2,#27201c); --raised:light-dark(#f0e7da,#30271f);
+  --line:light-dark(#e2d6c4,#3b302a); --edge:light-dark(#cdbca5,#52443a);
+  --ink:light-dark(#1e1916,#efe3cf); --dim:light-dark(#6b5d50,#a8998a);
+  --go:light-dark(#a95b2c,#c9733f); --go-hover:light-dark(#8a4a24,#e08a54); --on-go:light-dark(#fffaf2,#1e1916);
+  --danger:light-dark(#b0412e,#e3826b); --plus:light-dark(#3f7f7a,#7cb8b1); --minus:light-dark(#a95b2c,#e08a54);
+  --display:Marcellus,"Trajan Pro",Georgia,serif; --body:"IBM Plex Sans",system-ui,sans-serif }
+:root[data-theme=light] { color-scheme:light }
+:root[data-theme=dark] { color-scheme:dark }
+
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 var(--body); -webkit-font-smoothing:antialiased }
+h1 { font:400 20px/1.1 var(--display); letter-spacing:.01em; margin:0 }
+a { color:var(--go) } a:hover { color:var(--go-hover) }
+button, select { font:inherit; padding:4px 10px; border:1px solid var(--edge); border-radius:6px; background:var(--card); color:inherit }
+button { cursor:pointer } button:disabled { opacity:.5; cursor:default }
+button:hover:not(:disabled) { background:var(--raised) }
+button[aria-pressed=true], button[aria-pressed=true]:hover:not(:disabled) { background:var(--go); border-color:var(--go); color:var(--on-go) }
+input[type=checkbox] { accent-color:var(--go) }
+:focus-visible { outline:2px solid var(--go); outline-offset:1px }
+.dim, .note { color:var(--dim); font-size:12px }
+
+/* The logo, with the name of the whole thing over the name of the page. */
+.brand { display:flex; align-items:center; gap:10px } .brand img { display:block; width:38px; height:38px }
+.brand span { display:block; color:var(--dim); font-size:10px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; line-height:1.5 }
+.theme { margin-left:auto }
+
+/* Drawings of nervous systems, which viewer.py makes. */
+.card svg.brain, #picked svg.brain { width:100%; height:auto; aspect-ratio:auto }
+.brain text { font-size:10px; fill:var(--ink) }
+.brain .neuron { fill:var(--card); stroke:var(--ink); stroke-width:1.5 }
+.plus { stroke:var(--plus); background:var(--plus) } .minus { stroke:var(--minus); background:var(--minus) }
+.brain + .note .key { display:inline-block; width:14px; height:3px; vertical-align:middle }

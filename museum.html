@@ -2,49 +2,52 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Fossil museum</title>
+<title>Fossil museum · Aornos Soup Kitchen</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/aornos.css">
 <style>
-:root { color-scheme:dark; --bg:#171412; --card:#24201c; --ink:#efe8dc; --dim:#a89c8a; --line:#443c33; --go:#d9b36c;
-  --plant:#00a888; --mixed:#c9a227; --grazer:#338ced; --hunter:#e76624; --scavenger:#a45fd0; --soaker:#8fa3ad }
-* { box-sizing:border-box }
-body { margin:0; height:100vh; display:grid; grid-template-rows:auto 1fr; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui,sans-serif }
+:root { --plant:light-dark(#007a63,#00a888); --mixed:light-dark(#8a6a00,#c9a227); --grazer:light-dark(#1f6fc4,#338ced);
+  --hunter:light-dark(#c24a0e,#e76624); --scavenger:light-dark(#8444b5,#a45fd0); --soaker:light-dark(#5d7480,#8fa3ad);
+  --rock-0:light-dark(#e3d3b8,#5b4a3a); --rock-1:light-dark(#d8c5a5,#6b5844); --rock-2:light-dark(#eaddc6,#4e4338);
+  --rock-3:light-dark(#cfba95,#76624a); --rock-4:light-dark(#dccbaf,#5f5140); --rock-5:light-dark(#e7d8bd,#473d35); --bedrock:light-dark(#bfad92,#2f2a28);
+  --branch:light-dark(#7d6a52,#cbbda3); --living:light-dark(#3d7a4c,#a5d66f); --path:light-dark(#a95b2c,#f0a070); --chosen:light-dark(#1e1916,#fff) }
+body { height:100vh; display:grid; grid-template-rows:auto 1fr }
 header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; padding:12px 18px }
-h1 { font:600 20px Georgia,serif; margin:0 } a { color:var(--go) }
-button, select { font:inherit; padding:4px 10px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:inherit }
 main { display:grid; grid-template-columns:1fr 300px; min-height:0 }
 @media (max-width:820px) { main { grid-template-columns:1fr; grid-template-rows:1fr 45% } }
 #stage { position:relative; min-height:0; overflow:hidden; border-top:1px solid var(--line) }
 #tree { display:block; width:100%; height:100%; cursor:grab } #tree:active { cursor:grabbing }
 #empty { position:absolute; inset:0; display:grid; place-content:center; text-align:center; padding:20px; pointer-events:none }
 #empty[hidden] { display:none }
-#hint { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); padding:4px 12px; border-radius:20px; background:#171412cc; color:var(--dim); font-size:12px; white-space:nowrap }
+#hint { position:absolute; left:50%; bottom:12px; transform:translateX(-50%); padding:4px 12px; border-radius:20px; background:color-mix(in srgb, var(--bg) 80%, transparent); color:var(--dim); font-size:12px; white-space:nowrap }
 aside { overflow:auto; padding:16px; border:1px solid var(--line); border-width:1px 0 0 1px; background:var(--card) }
 .key { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:4px; vertical-align:-1px }
-.link { fill:none; stroke:#cbbda3; stroke-opacity:.55; stroke-width:1.6; vector-effect:non-scaling-stroke }
+.link { fill:none; stroke:var(--branch); stroke-opacity:.55; stroke-width:1.6; vector-effect:non-scaling-stroke }
 .stem { stroke-width:3; stroke-opacity:.8; stroke-dasharray:6 5 }
-.alive { stroke:#a5d66f; stroke-opacity:.8; stroke-dasharray:3 4 }
-.on-path { stroke:var(--go); stroke-opacity:1; stroke-width:3.5 }
+.alive { stroke:var(--living); stroke-opacity:.8; stroke-dasharray:3 4 }
+.on-path { stroke:var(--path); stroke-opacity:1; stroke-width:3.5 }
 .node { cursor:pointer; outline:none } .faded { opacity:.13 }
-.slab { fill:#b9a98a; stroke-width:3 } .picked .slab, .node:focus-visible .slab { stroke:#fff; stroke-width:6 }
-.dot { stroke:#171412; stroke-width:1; vector-effect:non-scaling-stroke } .picked .dot { stroke:#fff; stroke-width:3 }
+.slab { fill:#b9a98a; stroke-width:3 } .picked .slab, .node:focus-visible .slab { stroke:var(--chosen); stroke-width:6 }
+.dot { stroke:var(--bg); stroke-width:1; vector-effect:non-scaling-stroke } .picked .dot { stroke:var(--chosen); stroke-width:3 }
 .detail, .name { display:none } .near .detail { display:block } .near .fossil .dot { display:none } .close .name { display:block }
-.node text { fill:var(--ink); text-anchor:middle; font:italic 11px Georgia,serif; paint-order:stroke; stroke:#171412; stroke-width:3 }
-.bar { stroke:#171412; stroke-width:1; vector-effect:non-scaling-stroke } .picked .bar { stroke:#fff; stroke-width:3 }
-.origin text, .life text { font:600 13px system-ui }
+.node text { fill:var(--ink); text-anchor:middle; font:italic 11px var(--body); paint-order:stroke; stroke:var(--bg); stroke-width:3 }
+.bar { stroke:var(--bg); stroke-width:1; vector-effect:non-scaling-stroke } .picked .bar { stroke:var(--chosen); stroke-width:3 }
+.origin text, .life text { font:600 13px var(--body) }
 .stone { filter:sepia(1) saturate(.45) contrast(.85) brightness(.8) } .in-life .stone { filter:none } .in-life .slab { fill:#d9d5c3 }
-.axis text { fill:#efe8dc; font-size:11px; paint-order:stroke; stroke:#171412; stroke-width:3 }
-.tag { cursor:pointer } .tag rect { fill:#171412e6; stroke:var(--go) } .tag text { fill:var(--ink); font-size:12px; text-anchor:middle } .leader { stroke:var(--go); stroke-opacity:.7; pointer-events:none } .tag:hover rect { fill:#3a3027 }
+.axis text { fill:var(--ink); font-size:11px; paint-order:stroke; stroke:var(--bg); stroke-width:3 }
+.tag { cursor:pointer } .tag rect { fill:color-mix(in srgb, var(--card) 92%, transparent); stroke:var(--go) } .tag text { fill:var(--ink); font-size:12px; text-anchor:middle } .leader { stroke:var(--go); stroke-opacity:.7; pointer-events:none } .tag:hover rect { fill:var(--raised) }
 .hues { display:flex; height:16px; border-radius:5px; overflow:hidden } .hues span { flex:1 }
 aside ul { margin:4px 0; padding-left:18px } th { color:var(--dim); font-size:12px; font-weight:400; text-align:right } th:first-child { text-align:left }
-aside h2 { font:italic 600 20px Georgia,serif; margin:0 } aside h3 { font-size:14px; margin:14px 0 2px }
+aside h2 { font:400 20px/1.2 var(--display); margin:0; overflow-wrap:anywhere } aside h3 { font-size:14px; margin:14px 0 2px }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0 } figure { margin:0; text-align:center }
 figure img { display:block; width:100%; background:#b9a98a; border-radius:14px 9px 16px 8px } figure:last-child img { background:#d9d5c3 }
-figcaption, .dim { color:var(--dim); font-size:12px }
+figcaption { color:var(--dim); font-size:12px }
 table { width:100%; border-collapse:collapse } td { border-top:1px solid var(--line); padding:2px 0 }
 td + td { text-align:right; font-variant-numeric:tabular-nums }
 </style>
 <header>
-  <h1>Fossil museum</h1>
+  <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup Kitchen</span>Fossil museum</h1></div>
   <label>Run <select id="run"></select></label>
   <label>Show <select id="view"><option value="">Every fossil</option><option value="species">Species as bars</option></select></label>
   <span id="roles"></span>
@@ -55,6 +58,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
   <label title="Leave out what no fossil hunter could know"><input type="checkbox" id="fossils-only"> Fossils only</label>
   <a href="/world">World</a><a href="/">Breeder</a>
   <span class="dim" id="count" role="status"></span>
+  <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
 <main>
   <div id="stage"><svg id="tree"></svg><div id="empty" hidden></div><div id="hint">Scroll to zoom, drag to move, click a fossil</div></div>
@@ -71,7 +75,7 @@ const stemFoot = d => isSpecies(d) ? y(Math.min(d.data.born, ...splits(d))) : d.
 const stemTop = d => Math.min(barTop(d), y(Math.max(d.data.last, ...splits(d))))
 const COLUMN = 112, SLAB = 92
 const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers', soaker: 'Broth feeders'}
-const ROCK = ['#5b4a3a', '#6b5844', '#4e4338', '#76624a', '#5f5140', '#473d35']
+const ROCK = d3.range(6).map(i => `var(--rock-${i})`)
 const picture = svg => 'data:image/svg+xml,' + encodeURIComponent(svg)
 const svg = d3.select('#tree'), scene = svg.append('g')
 const rocks = scene.append('g'), links = scene.append('g'), nodes = scene.append('g'), axis = svg.append('g').attr('class', 'axis'), tagLines = svg.append('g'), tags = svg.append('g')
@@ -103,7 +107,7 @@ function layout() {
 
 function draw() {
   const layers = y.ticks(10), step = layers[1] - layers[0] || 1
-  const bands = [{from: 320, to: y(0), color: '#2f2a28'}, ...layers.map((tick, i) =>
+  const bands = [{from: 320, to: y(0), color: 'var(--bedrock)'}, ...layers.map((tick, i) =>
     ({from: y(tick), to: y(tick + step), color: ROCK[i % ROCK.length]}))]
   bands[bands.length - 1].to = extent.top
   // Each layer has a gently uneven top edge.
@@ -155,7 +159,7 @@ function draw() {
   adapt()
 }
 
-const color = d => d.data.fossil ? `var(--${d.data.fossil.role})` : d.data.kind === 'inferred' ? '#8d8272' : '#d9b36c'
+const color = d => d.data.fossil ? `var(--${d.data.fossil.role})` : d.data.kind === 'inferred' ? '#8d8272' : 'var(--go)'
 
 // Far away fossils are dots. Closer in they become pictures, then gain names. Only
 // pictures on screen are loaded.
@@ -189,7 +193,7 @@ const tagText = d => {
 }
 function drawTags(width, height) {
   const placed = [], shown = []
-  ruler.font = '12px system-ui, sans-serif'
+  ruler.font = '12px "IBM Plex Sans", system-ui, sans-serif'
   const news = d3.select('#tags').property('checked') ? root.descendants().filter(d => d.data.tags?.length && !hiddenRoles.has(d.data.fossil.role)) : []
   for (const d of d3.sort(news, d => d.data.tags[0][0])) {
     const [x, y] = at.apply([d.x, d.y]), text = tagText(d), wide = ruler.measureText(text).width + 14
@@ -446,6 +450,7 @@ d3.select('#in').on('click', () => svg.transition().call(zoom.scaleBy, 1.7))
 d3.select('#out').on('click', () => svg.transition().call(zoom.scaleBy, 1 / 1.7))
 d3.select('#fit').on('click', () => whole())
 load('', false)
+document.fonts.ready.then(adapt)     // tags are as wide as their text, so measure again in the real font
 setInterval(() => { if (data && data.run === data.current) load(data.run, true) }, 5000)
 </script>
 </html>
