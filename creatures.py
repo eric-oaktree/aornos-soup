@@ -13,7 +13,8 @@ from genome import FIELDS, gene
 SCALE = 0.25            # world units per body unit
 BUILD_COST = 4.0        # energy to grow one unit of mass
 MAX_STORE = 4           # most energy a creature can hold, in multiples of its build cost
-BASE_UPKEEP = 0.05      # energy per tick just for existing, whatever the size
+BASE_UPKEEP = 0.06      # energy per tick just for existing, for the largest bodies
+BASE_MASS = 4.0         # mass at which it is half that. A flat price would starve every small eater
 UPKEEP_RATE = 0.045
 NERVE_UPKEEP = 0.002    # per nerve gene, so useless wiring has a small price
 MOVE_COST = 0.004       # energy per unit of mass per unit moved
@@ -27,7 +28,9 @@ FEED_RESERVE = 0.5      # a parent stops feeding below this multiple of its buil
 FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
-ABSORB = 0.3            # how fast a mouth feeds with no brain to work it, compared with biting
+ABSORB = 1.0            # how fast a mouth feeds with no brain to work it, compared with biting
+LEAFY_GUT = 0.8         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
+                        # gets the best of both lives and nothing ever gives up its leaves
 PROVEN = 0.5            # energy it must earn, in multiples of its build cost, before its own diet
                         # says what it is; until then it counts as whatever its parent was
 SPROUT_GAP = 30         # typical space a seed needs from the nearest plant
@@ -104,7 +107,7 @@ GERM = (
     + gene(kind=0.64, attach=0.4, position=0.6, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.5)
 )
 
-ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter'}     # by main source of energy
+ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger'}     # by main source of energy
 
 _POSITION, _MIRROR = FIELDS.index('position'), FIELDS.index('mirror')
 _ids = itertools.count(1)
@@ -133,6 +136,7 @@ class Creature:
         self.age = 0
         self.children = 0
         self.eaten = dict.fromkeys(ROLES, 0.0)
+        self.lost = 0.0         # share of its body that has been eaten and not healed
         self.clinging = False   # feeding with no brain, so not drifting
         self.habit = None       # its parent's role
         # Two values that mean nothing for a root trunk set how a plant spreads: the space
@@ -159,13 +163,14 @@ class Creature:
         self.radius = max(3.0, max(right - left, bottom - top) / 2 * SCALE * 0.8)
 
         self.build_cost = self.vitals['mass'] * BUILD_COST
-        self.upkeep = BASE_UPKEEP + self.vitals['upkeep'] * UPKEEP_RATE + self.brain.cost * NERVE_UPKEEP
+        mass = self.vitals['mass']
+        self.upkeep = BASE_UPKEEP * mass / (mass + BASE_MASS) + self.vitals['upkeep'] * UPKEEP_RATE + self.brain.cost * NERVE_UPKEEP
         self.health = self.last_health = self.vitals['health']
         self.energy = self.build_cost if energy is None else energy
 
     @property
     def role(self):
-        """How it makes its living: 'plant', 'grazer' or 'hunter'.
+        """How it makes its living: 'plant', 'grazer', 'hunter' or 'scavenger'.
 
         This is what it has actually lived on. Until it has earned enough to tell, it is
         what its parent was, and with no parent, what it is built for.
@@ -245,13 +250,15 @@ class Creature:
         """The share of `other`'s energy it could keep."""
         # A plant's stem and roots are plant food too, not flesh.
         leafy = 1.0 if other.is_plant else other.vitals['leafiness']
-        return self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy)
+        gut = 1 - LEAFY_GUT * self.vitals['leafiness']
+        return gut * (self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy))
 
     def bite(self, other, strength=1.0):
         """Take a bite. The share of health removed is the share of energy gained."""
         damage = min(self.bite_damage(other) * strength, other.health)
         share = damage / other.vitals['health']
         other.health -= damage
+        other.lost += share
         other.bitten_by, other.bitten_at = self, other.age
         stored = other.energy * share
         other.energy -= stored
@@ -279,3 +286,40 @@ class Creature:
         if amount > 0:
             self.energy -= amount
             child.energy += amount * FEED_KEPT
+
+
+class Remains:
+    """What is left of a dead creature: food that lies still, or drifts, until it rots away.
+
+    It has just enough of a creature's attributes to be seen, smelled and bitten like one.
+    """
+    role = 'remains'
+    moving = can_act = False
+    age = 0
+
+    def __init__(self, creature):
+        v = creature.vitals
+        self.x, self.y, self.facing = creature.x, creature.y, creature.facing
+        self.radius, self.color, self.hue = creature.radius, creature.color, creature.hue
+        self.is_plant = creature.is_plant
+        self.build_cost = creature.build_cost
+        self.energy = max(0.0, creature.energy)
+        self.health = v['health'] * max(0.0, 1 - creature.lost)
+        # Nothing takes remains for family: no living thing digests flesh this well.
+        self.vitals = {'health': v['health'], 'mass': v['mass'], 'leafiness': v['leafiness'],
+                       'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
+        self.lost = creature.lost
+        self.bitten_by, self.bitten_at = None, 0
+
+    @property
+    def alive(self):
+        """Whether there is anything left to eat."""
+        return self.health > 0
+
+    def rot(self, share):
+        """Lose a share of the whole body, and return the energy that was in it."""
+        share = min(share, self.health / self.vitals['health'])
+        rotted = self.build_cost * share + self.energy * share
+        self.health -= self.vitals['health'] * share
+        self.energy *= 1 - share
+        return rotted

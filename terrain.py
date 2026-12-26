@@ -1,8 +1,10 @@
 """The ground: lakes, rocks, soil and weather, on a grid of small tiles.
 
-Depth, rock, fertility and rainfall are fixed when the world is made. Soil moisture
-changes: storms wet the ground, more often where rainfall is high, and it dries out in
-between. Everything wraps around at the edges, like the world itself.
+Depth, rock and rainfall are fixed when the world is made. Moisture and fertility change.
+Storms wet the ground, more often where rainfall is high, and it dries out in between.
+Plants use fertility up and the rotting dead give it back, on land and in water; water
+also spreads it around. Left alone, each place slowly returns to its natural level.
+Everything wraps around at the edges, like the world itself.
 """
 import math
 
@@ -15,6 +17,8 @@ ROCK_SHARE = 0.16       # share of the land that is rocky
 WEATHER_EVERY = 10      # ticks between weather updates
 DRYING = 0.97           # share of soil moisture kept per update
 STORM_CHANCE = 0.35     # chance of a new storm per update
+RENEWAL = 0.01          # share of the way back to its natural fertility a place goes per update
+MIXING = 0.2            # share of its fertility a water tile trades with its neighbors per update
 STORM_WETS = 0.12       # moisture a storm adds per update
 
 
@@ -51,6 +55,7 @@ class Terrain:
         if plain:
             self.depth, self.rock = [0.0] * tiles, [0.0] * tiles
             self.fertility, self.rainfall = [1.0] * tiles, [0.5] * tiles
+            self.natural, self.waters = [1.0] * tiles, []
             self.moisture = self.seep = [1.0] * tiles
             return
         height = _smooth_field(rng, 12, 4)
@@ -60,7 +65,11 @@ class Terrain:
         self.rock = [1.0 if r > 1 - ROCK_SHARE and not d else 0.0 for r, d in zip(rough, self.depth)]
         soil = _smooth_field(rng, 8, 2)
         self.fertility = [f * 0.15 if r else f for f, r in zip(soil, self.rock)]
+        self.natural = list(self.fertility)     # what each place returns to if left alone
         self.rainfall = _smooth_field(rng, 6, 2)
+        # Each water tile with the water tiles beside it.
+        self.waters = [(i, near) for i, d in enumerate(self.depth) if d and (near := [
+            n for n in self._beside(i) if self.depth[n]])]
         # Ground just above a lake stays damp without rain.
         self.seep = [1.0 if d else max(0.0, 0.6 - (h - water) * 6) for d, h in zip(self.depth, height)]
         self.moisture = [max(s, r * 0.7) for s, r in zip(self.seep, self.rainfall)]
@@ -69,10 +78,29 @@ class Terrain:
     def tile(x, y):
         return int(y // TILE) % ROWS * COLUMNS + int(x // TILE) % COLUMNS
 
+    @staticmethod
+    def _beside(index):
+        row, column = divmod(index, COLUMNS)
+        return [row * COLUMNS + (column + 1) % COLUMNS, row * COLUMNS + (column - 1) % COLUMNS,
+                (row + 1) % ROWS * COLUMNS + column, (row - 1) % ROWS * COLUMNS + column]
+
+    def enrich(self, tile, amount):
+        """Add fertility to a tile, or take it away."""
+        self.fertility[tile] = min(1.0, max(0.0, self.fertility[tile] + amount))
+
+    def _renew(self):
+        old = self.fertility
+        new = [f + (natural - f) * RENEWAL for f, natural in zip(old, self.natural)]
+        for tile, near in self.waters:
+            # Trading a quarter share across each edge keeps the total the same.
+            new[tile] += MIXING / 4 * sum(old[n] - old[tile] for n in near)
+        self.fertility = new
+
     def weather(self):
-        """Move storms along, wet the ground under them and dry it everywhere else."""
+        """Move storms along, wet the ground under them, dry it elsewhere, and renew fertility."""
         if self.plain:
             return
+        self._renew()
         rng = self.rng
         self.moisture = [max(seep, wet * (DRYING - 0.05 if rock else DRYING))
                          for seep, wet, rock in zip(self.seep, self.moisture, self.rock)]

@@ -26,6 +26,8 @@ MAX_REPEAT = 5
 HUE_BINS = 12
 LEAF_SCENT = 0.3
 EYE_POWER = 150         # scales how far every eye sees
+SKIN = 3.0              # how well a body of mass 1 breathes through its skin; falls with mass squared
+LEAF_DRAG = 1.0         # how much a unit of leaf area slows a body, where a unit of mass is 2
 WATER_STORE = 6.0       # water held per unit of trunk mass
 MAX_STEPS_BACK = 4
 
@@ -47,8 +49,8 @@ SIZES = {
 DENSITY = {'trunk': 1.0, 'limb': 1.0, 'spike': 1.2, 'mouth': 1.0, 'eye': 1.0, 'armor': 2.5,
            'leaf': 0.2, 'antenna': 1.0, 'fin': 0.5, 'claw': 1.2, 'gill': 0.4, 'root': 0.8}
 # Energy used per unit of mass, just to stay alive.
-UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 1.5, 'eye': 6.0, 'armor': 0.4,
-          'leaf': 1.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0}
+UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 5.0, 'eye': 6.0, 'armor': 0.4,
+          'leaf': 4.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0}
 
 
 @dataclass
@@ -218,11 +220,14 @@ def stats(parts):
                     + [(p, p.length * 0.3) for p in by_kind['limb']])
     claws = sum(p.length for p in by_kind['claw'])
     leaves, gills = area('leaf'), area('gill')
+    drag = 10 + 2 * mass + LEAF_DRAG * leaves
 
     # Gills work instead of lungs, not as well as them: the more a body has, the less
     # air it can breathe. Leaves make their own oxygen, but only a real plant has enough.
     gilled = gills / (gills + 0.1 * mass)
     leaf_air = 0.2 * leaves / mass
+    # Specks need neither lungs nor gills: enough oxygen soaks in through the skin.
+    skin = SKIN / max(mass, 1.0) ** 2
 
     # Long narrow jaws suit flesh and short broad ones suit leaves.
     mouths = by_kind['mouth']
@@ -233,11 +238,11 @@ def stats(parts):
     return {
         'mass': mass,
         'health': sum(p.mass for p in by_kind['trunk']),
-        'speed': limbs / (10 + 2 * mass),
-        'swim': paddles / (10 + 2 * mass),
+        'speed': limbs / drag,
+        'swim': paddles / drag,
         'grip': claws / (claws + 15),
-        'breathe_air': min(1.0, 1.25 * (1 - gilled) + leaf_air),
-        'breathe_water': min(1.0, 1.25 * gilled + leaf_air),
+        'breathe_air': min(1.0, 1.25 * (1 - gilled) + leaf_air + skin),
+        'breathe_water': min(1.0, 1.25 * gilled + leaf_air + skin),
         'attack': sum(p.length for p in by_kind['spike']) / 10,
         'bite': area('mouth'),
         'digest_leaf': 0.1 + 0.6 * (1 - flesh_eater),

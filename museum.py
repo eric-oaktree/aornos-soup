@@ -52,6 +52,8 @@ def name(creature):
     prefix = next((word for fits, word in features if fits), 'Proto')
     if creature.role == 'plant':
         suffix = 'phyton' if v['roots'] else 'phycus'
+    elif creature.role == 'scavenger':
+        suffix = 'saprus'
     elif creature.role == 'hunter':
         suffix = 'pristis' if water else 'raptor'
     else:

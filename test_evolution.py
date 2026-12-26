@@ -9,7 +9,7 @@ from unittest import mock
 
 from body import MAX_PARTS, Part, body_plan, color_match, eye_reach, grow, sight_table, stats
 from brain import SENSES, TARGETS, Brain, neuron, wire
-from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, WATER_PLANT, Creature, with_instinct
+from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, WATER_PLANT, Creature, Remains, with_instinct
 import museum
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
 from viewer import Simulation, breed_page, decode, encode
@@ -90,10 +90,10 @@ class EvolutionTest(unittest.TestCase):
 
 class WorldTest(unittest.TestCase):
     def empty_world(self):
-        return World(seed=1, founders=(), plain=True)
+        return World(seed=1, founders=(), plain=True, origins=False)
 
     def test_same_seed_gives_same_world(self):
-        a, b = World(5), World(5)
+        a, b = World(5, origins=False), World(5, origins=False)
         for _ in range(60):
             a.step()
             b.step()
@@ -129,7 +129,7 @@ class WorldTest(unittest.TestCase):
         self.assertLess(animal.health, animal.vitals['health'])
 
     def test_plants_breed_and_their_dna_mutates(self):
-        world = World(seed=2, founders=[(PLANT, 60, False)], plain=True)
+        world = World(seed=2, founders=[(PLANT, 60, False)], plain=True, origins=False)
         for _ in range(400):
             world.step()
         children = [c for c in world.creatures if c.generation]
@@ -208,7 +208,7 @@ class MindTest(unittest.TestCase):
         self.assertEqual(with_instinct(ANCESTOR), ANCESTOR)
 
     def test_antenna_smells_plants_behind_it(self):
-        world = World(seed=1, founders=(), plain=True)
+        world = World(seed=1, founders=(), plain=True, origins=False)
         sniffer = world.add(gene(repeat=0) + gene(kind=0.8, attach=0, hue=0.3, mirror=0)
                             + gene(kind=0.25, attach=0) + wire('smell', 'go', 1))
         plant = world.add(PLANT)
@@ -221,7 +221,7 @@ class MindTest(unittest.TestCase):
 class CareTest(unittest.TestCase):
     def family(self, extra):
         """A parent touching its hungry child, on plain ground, holding still."""
-        world = World(seed=1, founders=(), plain=True)
+        world = World(seed=1, founders=(), plain=True, origins=False)
         body = gene(repeat=0) + gene(kind=0.25, attach=0, mirror=0.9) + gene(kind=0.56, attach=0)
         parent, child = world.add(body + wire('always', 'bite', -1) + extra), world.add(body + wire('always', 'bite', -1))
         for c in (parent, child):
@@ -278,7 +278,7 @@ class OriginsTest(unittest.TestCase):
         self.assertEqual(eater.eaten['plants'], 0)
 
     def test_specks_drift_but_stay_in_the_water_and_roots_hold(self):
-        world = World(seed=3, origins=True)
+        world = World(seed=3)
         speck = next(c for c in world.creatures if world.terrain.depth[world.terrain.tile(c.x, c.y)])
         rooted = world.add(GERM + gene(kind=0.9, attach=0.1, length=0.9, width=0.9, repeat=0.9))
         rooted.x, rooted.y, rooted.facing = speck.x, speck.y, speck.facing
@@ -303,7 +303,7 @@ class OriginsTest(unittest.TestCase):
         self.assertEqual(c.role, 'plant')
 
     def test_origins_starts_from_specks_alone_and_nobody_wanders_in(self):
-        world = World(seed=5, origins=True)
+        world = World(seed=5)
         self.assertEqual({tuple(c.dna) for c in world.creatures}, {tuple(GERM)})
         self.assertEqual(world.counts()['plant'], 150)
         world.creatures.clear()
@@ -318,7 +318,7 @@ class OriginsTest(unittest.TestCase):
         tight[FIELDS.index('mirror')], wide[FIELDS.index('mirror')] = 0.1, 0.9
         landed, paid = {}, {}
         for label, dna in (('tight', tight), ('wide', wide)):
-            world = World(seed=1, founders=(), plain=True)
+            world = World(seed=1, founders=(), plain=True, origins=False)
             parent, gaps = world.add(dna), []
             grid = {(int(parent.x // 50), int(parent.y // 50)): [parent]}
             for _ in range(200):
@@ -334,11 +334,129 @@ class OriginsTest(unittest.TestCase):
         self.assertGreater(min(paid['wide']), max(paid['tight']))
 
     def test_a_useless_mouth_does_not_escape_the_spacing_rule(self):
-        world = World(seed=1, founders=(), plain=True)
+        world = World(seed=1, founders=(), plain=True, origins=False)
         plant = world.add(GERM + self.MOUTH)
         grid = {(int(plant.x // 50), int(plant.y // 50)): [plant]}
         self.assertTrue(world._crowded(plant.x + 20, plant.y, 30, grid))
         self.assertFalse(world._crowded(plant.x + 20, plant.y, 10, grid))
+
+
+class RemainsTest(unittest.TestCase):
+    def dead(self, world, dna=GERM, lost=0.0):
+        body = world.add(dna)
+        body.x, body.y, body.lost, body.health = 300, 300, lost, 0
+        return body
+
+    def test_the_dead_leave_whatever_was_not_eaten(self):
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        whole, picked = self.dead(world), self.dead(world, lost=0.75)
+        world.step()
+        left = [r.health / r.vitals['health'] for r in world.remains]
+        self.assertEqual(world.creatures, [])
+        self.assertAlmostEqual(left[0], 1)
+        self.assertAlmostEqual(left[1], 0.25)
+        self.assertAlmostEqual(world.remains[0].energy, whole.energy, delta=0.2)
+
+    def test_remains_rot_away(self):
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        self.dead(world)
+        for _ in range(300):
+            world.step()
+        self.assertEqual(world.remains, [])
+
+    def test_living_on_remains_makes_a_scavenger(self):
+        world = World(seed=1, founders=(), plain=True)
+        self.dead(world, ANCESTOR)
+        world.step()
+        eater = world.add(GERM[:9] + gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1))
+        eater.x, eater.y, eater.next_breeding = 300, 300, 10**6
+        for _ in range(150):
+            world.step()
+        self.assertGreater(eater.eaten['remains'], 0)
+        self.assertEqual(eater.role, 'scavenger')
+
+    def test_animals_notice_remains_as_food_not_family(self):
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        corpse = Remains(Creature(ANCESTOR))
+        animal = Creature(ANCESTOR, 300, 300)
+        corpse.x, corpse.y = 320, 300
+        self.assertFalse(animal.looks_like(corpse))
+        senses, *_ = world._sense(animal, {(6, 6): [corpse]}, 0)
+        self.assertGreater(senses[SENSES.index('still near')], 0)
+
+
+class TradeOffTest(unittest.TestCase):
+    MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
+    LEAF = gene(kind=0.96, attach=0, mirror=0.9, repeat=0.7)
+
+    def test_leaves_slow_a_body_and_spoil_its_digestion(self):
+        bare, leafy = Creature(FISH), Creature(FISH + self.LEAF)
+        self.assertLess(leafy.vitals['swim'], bare.vitals['swim'] * 0.7)
+        self.assertLess(leafy.digestion(Creature(PLANT)), bare.digestion(Creature(PLANT)) * 0.7)
+
+    def test_an_idle_mouth_and_a_bigger_body_cost_more_to_run(self):
+        plain, mouthed = Creature(GERM), Creature(GERM + self.MOUTH)
+        self.assertGreater(mouthed.upkeep, plain.upkeep * 1.15)
+        self.assertGreater(Creature(gene(length=0.9, width=0.9)).upkeep, Creature(gene(length=0.1, width=0.1)).upkeep)
+
+    def test_only_specks_breathe_through_their_skin(self):
+        speck, big = Creature(gene(length=0, width=0, repeat=0)), Creature(gene(length=0.9, width=0.9))
+        self.assertEqual(speck.breath(1), 1)
+        self.assertLess(big.breath(1), 0.1)
+
+    def test_established_plants_shade_seedlings(self):
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        old, young = world.add(PLANT), world.add(PLANT)
+        old.age = 1000
+        world._shine({(0, 0): [old, young]})
+        self.assertGreater(old.eaten['light'], young.eaten['light'] * 3)
+        young.age = 1000
+        before = old.eaten['light'], young.eaten['light']
+        world._shine({(0, 0): [old, young]})
+        self.assertAlmostEqual(old.eaten['light'] - before[0], young.eaten['light'] - before[1], delta=0.1)
+
+
+class FertilityTest(unittest.TestCase):
+    def test_rotting_feeds_the_ground_and_growing_uses_it(self):
+        world = World(seed=4)
+        place = next(c for c in world.creatures if world.terrain.depth[world.terrain.tile(c.x, c.y)])
+        tile = world.terrain.tile(place.x, place.y)
+        world.terrain.fertility[tile] = 0.5
+        world._shine({(0, 0): [place]})
+        used = world.terrain.fertility[tile]
+        self.assertLess(used, 0.5)
+        body = Remains(place)
+        world.terrain.enrich(tile, body.rot(1))
+        self.assertGreater(world.terrain.fertility[tile], used)
+        self.assertEqual(body.rot(1), 0)    # nothing left to give
+
+    def test_water_spreads_fertility_and_land_keeps_it(self):
+        terrain = World(seed=4, founders=()).terrain
+        lake = next(i for i, near in terrain.waters if len(near) == 4)
+        land = next(i for i, d in enumerate(terrain.depth) if not d)
+        terrain.natural = [0.0] * len(terrain.depth)
+        terrain.fertility = [0.0] * len(terrain.depth)
+        terrain.fertility[lake] = terrain.fertility[land] = 1.0
+        terrain._renew()
+        beside = dict(terrain.waters)[lake]
+        self.assertTrue(all(terrain.fertility[n] > 0 for n in beside))
+        self.assertAlmostEqual(sum(terrain.fertility[n] for n in beside) + terrain.fertility[lake], 0.99)
+        self.assertAlmostEqual(terrain.fertility[land], 0.99)
+
+    def test_roots_reach_the_silt_in_shallow_water_only(self):
+        world = World(seed=4, founders=())
+        world.terrain.fertility[0] = 0.2
+        floating, rooted = Creature(GERM), Creature(GERM + gene(kind=0.9, attach=0.1))
+        rich = [world._richness(rooted, 0, depth) for depth in (0.1, 0.4, 0.8)]
+        self.assertGreater(rich[0], rich[1])
+        self.assertGreater(rich[1], 0.2)
+        self.assertEqual(rich[2], 0.2)
+        self.assertEqual(world._richness(floating, 0, 0.1), 0.2)
+        self.assertEqual(world._richness(rooted, 0, 0), 0.2)    # on land the soil is all there is
+
+    def test_new_worlds_start_from_origins(self):
+        self.assertTrue(World(seed=1).origins)
+        self.assertTrue(Simulation().world.origins)
 
 
 class MuseumTest(unittest.TestCase):
@@ -353,7 +471,7 @@ class MuseumTest(unittest.TestCase):
         return c
 
     def test_tree_joins_fossils_at_an_unfound_common_ancestor(self):
-        world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True)
+        world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True, origins=False)
         founder = world.creatures[0]
         middle = self.child(world, founder, 100)
         left, right = self.child(world, middle, 200), self.child(world, middle, 300)
@@ -368,7 +486,7 @@ class MuseumTest(unittest.TestCase):
         self.assertEqual((nodes[left.id]['living'], nodes[right.id]['living']), (1, 0))
 
     def test_a_run_leaves_a_consistent_tree_that_survives_saving(self):
-        world = World(seed=2)
+        world = World(seed=2, origins=False)
         with mock.patch.object(museum, 'DRY_CHANCE', 0.2), mock.patch.object(museum, 'WET_CHANCE', 0.2):
             for _ in range(250):
                 world.step()
@@ -386,7 +504,7 @@ class MuseumTest(unittest.TestCase):
                     museum.load(bad)
 
     def test_dead_ends_are_forgotten(self):
-        world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True)
+        world = World(seed=1, founders=((ANCESTOR, 1, False),), plain=True, origins=False)
         line = weakref.ref(self.child(world, world.creatures[0], 5).line)
         self.assertIsNone(line())
 
@@ -429,20 +547,20 @@ class HabitatTest(unittest.TestCase):
         self.assertGreater(growth(PLANT, 0, 0, ticks=20), 0)    # stored water bridges a short drought
 
     def test_wanderers_restart_a_lost_way_of_life(self):
-        world = World(seed=5)
+        world = World(seed=5, origins=False)
         world.creatures = [c for c in world.creatures if c.role != 'hunter']
         world._wander_in()
         self.assertGreater(world.counts()['hunter'], 0)
         self.assertEqual(world.arrivals, [[0, 'hunter', False]])
 
     def test_founders_start_where_they_can_live(self):
-        world = World(seed=3)
+        world = World(seed=3, origins=False)
         for c in world.creatures:
             depth = world.terrain.depth[world.terrain.tile(c.x, c.y)]
             self.assertGreater(c.breath(depth), 0.95)
 
     def test_rain_wets_and_drought_dries(self):
-        terrain = World(seed=4, founders=()).terrain
+        terrain = World(seed=4, founders=(), origins=False).terrain
         dry = terrain.seep.index(0.0)
         terrain.moisture[dry], terrain.storms, terrain.rainfall = 0.5, [], [0.0] * len(terrain.rainfall)
         terrain.weather()

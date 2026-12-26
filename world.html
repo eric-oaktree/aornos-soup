@@ -38,7 +38,7 @@ h3 { font-size:14px; margin:10px 0 2px }
   <label>Speed <select id="speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option><option value="30">30×</option></select></label>
   <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="rainfall">Rainfall</option></select></label>
   <button id="reset">New world</button>
-  <button id="origins" title="Start from nothing but leafy specks, and see what evolves">New from origins</button>
+  <button id="classic" title="Start with ready-made plants, grazers and hunters, for testing">New test world</button>
   <a href="/">Breeder</a>
   <a href="/museum" target="_blank" id="museum">Museum</a>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
@@ -56,7 +56,7 @@ const WIDTH = 1400, HEIGHT = 1000, ZOOM = 1.5
 const canvas = document.getElementById('world'), pen = canvas.getContext('2d')
 const el = id => document.getElementById(id)
 const sprites = new Map()   // creature id -> {image, side}
-let newest = 0, creatures = [], paused = false, picked = null, history = [], busy = false
+let newest = 0, creatures = [], paused = false, picked = null, history = [], remains = [], busy = false
 
 // Drawing an SVG every frame is slow, so each body is painted to a small canvas once.
 function addSprite({id, svg, side}) {
@@ -73,19 +73,23 @@ function addSprite({id, svg, side}) {
 }
 
 // The ground is painted one pixel per tile, then stretched smoothly over the map.
-let ground = null, wet = '', storms = [], fetching = false
+let ground = null, wet = '', rich = '', storms = [], fetching = false
 const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 
 function tileColor(i, view) {
-  if (ground.depth[i]) return mix([92, 158, 178], [28, 66, 112], ground.depth[i])
+  const fertile = +rich[i] / 9
+  if (view === 'fertility') return ground.depth[i]
+    ? mix([176, 206, 226], [16, 98, 92], fertile) : mix([226, 214, 180], [66, 92, 38], fertile)
+  // Rich water is greener.
+  if (ground.depth[i]) return mix(mix([92, 158, 178], [28, 66, 112], ground.depth[i]), [40, 120, 84], fertile * .4)
   if (view !== 'land') {
     const value = view === 'moisture' ? +wet[i] / 9 : ground[view][i]
-    return mix([226, 214, 180], view === 'fertility' ? [66, 92, 38] : [38, 92, 150], value)
+    return mix([226, 214, 180], [38, 92, 150], value)
   }
   if (ground.rock[i]) return mix([140, 136, 130], [104, 104, 106], +wet[i] / 9)
   // Poor soil is sandy and rich soil is dark green; rain darkens both.
-  return mix(mix([196, 178, 128], [92, 116, 62], ground.fertility[i]), [48, 62, 40], +wet[i] / 9 * .55)
+  return mix(mix([196, 178, 128], [92, 116, 62], fertile), [48, 62, 40], +wet[i] / 9 * .55)
 }
 
 function paintGround() {
@@ -117,6 +121,11 @@ function draw() {
   pen.setTransform(1, 0, 0, 1, 0, 0)
   pen.clearRect(0, 0, canvas.width, canvas.height)
   if (ground) pen.drawImage(soil, 0, 0, canvas.width, canvas.height)
+  pen.setTransform(ZOOM, 0, 0, ZOOM, 0, 0)
+  pen.fillStyle = 'rgba(150,112,78,.55)'
+  for (const [x, y, radius] of remains) {
+    pen.beginPath(); pen.arc(x, y, Math.max(1, radius * .6), 0, 7); pen.fill()
+  }
   for (const [id, x, y, facing] of creatures) {
     const s = sprites.get(id)
     if (!s?.image) continue
@@ -133,7 +142,7 @@ function draw() {
 }
 
 // One small chart per group: plants far outnumber hunters, so a shared scale would hide them.
-const charts = ['Plants', 'Grazers', 'Hunters', 'Living in water'].map((name, i) => {
+const charts = ['Plants', 'Grazers', 'Hunters', 'Scavengers', 'Living in water'].map((name, i) => {
   const box = document.createElement('div')
   box.innerHTML = `<div class="head"><h2>${name}</h2><b></b></div>
     <svg class="plot" viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="${name} over time">
@@ -184,14 +193,15 @@ async function advance(ticks) {
     creatures = s.creatures
     history = s.history
     storms = s.storms
+    remains = s.remains
     el('museum').textContent = `Museum (${s.fossils} fossil${s.fossils === 1 ? '' : 's'})`
-    if (wet !== s.moisture) { wet = s.moisture; paintGround() }
+    if (wet !== s.moisture || rich !== s.fertility) { wet = s.moisture; rich = s.fertility; paintGround() }
     if (ground?.ground !== s.ground) loadGround()
     el('news').textContent = s.arrivals.map(([tick, role, water]) =>
       `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')
     const alive = new Set(creatures.map(c => c[0]))
     for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
-    el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive${s.origins ? ' · from origins' : ''}`
+    el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive${s.origins ? '' : ' · test world'}`
     el('problem').textContent = ''
     drawCharts()
   } catch (error) {
@@ -229,7 +239,7 @@ const restart = start => async () => {
   advance(0)
 }
 el('reset').onclick = restart('')
-el('origins').onclick = restart('origins')
+el('classic').onclick = restart('classic')
 
 let lastAsk = 0, lastInspect = 0
 function frame(now) {

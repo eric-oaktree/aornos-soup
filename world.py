@@ -1,10 +1,10 @@
 """The world: light falls, plants grow, animals eat, everything breeds and dies.
 
-There is no fitness score. A creature's DNA spreads only if it gathers enough
+Life starts as leafy specks in the water. There is no fitness score. A creature's DNA spreads only if it gathers enough
 energy to copy itself before it starves, is eaten, or grows old.
 
     python3 world.py --ticks 5000 --seed 1     run without a display and print counts
-    python3 world.py --origins                 the same, starting from nothing but leafy specks
+    python3 world.py --classic                 start with ready-made plants, animals and hunters instead
 """
 import argparse
 import math
@@ -12,13 +12,15 @@ import random
 from collections import defaultdict
 
 from body import body_plan
-from creatures import ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, ROLES, SCATTER, WATER_PLANT, Creature
+from creatures import ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, ROLES, SCATTER, WATER_PLANT, Creature, Remains
 from genome import FIELDS, mutate
 from museum import Line, Museum
 from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
 
 CELL = 50               # size of a grid square; also the patch plants compete for light in
 LIGHT = 1.40            # energy reaching each grid square per tick
+SEEDLING = 0.25         # how well a newborn's leaves compete for light with those already there
+ESTABLISHED = 300       # age at which they compete as equals
 LEAF_HALF = 8.0         # leaf area that catches half the light in a square
 DEEP_SHADE = 0.6        # share of light lost at full depth
 THIRST = 0.004          # water lost per tick per unit of leaf area
@@ -40,6 +42,12 @@ DRIFT_MASS = 2.0        # mass that halves it
 DRIFT_TURN = 12         # degrees the current swings per tick, on average
 PADDLE = 0.5            # how well limbs and fins row with no brain to work them
 SIP_EVERY = 4           # ticks between feeds for a mouth with no brain to work it
+ROOT_REACH = 0.5        # depth at which roots can no longer touch the bottom
+ROOT_HALF = 1.0         # root area that gets half of what the silt there offers
+FEEDS_SOIL = 0.01       # fertility a tile gains per unit of energy that rots there
+USES_SOIL = 0.003       # fertility a tile loses per unit of energy grown there. Less than comes back,
+                        # since most of what a plant catches is burned to stay alive
+ROT = 1 / 250           # share of a dead body that rots away per tick
 REACH = 0.5             # creatures this close count as touching
 MAX_TURN = 60           # degrees per tick
 SMELL_HALF = 60.0       # amount of scent that smells half as strong as possible
@@ -64,9 +72,10 @@ ORIGINS_LIGHT = 0.4     # its light, compared with LIGHT. Specks need so little 
 
 
 class World:
-    def __init__(self, seed=None, founders=None, plain=False, origins=False):
+    def __init__(self, seed=None, founders=None, plain=False, origins=True):
         """`origins` starts from GERM alone, and has what the first steps toward animals need:
         water moves things about, mouths feed without a brain, and nobody wanders in.
+        Without it a world starts with ready-made plants and animals, which is handy for tests.
         """
         self.origins = origins
         if founders is None:
@@ -76,6 +85,7 @@ class World:
         self.light = LIGHT * ORIGINS_LIGHT if origins else LIGHT
         self.tick = 0
         self.creatures = []
+        self.remains = []
         self.museum = Museum(random.Random(seed))   # its own dice, so fossils don't change history
         self.niches = {}    # (role, lives in water) -> (DNA, line) of the latest to raise two children
         self.arrivals = []  # [tick, role, lives in water] for each group of wanderers
@@ -153,6 +163,11 @@ class World:
         grid = defaultdict(list)
         for c in self.creatures:
             grid[int(c.x // CELL), int(c.y // CELL)].append(c)
+        for r in self.remains:
+            self.terrain.enrich(self.terrain.tile(r.x, r.y), r.rot(ROT) * FEEDS_SOIL)
+            if self.origins:
+                self._float(r)
+            grid[int(r.x // CELL), int(r.y // CELL)].append(r)
 
         if self.tick % WEATHER_EVERY == 0:
             self.terrain.weather()
@@ -177,11 +192,13 @@ class World:
                 if child:
                     newborns.append(child)
 
+        self.remains = [r for r in self.remains if r.alive]
         survivors = []
         for c in self.creatures:
             if c.alive and c.age < c.lifespan:
                 survivors.append(c)
             else:
+                self.remains.append(Remains(c))
                 tile = self.terrain.tile(c.x, c.y)
                 self.museum.consider(c, self.tick, self.terrain.depth[tile], self.terrain.rock[tile],
                                      self.terrain.moisture[tile])
@@ -202,12 +219,24 @@ class World:
         for residents in grid.values():
             leafy = [c for c in residents if c.vitals['light']]
             area = sum(c.vitals['light'] for c in leafy)
-            for c in leafy:
+            # Whoever is there first gets the best light, so seeds that sprout in a crowd struggle.
+            claims = [c.vitals['light'] * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED) for c in leafy]
+            caught = self.light * area / (area + LEAF_HALF) / (sum(claims) or 1)
+            for c, claim in zip(leafy, claims):
                 tile = ground.tile(c.x, c.y)
                 depth = ground.depth[tile]
-                share = self.light * c.vitals['light'] / (area + LEAF_HALF)
-                growth = self._drink(c, depth, ground.moisture[tile]) * (0.3 + 1.1 * ground.fertility[tile])
-                c.gain(share * growth * (1 - DEEP_SHADE * depth), 'light')
+                share = caught * claim
+                growth = self._drink(c, depth, ground.moisture[tile]) * (0.3 + 1.1 * self._richness(c, tile, depth))
+                grown = share * growth * (1 - DEEP_SHADE * depth)
+                c.gain(grown, 'light')
+                ground.enrich(tile, -grown * USES_SOIL)
+
+    def _richness(self, c, tile, depth):
+        """The fertility a plant can get at. In the shallows, roots also reach the silt below."""
+        fertility, roots = self.terrain.fertility[tile], c.vitals['roots']
+        if not depth or not roots or depth >= ROOT_REACH:
+            return fertility
+        return fertility + (1 - fertility) * roots / (roots + ROOT_HALF) * (1 - depth / ROOT_REACH)
 
     @staticmethod
     def _drink(c, depth, moisture):
@@ -235,6 +264,7 @@ class World:
         if c.health < full:
             healed = min(full * HEAL_RATE, full - c.health)
             c.health += healed
+            c.lost = max(0.0, c.lost - healed / full)
             c.energy -= healed / full * c.build_cost
 
     def _act(self, c, grid):
@@ -266,7 +296,7 @@ class World:
     @staticmethod
     def _eat(c, target, strength=1.0):
         kept = c.digestion(target)
-        source = 'plants' if target.role == 'plant' else 'animals'
+        source = {'plant': 'plants', 'remains': 'remains'}.get(target.role, 'animals')
         c.gain(c.bite(target, strength) * kept, source)
 
     def _drift(self, c):
@@ -289,9 +319,17 @@ class World:
             rowed = PADDLE * c.top_speed(here, 0)
             distance += rowed
             c.energy -= rowed * c.vitals['mass'] * MOVE_COST
-        distance /= 1 + c.vitals['roots']
+        self._carry(c, heading, distance / (1 + c.vitals['roots']))
+
+    def _float(self, remains):
+        if self.terrain.depth[self.terrain.tile(remains.x, remains.y)]:
+            remains.facing = (remains.facing + self.rng.gauss(0, DRIFT_TURN)) % 360
+            self._carry(remains, math.radians(remains.facing), DRIFT / (1 + remains.vitals['mass'] / DRIFT_MASS))
+
+    def _carry(self, c, heading, distance):
+        """Move something along in the water, turning it back at the shore."""
         x, y = (c.x + math.cos(heading) * distance) % WIDTH, (c.y + math.sin(heading) * distance) % HEIGHT
-        if depth[self.terrain.tile(x, y)]:
+        if self.terrain.depth[self.terrain.tile(x, y)]:
             c.x, c.y = x, y
         else:
             c.facing = (c.facing + 180) % 360
@@ -464,7 +502,7 @@ class World:
             return None  # too big for this parent to afford
         parent.energy -= price
         parent.children += 1
-        if parent.children == 2:
+        if parent.children == 2 and parent.role != 'scavenger':
             self.niches[self._niche(parent)] = parent.dna, parent.line
         child.line = Line(child.id, parent.line, self.tick, None)
         if child.can_act and parent.can_act:
@@ -477,9 +515,9 @@ def main():
     parser = argparse.ArgumentParser(description='Run the world without a display.')
     parser.add_argument('--ticks', type=int, default=5000)
     parser.add_argument('--seed', type=int)
-    parser.add_argument('--origins', action='store_true', help='start from leafy specks')
+    parser.add_argument('--classic', action='store_true', help='start with ready-made plants and animals')
     args = parser.parse_args()
-    world = World(args.seed, origins=args.origins)
+    world = World(args.seed, origins=not args.classic)
     print(f'{"tick":>7} {"plants":>7} {"grazers":>8} {"hunters":>8} {"in water":>9} {"body plans":>11} {"max gen":>8}')
     every = max(1, args.ticks // 20)
     for _ in range(args.ticks):

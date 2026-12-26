@@ -5,7 +5,7 @@
 <title>Fossil museum</title>
 <style>
 :root { color-scheme:dark; --bg:#171412; --card:#24201c; --ink:#efe8dc; --dim:#a89c8a; --line:#443c33; --go:#d9b36c;
-  --plant:#00a888; --grazer:#338ced; --hunter:#e76624 }
+  --plant:#00a888; --grazer:#338ced; --hunter:#e76624; --scavenger:#a45fd0 }
 * { box-sizing:border-box }
 body { margin:0; height:100vh; display:grid; grid-template-rows:auto 1fr; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui,sans-serif }
 header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; padding:12px 18px }
@@ -54,7 +54,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
 <script src="/d3.min.js"></script>
 <script>
 const COLUMN = 112, SLAB = 92
-const ROLES = {plant: 'Plants', grazer: 'Grazers', hunter: 'Hunters'}
+const ROLES = {plant: 'Plants', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers'}
 const ROCK = ['#5b4a3a', '#6b5844', '#4e4338', '#76624a', '#5f5140', '#473d35']
 const picture = svg => 'data:image/svg+xml,' + encodeURIComponent(svg)
 const svg = d3.select('#tree'), scene = svg.append('g')

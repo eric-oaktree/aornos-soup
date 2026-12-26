@@ -2,7 +2,7 @@
 
     python3 viewer.py            open the world in a browser
     python3 viewer.py --port N   use another port
-    python3 viewer.py --origins  start from nothing but leafy specks
+    python3 viewer.py --classic  start with ready-made plants and animals
 
 The world is at /world, its fossils at /museum and the breeder at /. The world only runs while a page
 is open on it.
@@ -169,10 +169,14 @@ def drift_page(dna, rng=random):
     return page(f'{DRIFT_STEPS - 1} generations of random drift', links, f'<div class="grid">{"".join(cards)}</div>')
 
 
+def digits(values):
+    return ''.join(str(min(9, int(v * 10))) for v in values)
+
+
 class Simulation:
     """The one running world, shared by every open page."""
 
-    def __init__(self, origins=False):
+    def __init__(self, origins=True):
         self.lock = threading.Lock()
         self._begin(origins)
 
@@ -197,7 +201,7 @@ class Simulation:
         with self.lock:
             self._save()
 
-    def reset(self, origins=False):
+    def reset(self, origins=True):
         with self.lock:
             self._save()
             self._begin(origins)
@@ -230,9 +234,12 @@ class Simulation:
                 'creatures': [[c.id, round(c.x, 1), round(c.y, 1), round(c.facing)] for c in alive],
                 'bodies': [{'id': c.id, 'svg': svg(c.parts), 'side': round(frame(c.parts)[2] * SCALE, 1)}
                            for c in alive if c.id > since],
+                'remains': [[round(r.x), round(r.y), round(r.radius * r.health / r.vitals['health'], 1)]
+                            for r in self.world.remains if r.alive],
                 'history': self.world.history,
                 # One digit per tile, to keep a message sent many times a second small.
-                'moisture': ''.join(str(min(9, int(m * 10))) for m in self.world.terrain.moisture),
+                'moisture': digits(self.world.terrain.moisture),
+                'fertility': digits(self.world.terrain.fertility),
                 'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
                 'fossils': len(self.world.museum.fossils),
                 'origins': self.world.origins,
@@ -245,7 +252,7 @@ class Simulation:
             t = self.world.terrain
             return {'ground': id(t), 'width': WIDTH, 'height': HEIGHT, 'columns': COLUMNS, 'rows': ROWS,
                     'depth': [round(v, 2) for v in t.depth], 'rock': [int(v) for v in t.rock],
-                    'fertility': [round(v, 2) for v in t.fertility], 'rainfall': [round(v, 2) for v in t.rainfall]}
+                    'rainfall': [round(v, 2) for v in t.rainfall]}
 
     def inspect(self, creature_id):
         with self.lock:
@@ -316,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
                 ticks = min(max(int(query.get('ticks', 1)), 0), MAX_TICKS)
                 self._send_json(self.simulation.step(ticks, int(query.get('since', 0))))
             elif url.path == '/world/reset':
-                self.simulation.reset(query.get('start') == 'origins')
+                self.simulation.reset(query.get('start') != 'classic')
                 self._send_json({})
             elif url.path == '/world/release':
                 self.simulation.release(decode(query.get('dna', '')))
@@ -364,10 +371,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description='Watch creatures evolve, or breed them by eye.')
     parser.add_argument('--port', type=int, default=8017)
-    parser.add_argument('--origins', action='store_true', help='start from leafy specks')
+    parser.add_argument('--classic', action='store_true', help='start with ready-made plants and animals')
     parser.add_argument('--no-open', action='store_true', help="don't open a browser")
     args = parser.parse_args()
-    Handler.simulation = Simulation(args.origins)
+    Handler.simulation = Simulation(not args.classic)
     server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
     address = f'http://127.0.0.1:{args.port}/world'
     print(f'Running at {address} (Ctrl+C to stop)')
