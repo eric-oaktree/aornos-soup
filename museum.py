@@ -80,11 +80,24 @@ SUFFIXES = {
     'ichthys': 'grazes on plants, and breathes best in water',
     'therium': 'grazes on plants, and breathes well in air',
 }
+# The middle of a name lists its parts, as in 'flagellobranchiatus': part -> (stem, what it means).
+ORGANS = {
+    'flagellum': ('flagell', 'a flagellum'), 'fin': ('pinn', 'fins'), 'limb': ('ped', 'limbs'), 'claw': ('ungul', 'claws'),
+    'gill': ('branchi', 'gills'), 'mouth': ('stom', 'a mouth'), 'spike': ('spin', 'spikes'), 'eye': ('ocul', 'eyes'),
+    'antenna': ('antenn', 'antennae'), 'leaf': ('foli', 'leaves'), 'root': ('radic', 'roots'), 'wood': ('lign', 'wood'),
+    'scales': ('squam', 'scales'), 'gland': ('glandul', 'poison glands'), 'armor': ('loric', 'armor'),
+}
+LEAFLESS = 'aphyll', 'no leaves of its own'
+BARE = 'simplex', 'no other parts'
+# Parts that the end of a name already tells of, so the middle leaves them out.
+IMPLIED = {'monas': {'leaf'}, 'phycus': {'leaf'}, 'phyton': {'leaf', 'root'}}
 SHADES = ('red to orange', 'yellow', 'green', 'blue-green', 'blue', 'indigo', 'purple', 'pink')
 # What every word in a name means, for the pages to explain.
 WORDS = {
     'prefix': {word: meaning for word, _, meaning in (*PREFIXES, (PLAIN[0], None, PLAIN[1]))},
     'suffix': SUFFIXES,
+    'organs': dict([*ORGANS.values(), LEAFLESS]),
+    'bare': BARE,
     'color': {word: f'{shade} (hue {45 * i}° to {45 * (i + 1)}°)' for i, (word, shade) in enumerate(zip(COLORS, SHADES))},
 }
 
@@ -93,8 +106,17 @@ def _limbs(creature):
     return body_plan(creature.parts)[KINDS.index('limb')]
 
 
+def organs_word(kinds, suffix):
+    """The middle of a name, for a body with these kinds of part and a name ending in `suffix`."""
+    implied = IMPLIED.get(suffix, set())
+    stems = [stem for kind, (stem, _) in ORGANS.items() if kind in kinds and kind not in implied]
+    if 'leaf' in implied and 'leaf' not in kinds:   # born to plants, but without the leaves
+        stems.append(LEAFLESS[0])
+    return 'o'.join(stems) + 'atus' if stems else BARE[0]
+
+
 def name(creature):
-    """A mock-Latin name from its most striking feature, way of life and color."""
+    """A mock-Latin name: its most striking feature with its way of life, then its parts, then its color."""
     v = creature.vitals
     water = v['breathe_water'] > v['breathe_air']
     prefix = next((word for word, fits, _ in PREFIXES if fits(creature, v)), PLAIN[0])
@@ -110,15 +132,28 @@ def name(creature):
         suffix = 'pristis' if water else 'raptor'
     else:
         suffix = 'ichthys' if water else 'therium'
-    return f'{prefix}{suffix} {COLORS[int(creature.hue * len(COLORS))]}'
+    organs = organs_word({part.kind for part in creature.parts}, suffix)
+    return f'{prefix}{suffix} {organs} {COLORS[int(creature.hue * len(COLORS))]}'
 
 
 def meanings(species):
-    """What a name says, as {'prefix' or 'suffix' or 'color': (word, meaning)}."""
-    stem, color = species.split(' ')
-    suffix = next(word for word in SUFFIXES if stem.endswith(word))
-    words = {'prefix': stem.removesuffix(suffix), 'suffix': suffix, 'color': color}
-    return {part: (word, WORDS[part][word]) for part, word in words.items()}
+    """What a name says, as {'prefix', 'suffix', 'organs' or 'color': (word, meaning)}."""
+    genus, organs, color = species.split(' ')
+    suffix = _suffix(genus)
+    words = {'prefix': genus.removesuffix(suffix), 'suffix': suffix, 'color': color}
+    said = {part: (word, WORDS[part][word]) for part, word in words.items()}
+    # Some stems have an o in them, so they are looked for rather than split off.
+    found, rest = [], '' if organs == BARE[0] else organs.removesuffix('atus')
+    while rest:
+        stem = next(s for s in WORDS['organs'] if rest == s or rest.startswith(s + 'o'))
+        found.append(WORDS['organs'][stem])
+        rest = rest[len(stem) + 1:]
+    said['organs'] = organs, ', '.join(found) or BARE[1]
+    return said
+
+
+def _suffix(genus):
+    return next(word for word in SUFFIXES if genus.endswith(word))
 
 
 class Species:
@@ -238,6 +273,49 @@ class Museum:
         return {'tick': tick, 'fossils': len(self.fossils), 'most': MAX_FOSSILS, 'species': species, 'nodes': nodes}
 
 
+# What a fossil can be the first to show: (what a tag says, test on what is known of the fossil).
+# The most telling come first, since a crowded page can't show every tag.
+NEWS = (
+    ('plants', lambda f: f['role'] == 'plant'),
+    ('grazers', lambda f: f['role'] == 'grazer'),
+    ('hunters', lambda f: f['role'] == 'hunter'),
+    ('scavengers', lambda f: f['role'] == 'scavenger'),
+    ('mixed feeders', lambda f: f['role'] == 'mixed'),
+    ('on land', lambda f: f['found'] in ('dry ground', 'damp ground', 'rock')),
+    ('amphibians', lambda f: f['name'].startswith('Amphi')),
+    *((meaning.removeprefix('a '), lambda f, kind=kind: kind in f['parts']) for kind, (_, meaning) in ORGANS.items()),
+    ('evolved nerves', lambda f: bool(f.get('wiring'))),
+    ('extra neuron', lambda f: f['neurons'] > 1),
+)
+RECORDS = (
+    ('Biggest body', lambda f: f['stats']['mass']),
+    ('Longest life', lambda f: f['died'] - f['born']),
+    ('Most children', lambda f: f['children']),
+    ('Most neurons', lambda f: f['neurons'] if f['neurons'] > 2 else 0),
+)
+
+
+def add_tags(tree):
+    """Give the notable fossils 'tags', as [importance, text] with 0 the most important.
+
+    What the oldest fossil already had is not news, so it is only tagged as the oldest.
+    """
+    fossils = sorted((n for n in tree['nodes'] if n['kind'] == 'fossil'), key=lambda n: (n['born'], n['id']))
+    if not fossils:
+        return tree
+    tags = defaultdict(list)
+    tags[fossils[0]['id']].append([0, 'Oldest fossil'])
+    for rank, (what, shows) in enumerate(NEWS, 1):
+        first = next((n for n in fossils if shows(n['fossil'])), None)
+        if first and first is not fossils[0]:
+            tags[first['id']].append([rank, f'First {what}'])
+    for rank, (what, measure) in enumerate(RECORDS, len(NEWS) + 1):
+        best = max(fossils, key=lambda n: measure(n['fossil']))
+        if measure(best['fossil']):
+            tags[best['id']].append([rank, what])
+    return {**tree, 'nodes': [{**n, 'tags': tags[n['id']]} if n['id'] in tags else n for n in tree['nodes']]}
+
+
 def by_species(tree):
     """The tree with all fossils of a name joined into one node, from the first of them to the last.
 
@@ -269,6 +347,7 @@ def by_species(tree):
         above = other(first)
         node = {'id': label, 'label': label, 'kind': 'species', 'parent': above['id'], 'born': first['born'],
                 'last': last['fossil']['died'], 'finds': len(found), 'first': first['id'],
+                'tags': sorted(tag for n in found for tag in n.get('tags', ())),
                 'living': tree.get('species', {}).get(label, 0), 'fossil': first['fossil'], 'latest': last['fossil'],
                 # The same name can evolve again. Finds below the same ancestor count once.
                 'arose': len({above['id'] for above in map(ancestor, found) if above['label'] != label})}
@@ -304,7 +383,27 @@ def load(run):
     path = _path(run)
     if not path.exists():
         raise ValueError('there is no museum for that run')
-    return json.loads(path.read_text(encoding='utf-8'))
+    return _rename(json.loads(path.read_text(encoding='utf-8')))
+
+
+def _rename(tree):
+    """Bring runs saved before names told of parts up to date with the names used now."""
+    def full(name, parts):
+        genus, color = name.split(' ')
+        return f'{genus} {organs_word(parts, _suffix(genus))} {color}'
+
+    for node in tree['nodes']:
+        if node['kind'] == 'origin' and 'soaker' in node['label']:
+            node['label'] = 'First broth feeders'
+    old = [n for n in tree['nodes'] if n['kind'] == 'fossil' and n['label'].count(' ') == 1]
+    for node in old:
+        node['label'] = node['fossil']['name'] = full(node['label'], node['fossil']['parts'])
+    if old:
+        tree.pop('species', None)   # the living were counted under their old names
+        for holders in tree.get('truth', {}).get('champions', {}).values():
+            for holder in holders:
+                holder['name'] = full(holder['name'], holder['parts'])
+    return tree
 
 
 def saved_runs():

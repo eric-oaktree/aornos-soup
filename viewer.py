@@ -199,7 +199,7 @@ def comparison(old, new, old_name, new_name, story, caption):
         return f'{value:.2f}'.rstrip('0').rstrip('.').replace('-', '−') if value else '–'
 
     was, now = museum.meanings(old_name), museum.meanings(new_name)
-    kinds = {'prefix': 'Body', 'suffix': 'Way of life', 'color': 'Color'}
+    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Way of life', 'color': 'Color'}
     named = ''.join(
         f'<li><b>{title}</b>: <i>{was[part][0]}</i> → <i>{now[part][0]}</i>'
         f'<div class="dim"><i>{was[part][0]}</i>: {was[part][1]}<br><i>{now[part][0]}</i>: {now[part][1]}</div></li>'
@@ -273,6 +273,7 @@ class Simulation:
             others = [name for name in museum.saved_runs() if name != self.run]
             current = self.run
         # Only the running world needs the lock, not this.
+        tree = museum.add_tags(tree)
         tree = museum.by_species(tree) if view == 'species' else {**tree, 'nodes': chronicle.thin(tree['nodes'])}
         return {**tree, 'run': current if now else run, 'current': current, 'runs': [current, *others], 'words': museum.WORDS}
 

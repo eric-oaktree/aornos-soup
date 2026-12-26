@@ -172,7 +172,7 @@ def ancestry(living):
 
 def thin(nodes, most=SHOWN):
     """A smaller tree when there are more fossils than `most`: the first and last of every
-    species, then others spread evenly over time. Where lines meet is kept as well, so a few
+    species and any with tags, then others spread evenly over time. Where lines meet is kept as well, so a few
     more can be left. What is left joins on to its nearest ancestor that is, which also takes
     over the living descendants of any left out.
     """
@@ -184,9 +184,10 @@ def thin(nodes, most=SHOWN):
         first.setdefault(n['label'], n['id'])
         last[n['label']] = n['id']
     ends = {*first.values(), *last.values()}
+    tagged = {n['id'] for n in fossils if n.get('tags')}
     def spread(some, count):
         return [some[i * len(some) // count] for i in range(min(count, len(some)))]
-    chosen = set(spread([n['id'] for n in fossils if n['id'] in ends], most))
+    chosen = set(spread([n['id'] for n in fossils if n['id'] in ends - tagged], most - len(tagged))) | tagged
     chosen.update(spread([n['id'] for n in fossils if n['id'] not in chosen], most - len(chosen)))
 
     parent = {n['id']: n['parent'] for n in nodes}
@@ -254,7 +255,8 @@ creatures grow from DNA, and spread only by gathering enough energy to breed. Li
 
 **If you are asked to summarize it:** pick out the most interesting and most successful creatures, tell the story
 of how they came about, and cite ids and ticks. {'Compare what the fossils suggest with what really happened. ' if truth else ''}
-Say when something is a guess. Names are invented, but endings follow the way of life: -phycus water plant, -phyton rooted
+Say when something is a guess. Names are invented. The middle word lists the parts, as in flagellobranchiatus (a flagellum and gills),
+or is simplex when there are none beyond what the way of life needs. The first word ends with the way of life: -phycus water plant, -phyton rooted
 plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0f}% of its energy by eating), -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger,
 -bacter broth feeder (soaks up food dissolved in the water, with no need of a mouth). In a world that
 begins from specks, all life descends from cells that lived on broth, until one of them grew the first leaf.""",

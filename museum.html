@@ -32,6 +32,7 @@ aside { overflow:auto; padding:16px; border:1px solid var(--line); border-width:
 .origin text, .life text { font:600 13px system-ui }
 .stone { filter:sepia(1) saturate(.45) contrast(.85) brightness(.8) } .in-life .stone { filter:none } .in-life .slab { fill:#d9d5c3 }
 .axis text { fill:#efe8dc; font-size:11px; paint-order:stroke; stroke:#171412; stroke-width:3 }
+.tag { cursor:pointer } .tag rect { fill:#171412e6; stroke:var(--go) } .tag text { fill:var(--ink); font-size:12px; text-anchor:middle } .leader { stroke:var(--go); stroke-opacity:.7; pointer-events:none } .tag:hover rect { fill:#3a3027 }
 aside ul { margin:4px 0; padding-left:18px } th { color:var(--dim); font-size:12px; font-weight:400; text-align:right } th:first-child { text-align:left }
 aside h2 { font:italic 600 20px Georgia,serif; margin:0 } aside h3 { font-size:14px; margin:14px 0 2px }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0 } figure { margin:0; text-align:center }
@@ -46,6 +47,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
   <label>Show <select id="view"><option value="">Every fossil</option><option value="species">Species as bars</option></select></label>
   <span id="roles"></span>
   <label><input type="checkbox" id="life"> Colors in life</label>
+  <label title="Mark the first find of each new thing, and the record holders"><input type="checkbox" id="tags" checked> Tags</label>
   <button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="fit">Whole tree</button>
   <a id="report" title="A text file of the whole run, made for an LLM to read">Save report</a>
   <label title="Leave out what no fossil hunter could know"><input type="checkbox" id="fossils-only"> Fossils only</label>
@@ -66,7 +68,7 @@ const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunte
 const ROCK = ['#5b4a3a', '#6b5844', '#4e4338', '#76624a', '#5f5140', '#473d35']
 const picture = svg => 'data:image/svg+xml,' + encodeURIComponent(svg)
 const svg = d3.select('#tree'), scene = svg.append('g')
-const rocks = scene.append('g'), links = scene.append('g'), nodes = scene.append('g'), axis = svg.append('g').attr('class', 'axis')
+const rocks = scene.append('g'), links = scene.append('g'), nodes = scene.append('g'), axis = svg.append('g').attr('class', 'axis'), tagLines = svg.append('g'), tags = svg.append('g')
 const hiddenRoles = new Set()
 let pickNext = null, data = null, root = null, y = null, extent = null, picked = null, at = d3.zoomIdentity, asked = 0
 
@@ -138,7 +140,9 @@ function draw() {
   all.select('.bar').attr('fill', color).attr('y', d => barTop(d) - d.y).attr('height', d => Math.max(d.y - barTop(d), 2))
   all.select('.dot').attr('fill', color)
   all.select('.slab').attr('stroke', color)
-  all.select('text').text(d => d.data.label)
+  // Names are long, so each word gets a line.
+  all.select('text').selectAll('tspan').data(d => isFind(d) ? d.data.label.split(' ') : [d.data.label]).join('tspan')
+    .attr('x', 0).attr('dy', (word, i) => i ? '1.1em' : 0).text(word => word)
   mark()
   adapt()
 }
@@ -153,7 +157,7 @@ function adapt() {
   nodes.selectAll('.dot').attr('r', d => isSpecies(d) ? 0 : Math.max(isFind(d) ? 9 : 5, (isFind(d) ? 4.5 : 2.5) / at.k))
   const thick = Math.min(COLUMN * .7, Math.max(16, 7 / at.k))
   nodes.selectAll('.bar').attr('width', thick).attr('x', -thick / 2)
-  nodes.selectAll('.root-name').style('font-size', `${Math.max(13, 12 / at.k)}px`).attr('y', Math.max(26, 20 / at.k))
+  nodes.selectAll('.root-name').style('font-size', `${Math.max(13, 12 / at.k)}px`).attr('y', d => d.data.kind === 'life' ? Math.max(26, 36 / at.k) : Math.max(26, 20 / at.k))
   const {width, height} = svg.node().getBoundingClientRect()
   if (at.k > .27) nodes.selectAll('.fossil').each(function (d) {
     const [sx, sy] = at.apply([d.x, d.y]), edge = SLAB * at.k
@@ -164,6 +168,43 @@ function adapt() {
   const scale = tick => at.applyY(y(tick)), seen = [height, 0].map(edge => y.invert(at.invertY(edge)))
   const shown = d3.ticks(Math.max(seen[0], 0), Math.min(seen[1], data.tick), 8)
   axis.selectAll('text').data(shown).join('text').attr('x', 10).attr('y', t => scale(t) - 4).text(t => `Tick ${t.toLocaleString()}`)
+  drawTags(width, height)
+}
+
+// Tags keep their size at any zoom. The most important are placed first, each as near above its
+// fossil as there is room, and any that don't fit wait until the view is closer.
+const ruler = document.createElement('canvas').getContext('2d')
+const tagText = d => {
+  const said = d.data.tags.map(t => t[1]), firsts = said.filter(t => t.startsWith('First ')).map(t => t.slice(6))
+  const parts = [...said.filter(t => !t.startsWith('First ')), ...(firsts.length ? ['First ' + firsts.slice(0, 3).join(', ') + (firsts.length > 3 ? ` +${firsts.length - 3}` : '')] : [])]
+  return parts.join(' · ')
+}
+function drawTags(width, height) {
+  const placed = [], shown = []
+  ruler.font = '12px system-ui, sans-serif'
+  const news = d3.select('#tags').property('checked') ? root.descendants().filter(d => d.data.tags?.length && !hiddenRoles.has(d.data.fossil.role)) : []
+  for (const d of d3.sort(news, d => d.data.tags[0][0])) {
+    const [x, y] = at.apply([d.x, d.y]), text = tagText(d), wide = ruler.measureText(text).width + 14
+    if (x < 0 || x > width || y < 0 || y > height + 40) continue
+    const middle = Math.min(Math.max(x, wide / 2 + 78), width - wide / 2 - 2), lift = (at.k > .27 ? SLAB / 2 * at.k : 6) + 14
+    for (let row = 0; row < 6; row++) {
+      const box = {left: middle - wide / 2, right: middle + wide / 2, y: y - lift - row * 22}
+      if (box.y < 12 || placed.some(p => box.left < p.right + 4 && box.right > p.left - 4 && Math.abs(box.y - p.y) < 21)) continue
+      placed.push(box)
+      shown.push({d, text, wide, middle, x, y, top: box.y, id: d.data.id})
+      break
+    }
+  }
+  const all = tags.selectAll('.tag').data(shown, t => t.id).join(enter => {
+    const g = enter.append('g').attr('class', 'tag').on('click', (event, t) => pick(t.d))
+    g.append('rect').attr('height', 19).attr('rx', 9); g.append('text')
+    return g
+  })
+  // The lines go under every tag. The left edge is kept clear for the ticks, so some lines lean.
+  tagLines.selectAll('line').data(shown, t => t.id).join('line').attr('class', 'leader')
+    .attr('x1', t => Math.min(Math.max(t.x, t.middle - t.wide / 2 + 10), t.middle + t.wide / 2 - 10)).attr('x2', t => t.x).attr('y1', t => t.top).attr('y2', t => t.y - (at.k > .27 ? SLAB / 2 * at.k : 0))
+  all.select('rect').attr('x', t => t.middle - t.wide / 2).attr('y', t => t.top - 10).attr('width', t => t.wide)
+  all.select('text').attr('x', t => t.middle).attr('y', t => t.top + 4).text(t => t.text)
 }
 
 function mark() {
@@ -197,9 +238,11 @@ function describe() {
     if (data.view === 'species') {
       say('p', 'Each bar is a species: every fossil with the same name. It runs from the birth of the first one found to the death of the last, with the oldest layers at the bottom. The picture is the first find.')
       say('p', 'Lines show which species each came from, as far as the fossils tell. A dashed green line means some are alive today. A species surely lived somewhat before its first fossil and after its last.')
+      say('p', 'Tags mark the first find of each new thing, and the record holders. They point at the start of a bar, even if a later member of the species earned them.')
       say('p', 'Click a bar to see what changed.')
       return
     }
+    say('p', 'Tags mark the first find of each new thing, and the record holders. The thing itself may be older than its first fossil. Zoom in to see tags that don’t fit.')
     say('p', 'Each fossil sits in the layer when it was born, with the oldest at the bottom. Lines join each one to its nearest known ancestor. Grey dots are common ancestors that must have lived but were never found. Dashed green lines lead from fossils to their descendants alive today.')
     return
   }
@@ -213,6 +256,7 @@ function describe() {
     return
   }
   say('div', `${ROLES[f.role].slice(0, -1)}, generation ${f.generation}`, 'dim')
+  if (node.tags) say('p', `Notable here: ${node.tags.map(t => t[1].toLowerCase()).join(', ')}.`)
   const pair = panel.append('div').attr('class', 'pair')
   for (const [caption, kind] of [['As found', 'stone'], ['In life', '']]) {
     const figure = pair.append('figure')
@@ -249,9 +293,16 @@ function describe() {
 
 // What each word in a name says.
 function meanings(name) {
-  const [stem, color] = name.split(' '), {words} = data
+  const [stem, organs, color] = name.split(' '), {words} = data
   const suffix = Object.keys(words.suffix).find(end => stem.endsWith(end)), prefix = stem.slice(0, -suffix.length)
-  return {Body: [prefix, words.prefix[prefix]], 'Way of life': [suffix, words.suffix[suffix]], Color: [color, words.color[color]]}
+  const parts = []
+  for (let rest = organs === words.bare[0] ? '' : organs.replace(/atus$/, ''); rest;) {
+    const part = Object.keys(words.organs).find(s => rest === s || rest.startsWith(s + 'o'))
+    if (!part) break
+    parts.push(words.organs[part])
+    rest = rest.slice(part.length + 1)
+  }
+  return {Body: [prefix, words.prefix[prefix]], Parts: [organs, parts.join(', ') || words.bare[1]], 'Way of life': [suffix, words.suffix[suffix]], Color: [color, words.color[color]]}
 }
 
 function renamed(panel, before, after) {
@@ -267,6 +318,7 @@ function describeSpecies(panel, say) {
   const parent = before && picked.parent
   say('h2', node.label)
   say('div', `${ROLES[first.role]} · ${node.finds} fossil${node.finds === 1 ? '' : 's'}`, 'dim')
+  if (node.tags.length) say('p', `Notable among them: ${node.tags.map(t => t[1].toLowerCase()).join(', ')}.`)
   const pair = panel.append('div').attr('class', 'pair')
   for (const [caption, f] of node.finds > 1 ? [['First found', first], ['Last found', last]] : [['The only one found', first]]) {
     const figure = pair.append('figure')
@@ -365,6 +417,7 @@ for (const [role, title] of Object.entries(ROLES)) {
   label.append('input').attr('type', 'checkbox').property('checked', true).on('change', event => {
     event.target.checked ? hiddenRoles.delete(role) : hiddenRoles.add(role)
     mark()
+    adapt()
   })
   label.append('span').attr('class', 'key').style('background', `var(--${role})`)
   label.append('span').text(title)
@@ -374,6 +427,7 @@ d3.select('#view').on('change', () => {
   pickNext = picked?.data.fossil ? picked.data.first ?? picked.data.label : null
   if (data) load(data.run, false)
 })
+d3.select('#tags').on('change', adapt)
 d3.select('#life').on('change', event => svg.classed('in-life', event.target.checked))
 d3.select('#in').on('click', () => svg.transition().call(zoom.scaleBy, 1.7))
 d3.select('#out').on('click', () => svg.transition().call(zoom.scaleBy, 1 / 1.7))

@@ -126,7 +126,8 @@ class World:
                     dna[FIELDS.index('hue')] = self.rng.random()
                 founder = self.add(dna)
                 role, water = niche = self._niche(founder)
-                founder.line.origin = f'{"water" if water else "land"} {role}s'
+                # Broth feeders breathe anywhere, but are only ever at home in water.
+                founder.line.origin = 'broth feeders' if role == 'soaker' else f'{"water" if water else "land"} {role}s'
                 self.niches[niche] = dna, founder.line
         self._sample()
 

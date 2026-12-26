@@ -939,8 +939,29 @@ class MuseumTest(unittest.TestCase):
         words = museum.WORDS
         for prefix in words['prefix']:
             for suffix in words['suffix']:
-                said = museum.meanings(f'{prefix}{suffix} flavus')
+                said = museum.meanings(f'{prefix}{suffix} simplex flavus')
                 self.assertEqual((said['prefix'][0], said['suffix'][0], said['color'][0]), (prefix, suffix, 'flavus'))
+        rng, kinds = random.Random(2), list(museum.ORGANS)
+        for _ in range(500):
+            some = set(rng.sample(kinds, rng.randint(0, len(kinds))))
+            word = museum.organs_word(some, 'bacter')
+            told = ', '.join(meaning for kind, (_, meaning) in museum.ORGANS.items() if kind in some)
+            self.assertEqual(museum.meanings(f'Microbacter {word} flavus')['organs'], (word, told or 'no other parts'))
+
+    def test_losing_an_organ_makes_another_species(self):
+        whole = Creature(list(SOAKER))
+        self.assertEqual(museum.name(whole).split()[1], 'flagellobranchiatus')
+        self.assertEqual(museum.name(Creature(SOAKER[:GENE_SIZE])).split()[1], 'simplex')
+        self.assertEqual(museum.organs_word({'trunk', 'leaf', 'root'}, 'phyton'), 'simplex')     # the ending says so
+        self.assertEqual(museum.organs_word({'trunk', 'root'}, 'phyton'), 'aphyllatus')
+
+    def test_old_museums_get_full_names(self):
+        fossil = {'name': 'Microbacter flavus', 'parts': {'trunk': 1, 'gill': 1}}
+        tree = {'nodes': [{'kind': 'life'}, {'kind': 'fossil', 'label': 'Microbacter flavus', 'fossil': fossil}], 'species': {}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(museum, 'FOLDER', Path(folder)):
+            museum.save('2026-01-02-030405', tree)
+            node = museum.load('2026-01-02-030405')['nodes'][1]
+        self.assertEqual((node['label'], node['fossil']['name']), ('Microbacter branchiatus flavus',) * 2)
 
     def test_a_species_begins_with_the_child_whose_name_changed(self):
         world = World(seed=3)
@@ -977,6 +998,21 @@ class MuseumTest(unittest.TestCase):
         self.assertEqual((a['parent'], a['born'], a['last'], a['finds'], a['arose'], a['living']), ('cells', 10, 450, 3, 2, 0))
         self.assertEqual((b['parent'], b['born'], b['last'], b['finds'], b['arose'], b['living']), ('A', 200, 350, 2, 1, 7))
         self.assertEqual((b['branch'], b['before']['genes']), (100, 2))
+
+    def test_tags_mark_the_first_of_each_new_thing(self):
+        tree = self.forest()
+        for i, node in enumerate(n for n in tree['nodes'] if n['kind'] == 'fossil'):
+            node['fossil'].update(name='', role='soaker' if i < 2 else 'hunter', found='rock' if i > 3 else 'deep water',
+                                  born=node['born'], children=i, parts={'gill': 1, **({'eye': 1} if i > 1 else {})},
+                                  stats={'mass': 9 - i})
+        tagged = museum.add_tags(tree)
+        tags = {n['id']: [text for _, text in n['tags']] for n in tagged['nodes'] if 'tags' in n}
+        self.assertEqual(tags, {1: ['Oldest fossil', 'Biggest body', 'Longest life'], 4: ['First hunters', 'First eyes'],
+                                6: ['First on land', 'Most children']})     # gills were there from the start
+        self.assertNotIn('tags', tree['nodes'][2])
+        self.assertLessEqual({1, 4, 6}, {n['id'] for n in chronicle.thin(tagged['nodes'], 3)})
+        a, b = (n for n in museum.by_species(tagged)['nodes'] if n['kind'] == 'species')
+        self.assertEqual(([t[1] for t in b['tags']], len(a['tags'])), (['First hunters', 'First eyes'], 5))
 
     def test_a_thinned_tree_keeps_the_ends_of_species_and_counts_every_descendant(self):
         nodes = self.forest()['nodes']
