@@ -1,4 +1,4 @@
-# Evolution sim
+# Aornos Soup Kitchen
 
 Artificial life that starts from floating specks and evolves from there. Nothing is scored or designed:
 creatures grow from DNA, and spread only by gathering enough energy to breed.
@@ -63,3 +63,7 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
 | Breeding reserve | Less risk of starving after a birth | Breeds later |
 | Child energy | Newborns start better fed | Fewer of them |
 | Dormancy | Shuts down when starving, parched or stifled, and hardly ages meanwhile | Upkeep to stay ready; can't flee, breed or feed much |
+
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). The bundled D3 library is under the ISC license; see [d3.LICENSE](d3.LICENSE).
