@@ -38,6 +38,7 @@ h3 { font-size:14px; margin:10px 0 2px }
   <label>Speed <select id="speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option><option value="30">30×</option></select></label>
   <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="rainfall">Rainfall</option></select></label>
   <button id="reset">New world</button>
+  <button id="origins" title="Start from nothing but leafy specks, and see what evolves">New from origins</button>
   <a href="/">Breeder</a>
   <a href="/museum" target="_blank" id="museum">Museum</a>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
@@ -190,7 +191,7 @@ async function advance(ticks) {
       `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')
     const alive = new Set(creatures.map(c => c[0]))
     for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
-    el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive`
+    el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive${s.origins ? ' · from origins' : ''}`
     el('problem').textContent = ''
     drawCharts()
   } catch (error) {
@@ -221,12 +222,14 @@ canvas.addEventListener('click', e => {
   if (best) inspect(best).catch(() => {})
 })
 el('pause').onclick = () => { paused = !paused; el('pause').textContent = paused ? 'Resume' : 'Pause' }
-el('reset').onclick = async () => {
-  await ask('/world/reset', 'POST').catch(() => {})
+const restart = start => async () => {
+  await ask(`/world/reset?start=${start}`, 'POST').catch(() => {})
   picked = null
   el('picked').innerHTML = '<span class="dim">Click a creature to inspect it.</span>'
   advance(0)
 }
+el('reset').onclick = restart('')
+el('origins').onclick = restart('origins')
 
 let lastAsk = 0, lastInspect = 0
 function frame(now) {

@@ -2,6 +2,7 @@
 
     python3 viewer.py            open the world in a browser
     python3 viewer.py --port N   use another port
+    python3 viewer.py --origins  start from nothing but leafy specks
 
 The world is at /world, its fossils at /museum and the breeder at /. The world only runs while a page
 is open on it.
@@ -109,7 +110,7 @@ def wiring(dna):
     """The brain as a picture, with every number in a list folded away underneath."""
     brain = Brain(dna)
     if not brain.wires:
-        return '<h3>Brain</h3><div class="note">No wiring, so it never acts.</div>'
+        return '<h3>Brain</h3><div class="note">No wiring, so it makes no choices.</div>'
     lines = [f'{NEURONS[slot]}: {activation}, bias {bias:+.1f}'
              for slot, (bias, activation) in sorted(brain.neurons.items())]
     lines += [f'{SOURCES[s]} → {TARGETS[t]} {w:+.1f}'
@@ -171,12 +172,12 @@ def drift_page(dna, rng=random):
 class Simulation:
     """The one running world, shared by every open page."""
 
-    def __init__(self):
+    def __init__(self, origins=False):
         self.lock = threading.Lock()
-        self._begin()
+        self._begin(origins)
 
-    def _begin(self):
-        self.world = World()
+    def _begin(self, origins):
+        self.world = World(origins=origins)
         self.run = time.strftime('%Y-%m-%d-%H%M%S')
         taken = museum.saved_runs()
         if self.run in taken:   # two worlds in one second
@@ -196,10 +197,10 @@ class Simulation:
         with self.lock:
             self._save()
 
-    def reset(self):
+    def reset(self, origins=False):
         with self.lock:
             self._save()
-            self._begin()
+            self._begin(origins)
 
     def tree(self, run):
         """One run's fossil tree, with the list of runs to choose from."""
@@ -234,6 +235,7 @@ class Simulation:
                 'moisture': ''.join(str(min(9, int(m * 10))) for m in self.world.terrain.moisture),
                 'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
                 'fossils': len(self.world.museum.fossils),
+                'origins': self.world.origins,
                 'arrivals': self.world.arrivals[-3:],
                 'ground': id(self.world.terrain),
             }
@@ -254,8 +256,12 @@ class Simulation:
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
-            if c.is_plant:
-                facts.append(('Water', f'{100 * c.water / c.vitals["tank"]:.0f}%'))
+            earned = sum(c.eaten.values())
+            if earned:
+                facts.append(('Lives on', ', '.join(f'{100 * v / earned:.0f}% {k}' for k, v in c.eaten.items() if v)))
+            if c.role == 'plant':
+                facts += [('Water', f'{100 * c.water / c.vitals["tank"]:.0f}%'),
+                          ('Space its seeds need', f'{c.spacing:.0f}'), ('Seeds fly up to', f'{c.seed_range:.0f}')]
             else:
                 facts.append(('Young to care for', len(c.young)))
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
@@ -310,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
                 ticks = min(max(int(query.get('ticks', 1)), 0), MAX_TICKS)
                 self._send_json(self.simulation.step(ticks, int(query.get('since', 0))))
             elif url.path == '/world/reset':
-                self.simulation.reset()
+                self.simulation.reset(query.get('start') == 'origins')
                 self._send_json({})
             elif url.path == '/world/release':
                 self.simulation.release(decode(query.get('dna', '')))
@@ -358,9 +364,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description='Watch creatures evolve, or breed them by eye.')
     parser.add_argument('--port', type=int, default=8017)
+    parser.add_argument('--origins', action='store_true', help='start from leafy specks')
     parser.add_argument('--no-open', action='store_true', help="don't open a browser")
     args = parser.parse_args()
-    Handler.simulation = Simulation()
+    Handler.simulation = Simulation(args.origins)
     server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
     address = f'http://127.0.0.1:{args.port}/world'
     print(f'Running at {address} (Ctrl+C to stop)')

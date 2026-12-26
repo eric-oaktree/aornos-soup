@@ -8,7 +8,7 @@ import math
 
 from body import HUE_BINS, grow, sight_table, stats
 from brain import Brain, nerve_genes, neuron, wire
-from genome import gene
+from genome import FIELDS, gene
 
 SCALE = 0.25            # world units per body unit
 BUILD_COST = 4.0        # energy to grow one unit of mass
@@ -27,6 +27,12 @@ FEED_RESERVE = 0.5      # a parent stops feeding below this multiple of its buil
 FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
+ABSORB = 0.3            # how fast a mouth feeds with no brain to work it, compared with biting
+PROVEN = 0.5            # energy it must earn, in multiples of its build cost, before its own diet
+                        # says what it is; until then it counts as whatever its parent was
+SPROUT_GAP = 30         # typical space a seed needs from the nearest plant
+SCATTER = 70            # typical distance a newborn can land from its parent
+SEED_REACH = 7          # the best seed throwers reach this many times further than typical
 KIN_HUE = 0.08          # creatures whose trunks are this close in color look like family
 
 # Starting minds have one hidden neuron, which steers toward whatever they eat. They
@@ -90,6 +96,17 @@ WATER_PLANT = (
     + gene(kind=0.96, attach=0.1, position=0.2, angle=0.6, length=0.7, width=0.3, mirror=0.8, repeat=0.7, hue=0.42)
 )
 
+# The simplest thing that can live: a speck in the water with two small leaves, and a gill so
+# that its children can give up the leaves without drowning. No mouth, limbs or brain.
+GERM = (
+    gene(length=0.1, width=0.05, repeat=0.1, hue=0.4)
+    + gene(kind=0.96, attach=0.1, position=0.2, length=0.3, width=0.3, repeat=0.1, hue=0.42)
+    + gene(kind=0.64, attach=0.4, position=0.6, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.5)
+)
+
+ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter'}     # by main source of energy
+
+_POSITION, _MIRROR = FIELDS.index('position'), FIELDS.index('mirror')
 _ids = itertools.count(1)
 
 
@@ -115,7 +132,13 @@ class Creature:
         self.generation = generation
         self.age = 0
         self.children = 0
-        self.eaten = {'light': 0.0, 'plants': 0.0, 'animals': 0.0}
+        self.eaten = dict.fromkeys(ROLES, 0.0)
+        self.clinging = False   # feeding with no brain, so not drifting
+        self.habit = None       # its parent's role
+        # Two values that mean nothing for a root trunk set how a plant spreads: the space
+        # its seeds need, and how far they fly.
+        self.spacing = 2 * SPROUT_GAP * dna[_POSITION] if dna else SPROUT_GAP
+        self.seed_range = SCATTER * SEED_REACH ** (2 * dna[_MIRROR] - 1) if dna else SCATTER
 
         self.parts = grow(dna)
         self.vitals = stats(self.parts)
@@ -142,7 +165,15 @@ class Creature:
 
     @property
     def role(self):
-        """How it is built to make a living: 'plant', 'grazer' or 'hunter'."""
+        """How it makes its living: 'plant', 'grazer' or 'hunter'.
+
+        This is what it has actually lived on. Until it has earned enough to tell, it is
+        what its parent was, and with no parent, what it is built for.
+        """
+        if sum(self.eaten.values()) >= self.build_cost * PROVEN:
+            return ROLES[max(self.eaten, key=self.eaten.get)]
+        if self.habit:
+            return self.habit
         if self.is_plant:
             return 'plant'
         return 'hunter' if self.vitals['digest_flesh'] > self.vitals['digest_leaf'] else 'grazer'
@@ -153,7 +184,7 @@ class Creature:
 
     @property
     def is_plant(self):
-        """Mostly leaf, or at least unable to eat anything."""
+        """Whether its body is plant matter: mostly leaf, or at least unable to eat anything."""
         return self.vitals['leafiness'] > 0.5 or not self.vitals['bite']
 
     @property
@@ -216,16 +247,16 @@ class Creature:
         leafy = 1.0 if other.is_plant else other.vitals['leafiness']
         return self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy)
 
-    def bite(self, other):
+    def bite(self, other, strength=1.0):
         """Take a bite. The share of health removed is the share of energy gained."""
-        damage = min(self.bite_damage(other), other.health)
+        damage = min(self.bite_damage(other) * strength, other.health)
         share = damage / other.vitals['health']
         other.health -= damage
         other.bitten_by, other.bitten_at = self, other.age
         stored = other.energy * share
         other.energy -= stored
         # Being spiky hurts whoever is biting.
-        self.health -= other.vitals['attack'] * BITE_STRENGTH / (1 + self.vitals['armor'])
+        self.health -= strength * other.vitals['attack'] * BITE_STRENGTH / (1 + self.vitals['armor'])
         return other.build_cost * share + stored
 
     @property

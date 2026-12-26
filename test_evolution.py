@@ -9,7 +9,7 @@ from unittest import mock
 
 from body import MAX_PARTS, Part, body_plan, color_match, eye_reach, grow, sight_table, stats
 from brain import SENSES, TARGETS, Brain, neuron, wire
-from creatures import ANCESTOR, FISH, HUNTER, PLANT, WATER_PLANT, Creature, with_instinct
+from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, WATER_PLANT, Creature, with_instinct
 import museum
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
 from viewer import Simulation, breed_page, decode, encode
@@ -251,6 +251,94 @@ class CareTest(unittest.TestCase):
         for dna in (ANCESTOR, FISH, HUNTER):
             targets = {TARGETS[t] for _, t, _ in Brain(dna).wires}
             self.assertFalse(targets & {'feed young', 'defend'})
+
+
+class OriginsTest(unittest.TestCase):
+    MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
+
+    def touching(self, dna, origins=True):
+        """A creature touching a speck on dry ground, in a world of just the two."""
+        world = World(seed=1, founders=(), plain=True, origins=origins)
+        eater, food = world.add(dna), world.add(GERM)
+        for c in (eater, food):
+            c.x, c.y, c.next_breeding = 300, 300, 10**6
+        for _ in range(12):
+            world.step()
+        return eater, food
+
+    def test_a_mouth_feeds_without_a_brain_but_only_in_origins(self):
+        eater, food = self.touching(GERM + self.MOUTH)
+        self.assertGreater(eater.eaten['plants'], 0)
+        self.assertLess(food.health, food.vitals['health'])
+        self.assertEqual(self.touching(GERM + self.MOUTH, origins=False)[0].eaten['plants'], 0)
+        self.assertEqual(self.touching(GERM)[0].eaten['plants'], 0)
+
+    def test_a_brain_that_controls_the_mouth_can_keep_it_shut(self):
+        eater, _ = self.touching(GERM + self.MOUTH + wire('always', 'bite', -1))
+        self.assertEqual(eater.eaten['plants'], 0)
+
+    def test_specks_drift_but_stay_in_the_water_and_roots_hold(self):
+        world = World(seed=3, origins=True)
+        speck = next(c for c in world.creatures if world.terrain.depth[world.terrain.tile(c.x, c.y)])
+        rooted = world.add(GERM + gene(kind=0.9, attach=0.1, length=0.9, width=0.9, repeat=0.9))
+        rooted.x, rooted.y, rooted.facing = speck.x, speck.y, speck.facing
+        paths = {speck: 0.0, rooted: 0.0}
+        for _ in range(300):
+            for c in paths:
+                x, y = c.x, c.y
+                world._drift(c)
+                paths[c] += abs(c.x - x) % 1300 + abs(c.y - y) % 900
+                self.assertTrue(world.terrain.depth[world.terrain.tile(c.x, c.y)])
+        self.assertGreater(paths[speck], 50)
+        self.assertLess(paths[rooted], paths[speck] / 3)
+
+    def test_role_follows_diet_and_is_inherited_until_proven(self):
+        c = Creature(GERM + self.MOUTH)
+        self.assertEqual(c.role, 'plant')
+        c.habit = 'hunter'
+        self.assertEqual(c.role, 'hunter')
+        c.gain(c.build_cost, 'plants')
+        self.assertEqual(c.role, 'grazer')
+        c.gain(c.build_cost * 2, 'light')
+        self.assertEqual(c.role, 'plant')
+
+    def test_origins_starts_from_specks_alone_and_nobody_wanders_in(self):
+        world = World(seed=5, origins=True)
+        self.assertEqual({tuple(c.dna) for c in world.creatures}, {tuple(GERM)})
+        self.assertEqual(world.counts()['plant'], 150)
+        world.creatures.clear()
+        for _ in range(401):
+            world.step()
+        self.assertEqual(world.creatures, [])
+
+    def test_seed_spacing_and_distance_are_inherited_traits(self):
+        self.assertEqual((Creature(PLANT).spacing, Creature(PLANT).seed_range), (30, 70))
+        tight, wide = list(PLANT), list(PLANT)
+        tight[FIELDS.index('position')], wide[FIELDS.index('position')] = 0.1, 0.9
+        tight[FIELDS.index('mirror')], wide[FIELDS.index('mirror')] = 0.1, 0.9
+        landed, paid = {}, {}
+        for label, dna in (('tight', tight), ('wide', wide)):
+            world = World(seed=1, founders=(), plain=True)
+            parent, gaps = world.add(dna), []
+            grid = {(int(parent.x // 50), int(parent.y // 50)): [parent]}
+            for _ in range(200):
+                parent.energy = 1000
+                child = world._breed(parent, grid)
+                if child:
+                    gaps.append(world._offset(parent, child)[0])
+                    paid.setdefault(label, []).append((1000 - parent.energy) / child.build_cost)
+            landed[label] = gaps
+        self.assertLess(min(landed['tight']), 15)
+        self.assertGreaterEqual(min(landed['wide']), 54)
+        self.assertGreater(max(landed['wide']), 200)
+        self.assertGreater(min(paid['wide']), max(paid['tight']))
+
+    def test_a_useless_mouth_does_not_escape_the_spacing_rule(self):
+        world = World(seed=1, founders=(), plain=True)
+        plant = world.add(GERM + self.MOUTH)
+        grid = {(int(plant.x // 50), int(plant.y // 50)): [plant]}
+        self.assertTrue(world._crowded(plant.x + 20, plant.y, 30, grid))
+        self.assertFalse(world._crowded(plant.x + 20, plant.y, 10, grid))
 
 
 class MuseumTest(unittest.TestCase):

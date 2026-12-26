@@ -42,8 +42,8 @@ def _smooth_field(rng, waves, finest):
 
 
 class Terrain:
-    def __init__(self, rng, plain=False):
-        """`plain` makes flat, damp, fertile land everywhere, for tests."""
+    def __init__(self, rng, plain=False, water=WATER_SHARE):
+        """`water` is the share under water. `plain` makes flat, damp, fertile land, for tests."""
         self.rng = rng
         self.plain = plain
         self.storms = []    # [x, y, radius, updates left]
@@ -55,14 +55,14 @@ class Terrain:
             return
         height = _smooth_field(rng, 12, 4)
         # Shores are shallow: depth rises gradually from the water's edge.
-        self.depth = [min(1.0, 1.6 * (WATER_SHARE - h) / WATER_SHARE) if h < WATER_SHARE else 0.0 for h in height]
+        self.depth = [min(1.0, 1.6 * (water - h) / water) if h < water else 0.0 for h in height]
         rough = _smooth_field(rng, 14, 5)
         self.rock = [1.0 if r > 1 - ROCK_SHARE and not d else 0.0 for r, d in zip(rough, self.depth)]
         soil = _smooth_field(rng, 8, 2)
         self.fertility = [f * 0.15 if r else f for f, r in zip(soil, self.rock)]
         self.rainfall = _smooth_field(rng, 6, 2)
         # Ground just above a lake stays damp without rain.
-        self.seep = [1.0 if d else max(0.0, 0.6 - (h - WATER_SHARE) * 6) for d, h in zip(self.depth, height)]
+        self.seep = [1.0 if d else max(0.0, 0.6 - (h - water) * 6) for d, h in zip(self.depth, height)]
         self.moisture = [max(s, r * 0.7) for s, r in zip(self.seep, self.rainfall)]
 
     @staticmethod

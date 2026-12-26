@@ -48,6 +48,8 @@ SLOTS = 6               # most hidden neurons a brain can have
 NEURONS = tuple(f'neuron {i + 1}' for i in range(SLOTS))
 SOURCES = SENSES + NEURONS
 TARGETS = ACTIONS + NEURONS
+_GO = ACTIONS.index('go')
+_BITES = (ACTIONS.index('bite'), ACTIONS.index('bite family'))
 
 ACTIVATIONS = {
     'smooth': math.tanh,
@@ -117,6 +119,8 @@ class Brain:
                        [(s, w) for s, t, w in self.wires if t == slot + len(ACTIONS)])
                       for slot, (bias, name) in sorted(self.neurons.items())]
         self._outputs = [(s, t, w) for s, t, w in self.wires if t < len(ACTIONS)]
+        self.bites = any(t in _BITES for _, t, _ in self.wires)     # whether it controls the mouth
+        self.goes = any(t == _GO for _, t, _ in self.wires)         # and whether it controls the limbs
         self.state = [0.0] * SLOTS
 
     def _exists(self, slot):
