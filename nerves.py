@@ -203,7 +203,8 @@ def _plug_in(before, genes, rng):
     """Give the first eye, antenna or ear a weak wire to moving or mood, for better or worse.
 
     What it feels, what that does and which way are all chance, except that eyes are often wired
-    to steer. Even then nothing is born knowing whether to go toward what it sees or away. The mouth is left out, as a wire there replaces its reflex.
+    to steer. Even then nothing is born knowing whether to go toward what it sees or away. The mouth is left out,
+    as it has a reflex to go by.
     """
     had = _organs(before)
     for organ in SENSE_ORGANS:

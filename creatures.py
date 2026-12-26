@@ -51,6 +51,7 @@ PROVEN = 0.5            # energy it must earn, in multiples of its build cost, b
                         # says what it is; until then it counts as whatever its parent was
 SPROUT_GAP = 30         # typical space a seed needs from the nearest plant
 SCATTER = 70            # typical distance a newborn can land from its parent
+HUNGRY = 0.4            # energy, in multiples of what its body cost, below which it is short of it
 LIFESPAN = 1500         # typical, in ticks
 LIFE_REACH = 10         # the longest-lived kinds live this many times longer, and the shortest shorter
 REPAIR = 0.4            # how steeply upkeep rises with lifespan: 10 times the life costs 10 ** REPAIR times
@@ -239,6 +240,7 @@ class Creature:
         self.last_moved = -MOTION_MEMORY    # its age when it last moved
         self.water = self.vitals['tank']
         self.last_smell = 0.0
+        self.strain = 0.0       # how hard its life has lately been, 0 to 1
         self.fed = 0.0          # what a rooted plant has left of its prey to use as fertilizer, in energy
         self.pace = 0.0         # how fast it is moving under its own power, which others can hear
         self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
@@ -433,6 +435,12 @@ class Creature:
         v = self.vitals
         wet = min(1.0, depth * 2)
         return v['breathe_air'] * (1 - wet) + v['breathe_water'] * wet
+
+    @property
+    def hardship(self):
+        """How badly off it is right now, 0 to 1: starving, parched, stifled or wounded, whichever is worst."""
+        return min(1.0, max(0.0, 1 - self.energy / (self.build_cost * HUNGRY), 1 - 2 * self.water / self.vitals['tank'],
+                            self.choking, 1 - self.health / self.vitals['health']))
 
     def move(self, direction, distance):
         """Turn to face `direction` (degrees) and go forward."""

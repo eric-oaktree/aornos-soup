@@ -18,7 +18,7 @@ RANGES = {
     'light': (0.5, 2.0, 0.1, 'Light', 'Compared with usual. More feeds more plants, and all that eats them.'),
     'seasons': (0.0, 0.9, 0.1, 'Seasons', 'How much brighter summer is than average, and winter darker.'),
     'nights': (0.0, 1.0, 0.1, 'Nights', 'How dark they get. At 0 it is always day.'),
-    'mutation': (0.25, 3.0, 0.25, 'Mutation', 'Compared with usual. Lines still evolve rates of their own.'),
+    'mutation': (0.25, 3.0, 0.25, 'Mutation', 'How often children differ from their parents. Lines still evolve rates of their own.'),
 }
 
 
@@ -32,7 +32,7 @@ class Settings:
     light: float = 1.0
     seasons: float = 0.4
     nights: float = 1.0
-    mutation: float = 1.0
+    mutation: float = 1.5
     width: int = WIDTH
     height: int = HEIGHT
     wrap: bool = True       # whether what leaves by one edge comes back in by the other

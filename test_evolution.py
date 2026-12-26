@@ -888,6 +888,45 @@ class ShoreTest(unittest.TestCase):
         self.assertEqual(floater.health, floater.vitals['health'])
 
 
+class StressTest(unittest.TestCase):
+    """Parents that have had a hard time have children that mutate more."""
+
+    def test_hardship_is_whatever_is_worst(self):
+        c = Creature(ANCESTOR)
+        self.assertEqual(c.hardship, 0)
+        for name, bad in (('energy', 0.0), ('water', 0.0), ('choking', 1.0), ('health', 0.0)):
+            c = Creature(ANCESTOR)
+            setattr(c, name, bad)
+            self.assertEqual(c.hardship, 1, name)
+
+    def test_a_hard_time_tells_soon_and_fades_slowly(self):
+        world = World(seed=1, founders=(), plain=True)
+        c = world.add(PLANT)
+        def live(ticks, energy):
+            for _ in range(ticks):
+                c.energy, c.next_breeding = energy, 10**6
+                world.step()
+            return c.strain
+        starved = live(60, c.build_cost * 0.01)
+        self.assertGreater(starved, 0.6)
+        after = live(100, c.build_cost)
+        self.assertTrue(0.6 * starved < after < starved)
+        self.assertLess(live(1500, c.build_cost), 0.1)
+
+    def test_strain_raises_the_rate_and_two_parents_share_it(self):
+        rates = []
+        def note(dna, rng, rate):
+            rates.append(rate / world_module.MUTATION_RATE / world.settings.mutation)
+            return list(dna)
+        world = World(seed=1, founders=(), plain=True)
+        a, b = world.add(ANCESTOR), world.add(ANCESTOR)
+        with mock.patch.object(world_module, 'inherit', note):
+            for strain, mate in ((0, None), (1, None), (1, b)):
+                a.strain, a.energy, b.energy = strain, a.build_cost * 9, b.build_cost * 9
+                world._conceive(a, mate, 300, 300, 20)
+        self.assertEqual([round(r, 6) for r in rates], [1, 3, 2])
+
+
 class SpeckTest(unittest.TestCase):
     """The simplest life is food for the rest, and lasts by breeding fast."""
     @staticmethod

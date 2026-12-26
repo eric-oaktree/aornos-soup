@@ -39,6 +39,11 @@ CHOKE = 0.03            # share of full health lost per tick with no breath at a
 YOUNG_UNTIL = 400       # age when parent and child stop recognizing each other
 CARE_RANGE = 150        # how far apart they can sense each other
 LOOK_AHEAD = 30         # how far in front the ground is felt out
+STRESS_MUTATES = 3.0    # how many times as much the children of the most hard-pressed parents mutate. Some bacteria do this
+                        # when starving: copying with care pays when life is good, and trying something new when it isn't
+STRAIN_EVERY = 10       # ticks between checks on how life is going
+STRAIN_TAKES, STRAIN_LASTS = 40, 400     # ticks for a hard time to mostly tell, and to mostly get over one. It has to last,
+                        # as nothing breeds until it has the energy, and by then the worst is over
 MUTATION_RATE = 0.3     # compared with the breeder; too high and good DNA decays faster than it spreads
 MATURE = 0.04           # share of its natural lifespan before a creature can breed
 TALL = 3.0              # how many times more light the tallest plants can claim, on top of their own share
@@ -288,6 +293,9 @@ class World:
             self._heal(c)
             if not c.dormant:
                 c.grow_up()
+            if c.age % STRAIN_EVERY == 0:
+                worse = c.hardship - c.strain
+                c.strain += worse * STRAIN_EVERY / (STRAIN_TAKES if worse > 0 else STRAIN_LASTS)
             if c.parents and c.age >= YOUNG_UNTIL:
                 c.leave_home()
             if self.origins:
@@ -836,7 +844,8 @@ class World:
         """The child of one parent or two, if they can afford it."""
         rng = self.rng
         dna = mix(parent.dna, mate.dna, rng) if mate else parent.dna
-        dna = inherit(dna, rng, MUTATION_RATE * self.settings.mutation)
+        strain = (parent.strain + mate.strain) / 2 if mate else parent.strain
+        dna = inherit(dna, rng, MUTATION_RATE * self.settings.mutation * (1 + (STRESS_MUTATES - 1) * strain))
         # A leafy child costs more than a bare parent usually has, so the lucky one saves up for it.
         parent.first_leaf = self.origins and not self.lit and (parent.first_leaf or rng.random() < FIND_LIGHT / self.terrain.area)
         if parent.first_leaf:

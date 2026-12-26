@@ -74,7 +74,8 @@ into the world.
 ## What to look for
 
 Time is counted in ticks, and the first creatures live about 1,500. The ranges below show when each thing took hold,
-meaning ten or more alive at once, in five runs made during development. They are a rough guide, not a schedule.
+meaning ten or more alive at once, in five runs made during development. The rules have changed since, so they are only
+a rough guide.
 
 | Watch for | Took hold at tick | How to spot it |
 |---|---|---|
@@ -117,7 +118,8 @@ A species here is simply every creature with the same name. Colors and markings 
 ## How it works
 
 - **DNA** is a list of numbers. Each gene adds a body part, a nerve or a wire, or sets the metabolism. Any list makes
-  a valid creature, so mutation can try anything. Mutation rates evolve too.
+  a valid creature, so mutation can try anything. Mutation rates evolve too, and the children of parents that have lately
+  been starving, parched, stifled or wounded mutate up to three times as much.
 - **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water, and a mouth's shape decides what it digests.
 - **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
   until they are full-grown.

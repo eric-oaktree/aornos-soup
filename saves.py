@@ -28,7 +28,7 @@ FORMAT = 1      # raise this when a change to the simulation means that older sa
 # What a creature has that isn't worked out from its DNA and size.
 LIVED = ('id', 'x', 'y', 'facing', 'generation', 'age', 'children', 'dead', 'eaten', 'lost', 'leafy_line', 'first_leaf', 'held',
          'clinging', 'habit', 'grows_at', 'dormant', 'activity', 'rest_until', 'energy_then', 'flow', 'earned', 'income',
-         'usual_income', 'last_moved', 'water', 'last_smell', 'fed', 'pace', 'calling', 'clicking', 'choking', 'parentage',
+         'usual_income', 'last_moved', 'water', 'last_smell', 'fed', 'strain', 'pace', 'calling', 'clicking', 'choking', 'parentage',
          'bitten_at', 'health', 'last_health', 'energy', 'lifespan', 'next_breeding')
 WORLD = ('tick', 'lit', 'light_found', 'arrivals', 'history', 'births', 'paired')
 
@@ -115,7 +115,7 @@ def _thaw(data):
     for body in data['creatures']:
         c = Creature(body['dna'], size=body['size'])
         for name in LIVED:
-            if name != 'fed' or name in body:       # the first saves were made before plants ate for fertilizer
+            if name in body or name not in ('fed', 'strain'):       # which the first saves leave out
                 setattr(c, name, body[name])
         if len(body['nerves']) != SLOTS:
             raise ValueError('that saved world is damaged')
