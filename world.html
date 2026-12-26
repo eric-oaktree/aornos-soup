@@ -13,9 +13,9 @@ header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-
 h2 { font-size:14px; font-weight:600; margin:0 }
 /* The map and the sidebar both fit in the window, whatever its shape. The script sets --top, where they start. */
 main { --room:max(400px, calc(100dvh - var(--top, 64px) - 16px)); display:grid; gap:16px; align-items:start;
-  grid-template-columns:minmax(0, calc(var(--room) * 1.4)) minmax(270px, 1fr) }
+  grid-template-columns:minmax(0, calc(var(--room) * var(--shape, 1.4))) minmax(270px, 1fr) }
 #map { position:relative }
-#world { display:block; width:100%; aspect-ratio:7/5; background:var(--raised); border:1px solid var(--line); border-radius:8px; cursor:pointer; touch-action:none }
+#world { display:block; width:100%; aspect-ratio:var(--shape, 1.4); background:var(--raised); border:1px solid var(--line); border-radius:8px; cursor:pointer; touch-action:none }
 #world.dragging { cursor:grabbing }
 #zoom { position:absolute; right:10px; bottom:10px; display:flex; gap:4px }
 #zoom button { min-width:32px }
@@ -62,6 +62,8 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
 .setting input[type=range] { width:100%; accent-color:var(--go) } .setting output { text-align:right; font-variant-numeric:tabular-nums }
 .setting .dim { grid-column:2 / -1 }
 .setting input[type=text] { font:inherit; width:100%; padding:4px 10px; border:1px solid var(--edge); border-radius:6px; background:var(--bg); color:inherit }
+.setting input[type=number] { font:inherit; width:90px; padding:4px 8px; border:1px solid var(--edge); border-radius:6px; background:var(--bg); color:inherit }
+.setting .sides { grid-column:2 / -1; display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:6px } .setting .sides[hidden] { display:none }
 .setting .wide { grid-column:2 / -1; display:flex; gap:6px } .setting .wide > :first-child { flex:1; min-width:0 }
 .choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px } .choices .main { background:var(--go); border-color:var(--go); color:var(--on-go) }
 .choices .main:hover { background:var(--go-hover) }
@@ -110,6 +112,10 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
     <p class="dim">The world you are in is kept, and you can load it again. The same seed and settings always give the same world.</p>
     <div class="setting"><label for="seed">Seed</label><div class="wide"><input type="text" id="seed" inputmode="numeric" pattern="[0-9]*" maxlength="16" placeholder="Random"><button type="button" id="same" title="Fill in the seed and settings of the world you are in">Use this world’s</button></div></div>
     <div class="setting"><label for="start">Starts from</label><div class="wide"><select id="start"><option value="origins">The first cells</option><option value="classic">Ready-made plants and animals (for testing)</option></select></div></div>
+    <div class="setting"><label for="size">Map size</label><div class="wide"><select id="size"></select></div>
+      <div class="sides" id="sides" hidden><label>Width <input type="number" id="width" required></label> <label>Height <input type="number" id="height" required></label></div>
+      <span class="dim" id="about-size"></span></div>
+    <div class="setting"><label for="wrap">Edges wrap</label><div class="wide"><span><input type="checkbox" id="wrap" checked aria-describedby="about-wrap"></span></div><span class="dim" id="about-wrap">What leaves by one side comes back in by the other. Otherwise there are walls.</span></div>
     <div id="sliders"></div>
     <p id="refused" role="alert"></p>
     <div class="choices"><button class="main" value="begin">Start this world</button><button type="button" id="usual">Usual settings</button><button type="button" class="cancel">Cancel</button></div>
@@ -123,9 +129,11 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <div class="choices"><button type="button" class="cancel">Cancel</button></div>
 </dialog>
 <script>
-const WIDTH = 1400, HEIGHT = 1000, CLOSEST = 12
+let WIDTH = 1400, HEIGHT = 1000     // of the world, until the page hears how big it is
+const MEDIUM = 1400, SHARPNESS = 2100 * 1500      // canvas pixels, whatever the shape
 // What the canvas shows: its top left corner in world units, and how many times closer than the whole map.
 const eye = {x: 0, y: 0, zoom: 1}
+const nearness = () => eye.zoom * MEDIUM / WIDTH      // the zoom at which a medium world would look this close
 const scale = () => canvas.width / WIDTH * eye.zoom   // canvas pixels per world unit
 const canvas = document.getElementById('world'), pen = canvas.getContext('2d')
 const el = id => document.getElementById(id)
@@ -152,21 +160,24 @@ function paintSprite(sprite) {
 
 // The simulation's tiles are coarse. Here heights and soil are blended between their centers, FINE
 // pixels to a tile, so that shores and rocks have smooth, sharp edges.
-const FINE = 10
+let FINE = 10
 let ground = null, sea = null, wet = '', rich = '', broth = '', storms = [], fetching = false, blend = null
 const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
 
 function prepareBlend() {
-  const {columns, rows} = ground, wide = columns * FINE, high = rows * FINE
+  const {columns, rows, wraps} = ground
+  FINE = clamp(Math.floor(10 * Math.sqrt(4480 / (columns * rows))), 4, 10)      // a huge map is too slow to paint finely
+  const beyond = (i, count) => wraps ? (i + count) % count : clamp(i, 0, count - 1)
+  const wide = columns * FINE, high = rows * FINE
   // For each pixel of a row or column: the tiles before and after it, and how far between them it is.
   const steps = (count, size) => Array.from({length: size}, (_, i) => {
     const at = (i + .5) / FINE - .5, before = Math.floor(at)
-    return [(before + count) % count, (before + 1) % count, at - before]
+    return [before, beyond(before, count), beyond(before + 1, count), at - before]
   })
   const across = steps(columns, wide), down = steps(rows, high)
   const spread = (values, out) => {
     let p = 0
-    for (const [top, bottom, v] of down) for (const [left, right, u] of across) {
+    for (const [, top, bottom, v] of down) for (const [, left, right, u] of across) {
       const a = values[top * columns + left], b = values[top * columns + right]
       const c = values[bottom * columns + left], d = values[bottom * columns + right]
       const upper = a + (b - a) * u
@@ -177,7 +188,7 @@ function prepareBlend() {
   const field = values => spread(values, new Float32Array(wide * high))
   // The same with curves instead of straight lines, for the outlines: `weigh` gives the shares of four tiles in a row.
   const curved = (values, weigh) => {
-    const reach = (steps, count) => steps.map(([before, , t]) => [[-1, 0, 1, 2].map(k => (before + k + count) % count), weigh(t)])
+    const reach = (steps, count) => steps.map(([before, , , t]) => [[-1, 0, 1, 2].map(k => beyond(before + k, count)), weigh(t)])
     const rowwise = new Float32Array(wide * rows), out = new Float32Array(wide * high)
     const acrossTiles = reach(across, columns), downTiles = reach(down, rows)
     for (let y = 0; y < rows; y++) for (let x = 0; x < wide; x++) {
@@ -252,10 +263,20 @@ function paintGround() {
   soilPen.putImageData(image, 0, 0)
 }
 
+// Shape the canvas like the world.
+function fitMap() {
+  if (WIDTH === ground.width && HEIGHT === ground.height) return
+  WIDTH = ground.width; HEIGHT = ground.height
+  const k = Math.sqrt(SHARPNESS / (WIDTH * HEIGHT))
+  canvas.width = Math.round(WIDTH * k); canvas.height = Math.round(HEIGHT * k)
+  document.documentElement.style.setProperty('--shape', WIDTH / HEIGHT)
+  flight = null; eye.zoom = 1; moveTo(0, 0)
+}
+
 async function loadGround() {
   if (fetching) return
   fetching = true
-  try { ground = await ask('/world/ground'); blend = null; paintGround() } finally { fetching = false }
+  try { ground = await ask('/world/ground'); blend = null; fitMap(); paintGround() } finally { fetching = false }
 }
 el('view').onchange = paintGround
 
@@ -295,7 +316,7 @@ function draw() {
     pen.strokeStyle = '#fff'
     pen.lineWidth = 2.5 / scale()
     for (const [id, x, y] of creatures) {
-      const r = Math.max(8 / eye.zoom, (sprites.get(id)?.side ?? 0) / 2)
+      const r = Math.max(8 / nearness(), (sprites.get(id)?.side ?? 0) / 2)
       if (!members.has(id) || hidden(x, y, r)) continue
       pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.stroke()
     }
@@ -308,7 +329,7 @@ function draw() {
     if (s.sharp < scale() && repaints-- > 0) paintSprite(s)
     placePen(x, y)
     if (id === picked) {
-      pen.beginPath(); pen.arc(0, 0, Math.max(8 / eye.zoom, side / 2), 0, 7)
+      pen.beginPath(); pen.arc(0, 0, Math.max(8 / nearness(), side / 2), 0, 7)
       // White with a dark edge, to show on any ground.
       for (const [color, width] of [['rgba(0,0,0,.5)', 6], ['#fff', 3]]) {
         pen.strokeStyle = color
@@ -586,7 +607,7 @@ function zoomBy(times, x = .5, y = .5) {
   flight = null
   const wide = WIDTH / eye.zoom, high = HEIGHT / eye.zoom
   const heldX = eye.x + x * wide, heldY = eye.y + y * high
-  eye.zoom = clamp(eye.zoom * times, 1, CLOSEST)
+  eye.zoom = clamp(eye.zoom * times, 1, 12 * WIDTH / MEDIUM)
   moveTo(heldX - x * WIDTH / eye.zoom, heldY - y * HEIGHT / eye.zoom)
 }
 
@@ -664,12 +685,12 @@ canvas.addEventListener('keydown', e => {
 el('closer').onclick = () => zoomBy(1.5)
 el('further').onclick = () => zoomBy(1 / 1.5)
 el('whole').onclick = () => { follow(false); zoomBy(0) }
-el('follow').onclick = () => { follow(!following); if (following) flyTo(Math.max(4, eye.zoom)) }
+el('follow').onclick = () => { follow(!following); if (following) flyTo(Math.max(4 * WIDTH / MEDIUM, eye.zoom)) }
 
 canvas.addEventListener('click', e => {
   if (travelled > .006) return    // that was a drag
   const [u, v] = within(e), x = eye.x + u * WIDTH / eye.zoom, y = eye.y + v * HEIGHT / eye.zoom
-  let best = null, gap = Math.max(10, 25 / eye.zoom)
+  let best = null, gap = Math.max(10, 25 / nearness())
   for (const [id, cx, cy] of creatures) {
     const d = Math.hypot(cx - x, cy - y)
     if (d < gap) { gap = d; best = id }
@@ -685,7 +706,20 @@ function fillIn(values) {
   for (const {name, usual} of options.form) { el(`set-${name}`).value = values[name] ?? usual; describe(name, el(`set-${name}`).value) }
   el('seed').value = values.seed ?? ''
   el('start').value = values.start ?? 'origins'
+  const [width, height] = [values.width ?? options.sizes.medium[0], values.height ?? options.sizes.medium[1]]
+  el('size').value = Object.keys(options.sizes).find(size => options.sizes[size][0] === width && options.sizes[size][1] === height) ?? 'custom'
+  el('width').value = width; el('height').value = height
+  el('wrap').checked = values.wrap ?? true
+  forSize()
   forStart()
+}
+function forSize() {
+  const custom = el('size').value === 'custom', [least, most, step] = options.lengths
+  if (!custom) [el('width').value, el('height').value] = options.sizes[el('size').value]
+  el('sides').hidden = !custom
+  el('width').disabled = el('height').disabled = !custom
+  el('about-size').textContent = custom ? `Each side from ${least} to ${most.toLocaleString()}, in steps of ${step}. ` : ''
+  el('about-size').textContent += 'Bigger worlds hold more life and run slower. In small ones, life now and then dies out.'
 }
 function forStart() {   // ready-made worlds have their own land and no seasons
   const classic = el('start').value === 'classic'
@@ -693,6 +727,10 @@ function forStart() {   // ready-made worlds have their own land and no seasons
 }
 function makeSliders() {
   if (el('sliders').childElementCount) return
+  const title = size => size[0].toUpperCase() + size.slice(1)
+  for (const [size, [width, height]] of Object.entries(options.sizes)) el('size').add(new Option(`${title(size)} (${width.toLocaleString()} × ${height.toLocaleString()})`, size))
+  el('size').add(new Option('Custom', 'custom'))
+  for (const side of ['width', 'height']) [el(side).min, el(side).max, el(side).step] = options.lengths
   for (const {name, least, most, step, label, about} of options.form) {
     const row = document.createElement('div')
     row.className = 'setting'
@@ -717,9 +755,14 @@ el('new').onclick = async () => {
 el('same').onclick = () => fillIn(options.now)
 el('usual').onclick = () => fillIn({seed: el('seed').value, start: el('start').value})
 el('start').onchange = forStart
+el('size').onchange = () => {
+  if (el('size').value === 'custom') [el('width').value, el('height').value] = options.sizes.medium
+  forSize()
+}
 el('settings').onsubmit = async e => {
   e.preventDefault()
-  const chosen = new URLSearchParams({seed: el('seed').value.trim(), start: el('start').value})
+  const chosen = new URLSearchParams({seed: el('seed').value.trim(), start: el('start').value,
+    width: el('width').value, height: el('height').value, wrap: el('wrap').checked})
   for (const {name} of options.form) if (!el(`set-${name}`).disabled) chosen.set(name, el(`set-${name}`).value)
   try { await ask(`/world/reset?${chosen}`, 'POST') } catch (error) { el('refused').textContent = `That didn’t work: ${error.message}.`; return }
   el('setup').close()
@@ -736,7 +779,7 @@ el('open').onclick = async () => {
     button.append(`Tick ${tick.toLocaleString()}, ${alive.toLocaleString()} alive`)
     const note = document.createElement('div')
     note.className = 'dim'
-    note.textContent = `Seed ${settings.seed}, begun ${begun.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}${name.includes('-t') ? ', saved by hand' : ''}${settings.start === 'classic' ? ', test world' : ''}`
+    note.textContent = `Seed ${settings.seed}, begun ${begun.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}${name.includes('-t') ? ', saved by hand' : ''}${settings.width && (settings.width !== 1400 || settings.height !== 1000) ? `, ${settings.width} × ${settings.height}` : ''}${settings.start === 'classic' ? ', test world' : ''}`
     button.append(note)
     button.onclick = async () => {
       try { await ask(`/world/load?name=${name}`, 'POST') } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.`; return }

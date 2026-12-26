@@ -251,6 +251,17 @@ def _push(pushers):
     return total - abs(left - right)
 
 
+# A gut takes the place of feeding through the skin. This is the most of that it can cost, and the mouth, compared
+# with the body's mass, that costs half as much. Any more, and the first mouths would starve their owners.
+GUT_FOR_SKIN, GUT_HALF = 0.75, 0.3
+# Food can't soak far into a body. Specks live on it, but past this mass it soon runs out: at twice it, about 1/17 is left.
+# That keeps a place for the simplest life, which everything else feeds on in the end.
+SOAK_DEPTH, SOAK_CLIFF = 4.0, 4
+# Leaves that share a body with a mouth do worse at being leaves, as a flytrap's do. This is the most of its share of
+# the light that a mouth can cost, and the mouth, compared with the leaves, that costs half as much.
+TRAP_SHADE, TRAP_HALF = 0.7, 0.02
+
+
 def stats(parts):
     """What this body can do. Nothing here is stored in the DNA directly."""
     by_kind = {kind: [p for p in parts if p.kind == kind] for kind in KINDS}
@@ -278,7 +289,8 @@ def stats(parts):
     sealed = scales / (scales + SCALE_HALF * mass)
     skin = SKIN / max(mass, 1.0) ** 2 * (1 - sealed)
 
-    # Long narrow jaws suit flesh and short broad ones suit leaves.
+    # Long narrow jaws suit flesh and short broad ones suit leaves. Those in between are middling at both. Making them
+    # worse than that was tried, to force eaters to choose, but then hardly anything took up eating at all.
     mouths = by_kind['mouth']
     jaw = (sum(m.length for m in mouths) / sum(m.length + m.width for m in mouths)) if mouths else 0.5
     flesh_eater = min(max((jaw - 0.3) / 0.4, 0.0), 1.0)
@@ -307,8 +319,11 @@ def stats(parts):
         'armor': area('armor'),
         'light': leaves,
         # What a body can soak up from water. Food only seeps toward it so fast, which goes by its
-        # width and not its bulk, so this suits the small. The stiff walls of leaves let little in.
-        'soak': mass ** (1 / 3) * (1 - sealed) * (mass / (leaves + mass)) ** 3,
+        # width and not its bulk, and it only reaches so deep, so this suits the small. The stiff walls of leaves let little in.
+        'soak': mass ** (1 / 3) / (1 + (mass / SOAK_DEPTH) ** SOAK_CLIFF) * (1 - sealed) * (mass / (leaves + mass)) ** 3
+                * (1 - GUT_FOR_SKIN * area('mouth') / (area('mouth') + GUT_HALF * mass)),
+        # How well its leaves compete for light with those of plants that have no mouth.
+        'leaf_focus': 1 - TRAP_SHADE * area('mouth') / (area('mouth') + TRAP_HALF * leaves) if leaves else 1.0,
         'leafiness': leaves / (leaves + mass),  # near 1 for plants, 0 for most animals
         'roots': area('root'),
         'buried': (below := sum(p.mass for p in by_kind['root'])) / (below + BURIED_HALF * mass),

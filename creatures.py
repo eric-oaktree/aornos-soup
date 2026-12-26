@@ -7,7 +7,7 @@ import itertools
 import math
 
 from body import CAMOUFLAGE, DAZZLE, HUE_BINS, body_plan, grow, marking_of, scaled, sight_table, stats
-from nerves import INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
+from nerves import BITE_HABIT, INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
 from metabolism import (DEEPEST, DORMANT_UPKEEP, PACE_AGES, PACE_FEEDS, PACE_MOVES, PACE_THIRST, POWER_MOVES, STORE,
                         STORE_UPKEEP, metabolic_traits)
@@ -29,6 +29,11 @@ RAM_STRENGTH = 0.01     # damage per unit of mass when defending
 FIGHT_COST = 0.02       # energy per unit of mass per tick of defending, with ordinary muscles: like moving 5 units
 GROWTH_STEPS = 4        # sizes a body passes through, the last one full-grown
 GROW_RESERVE = 0.5      # energy it keeps when it grows, in multiples of what its bigger body cost
+# The simplest life is everyone's food, and lasts by breeding faster than it is eaten. These are for the tiniest bodies,
+# and fade out around this mass when full-grown. Breeding is held back by energy, not time, so mostly they save energy.
+SPECK = 2.5
+SPECK_SAVES = 0.25      # share of the usual cost of growing a body that they are spared
+SPECK_HASTE = 0.7       # and of the time it takes to grow up
 CHILDHOOD = 0.06        # share of its natural lifespan that growing up takes at the least, from the smallest size
 ATTACK_MEMORY = 30      # ticks an attacker is remembered
 MAX_HEAP = 12           # radius of the largest pile of remains
@@ -38,8 +43,10 @@ FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
 ABSORB = 1.0            # how fast a mouth feeds with no nerves to work it, compared with biting
-LEAFY_GUT = 0.5         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
+LEAFY_GUT = 0.8         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
                         # gets the best of both lives and nothing ever gives up its leaves
+MOUTHFUL = 0.5          # the biggest live animal a mouth can hold without a chase, compared with its owner
+SLIPS = 3               # how fast its grip fails on anything bigger: twice that size, 1 / 2 ** SLIPS
 PROVEN = 0.5            # energy it must earn, in multiples of its build cost, before its own diet
                         # says what it is; until then it counts as whatever its parent was
 SPROUT_GAP = 30         # typical space a seed needs from the nearest plant
@@ -84,6 +91,7 @@ def _instinct(prey, avoid, pace=0.9, wobble=0.4, appetite='always'):
         + wire('always', 'tumble', -1.5)   # nor makes them tumble
         + wire('taste', 'go', -2.5)
         + wire(appetite, 'bite', 1.0)
+        + wire('taste', 'bite', -BITE_HABIT)   # they bite when hungry, not whenever something tastes good
         + wire('always', 'bite family', -1.0)
     )
 
@@ -210,7 +218,8 @@ class Creature:
         self.nerves = NervousSystem(dna)
         self.marking = marking_of(self.parts[0].marking)
         self.adult = self._abilities(self.parts)    # what it can do full-grown, which is also what it is named for
-        self.adult_cost = self.adult['mass'] * BUILD_COST
+        self.tiny = 1 / (1 + (self.adult['mass'] / SPECK) ** 4)     # near 1 for a speck, 0 for most animals, whatever its age
+        self.adult_cost = self.adult['mass'] * BUILD_COST * (1 - SPECK_SAVES * self.tiny)
         # It must at least afford the child.
         self.breed_at = max(self.metabolism['breeding_reserve'], 1 + self.metabolism['child_energy'])
         self._embody(self.metabolism['birth_size'] if newborn else size)
@@ -230,6 +239,7 @@ class Creature:
         self.last_moved = -MOTION_MEMORY    # its age when it last moved
         self.water = self.vitals['tank']
         self.last_smell = 0.0
+        self.fed = 0.0          # what a rooted plant has left of its prey to use as fertilizer, in energy
         self.pace = 0.0         # how fast it is moving under its own power, which others can hear
         self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
         self.choking = 0.0
@@ -263,7 +273,7 @@ class Creature:
         left, top, right, bottom = bounds(parts)
         self.radius = max(3.0, max(right - left, bottom - top) / 2 * SCALE * 0.8)
         mass = v['mass']
-        self.build_cost = mass * BUILD_COST
+        self.build_cost = mass * BUILD_COST * (1 - SPECK_SAVES * self.tiny)
         self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + v['upkeep'] * UPKEEP_RATE
                        + self.nerves.cost * NERVE_UPKEEP)
         if self.marking:
@@ -278,7 +288,7 @@ class Creature:
         return self.size == 1
 
     def _next_growth(self):
-        return self.age + max(1, int(self.longevity * CHILDHOOD / GROWTH_STEPS))
+        return self.age + max(1, int(self.longevity * CHILDHOOD / GROWTH_STEPS * (1 - SPECK_HASTE * self.tiny)))
 
     def grow_up(self):
         """Grow a step, if it is time and there is energy for it. Wounds and thirst grow in proportion."""
@@ -462,6 +472,17 @@ class Creature:
             return 1.0
         leafy = other.vitals['leafiness']
         return leafy + (1 - leafy) * size ** -BIG_GUARD
+
+    def grip_on(self, other):
+        """How much of a bite tells, 0 to 1, for a mouth that waits for its prey to touch it.
+
+        Small prey can't get away, but bigger prey tears loose, and so does whatever is grazing on it.
+        Plants and the dead don't struggle. Spikes help to hold on.
+        """
+        if other.is_plant or isinstance(other, Remains):
+            return 1.0
+        size = other.vitals['mass'] / (self.vitals['mass'] * (1 + SPIKE_REACH * self.vitals['attack']) * MOUTHFUL)
+        return 1.0 if size <= 1 else size ** -SLIPS
 
     def bite_damage(self, other):
         """Damage per tick to `other`. Spikes help, but it takes a mouth to eat."""

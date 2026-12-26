@@ -123,6 +123,8 @@ class Chronicle:
             'tick': world.tick, **world.counts(),
             'in water': sum(depth[tile(c.x, c.y)] > 0 for c in living),
             'never leafy': sum(not c.leafy_line for c in living),
+            'leafy mouths': sum(c.vitals['bite'] > 0 and c.vitals['light'] > 0 for c in living),
+            'rooted mouths': sum(c.vitals['bite'] > 0 and c.vitals['light'] > 0 and c.vitals['roots'] > 0 for c in living),
             'mouths': sum(c.vitals['bite'] > 0 for c in living),
             'leafless': sum(c.vitals['bite'] > 0 and not c.vitals['light'] for c in living),
             'swimmers': sum(c.vitals['swim'] > 0.3 for c in living),

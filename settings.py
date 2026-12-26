@@ -2,14 +2,19 @@
 import random
 from dataclasses import asdict, dataclass, fields
 
+from terrain import HEIGHT, WIDTH
+
 MAX_SEED = 2 ** 53 - 1      # the largest whole number a web page can hold exactly
 STARTS = ('origins', 'classic')
+SIZES = {'small': (1000, 700), 'medium': (WIDTH, HEIGHT), 'large': (2000, 1400)}    # half and twice the area of medium
+LENGTHS = (600, 3000, 50)       # least and most a side can be, and the step between
+YES, NO = ('1', 'true', 'yes', 'on'), ('0', 'false', 'no', 'off')
 
 # setting: (least, most, step, label, what it does)
 RANGES = {
     'water': (0.3, 0.95, 0.05, 'Water', 'Share of the world under the sea.'),
     'tide': (0.0, 0.1, 0.01, 'Tides', 'How much more or less is under water at high and low tide.'),
-    'vents': (1, 20, 1, 'Broth vents', 'Places where food wells up. More make an easier start.'),
+    'vents': (1, 20, 1, 'Broth vents', 'Places where food wells up in a medium world. Bigger ones have more.'),
     'light': (0.5, 2.0, 0.1, 'Light', 'Compared with usual. More feeds more plants, and all that eats them.'),
     'seasons': (0.0, 0.9, 0.1, 'Seasons', 'How much brighter summer is than average, and winter darker.'),
     'nights': (0.0, 1.0, 0.1, 'Nights', 'How dark they get. At 0 it is always day.'),
@@ -28,6 +33,9 @@ class Settings:
     seasons: float = 0.4
     nights: float = 1.0
     mutation: float = 1.0
+    width: int = WIDTH
+    height: int = HEIGHT
+    wrap: bool = True       # whether what leaves by one edge comes back in by the other
 
     @classmethod
     def make(cls, values=None):
@@ -40,18 +48,27 @@ class Settings:
         start = values.pop('start', 'origins')
         if start not in STARTS:
             raise ValueError(f'a world starts from {" or ".join(STARTS)}')
+        wrap = str(values.pop('wrap', True)).lower()
+        if wrap not in YES + NO:
+            raise ValueError('wrap has to be true or false')
         try:
             seed = int(values.pop('seed', random.randrange(1, 10 ** 6)))
+            sides = {name: float(values.pop(name)) for name in ('width', 'height') if name in values}
             numbers = {name: int(value) if name == 'vents' else float(value) for name, value in values.items()}
         except (TypeError, ValueError, OverflowError):
             raise ValueError('settings have to be numbers, and the seed a whole one') from None
         if not 0 <= seed <= MAX_SEED:
             raise ValueError(f'the seed has to be from 0 to {MAX_SEED}')
+        least, most, step = LENGTHS
+        for name, value in sides.items():
+            if not least <= value <= most or value % step:
+                raise ValueError(f'the {name} has to be from {least} to {most}, in steps of {step}')
+            sides[name] = int(value)
         for name, value in numbers.items():
             least, most, _, label, _ = RANGES[name]
             if not least <= value <= most:     # also turns away "not a number"
                 raise ValueError(f'{label} has to be from {least} to {most}')
-        return cls(seed=seed, start=start, **numbers)
+        return cls(seed=seed, start=start, wrap=wrap in YES, **sides, **numbers)
 
     def as_dict(self):
         return asdict(self)

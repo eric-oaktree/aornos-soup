@@ -24,8 +24,8 @@ from mating import chance, likeness, mix
 from metabolism import metabolism
 from museum import Line, Museum
 from nerves import inherit
-from settings import RANGES, Settings
-from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
+from settings import LENGTHS, RANGES, SIZES, Settings
+from terrain import WEATHER_EVERY, Terrain
 
 CELL = 50               # size of a grid square; also the patch plants compete for light in
 LIGHT = 1.40            # energy reaching each grid square per tick
@@ -46,7 +46,7 @@ SKIN_THIRST = 0.026     # water an animal loses per tick on land per unit of ski
 DAMP_SAVES = 0.7        # share of that saved on the wettest ground
 FOOD_WATER = 0.5        # water in food, per unit of energy
 PARCH = 0.02            # share of full health lost per tick with no water left
-MAX_POPULATION = 3500   # keeps the simulation responsive
+MAX_POPULATION = 3500   # in a medium world. Keeps the simulation responsive
 HEAL_RATE = 0.01        # share of full health regained per tick
 HEAL_RESERVE = 0.1      # no healing with less energy than this multiple of the build cost
 DORMANT_AT = 0.4        # with less energy than this multiple of its build cost, and falling, it goes dormant if it can,
@@ -73,6 +73,11 @@ ROOT_HALF = 1.0         # root area that gets half of what the silt there offers
 FEEDS_SOIL = 0.01       # fertility a tile gains per unit of energy that rots there
 USES_SOIL = 0.003       # fertility a tile loses per unit of energy grown there. Less than comes back,
                         # since most of what a plant catches is burned to stay alive
+TRAP_ENERGY = 0.2       # share of the usual energy that a rooted plant gets from its meals. Like a sundew,
+TRAP_WASTE = 0.3        # and leaves with a mouth among them waste this much of the light that it costs them, even alone
+TRAP_FEEDS = 0.5        # it eats mostly for what its soil lacks: this share of a meal is fertilizer to it
+FED_USED = 0.6          # fertilizer that it takes to grow one unit of energy
+FED_HALF = 0.05         # how much of it, in multiples of its full build cost, makes up for half of what the soil lacks
 SOAK = 0.2              # share of the broth around it a creature soaks up per tick, for a body of mass 1
 LEAK = 0.05             # share of what plants grow in water that leaks out as broth
 CRUMBS = 0.5            # share of what rots or is wasted in water that turns to broth
@@ -99,7 +104,8 @@ FOUNDERS = (
     (HUNTER, 8, False),
 )
 ORIGINS = ((SOAKER + metabolism(), 150, False),)     # ordinary in every way, but free to change
-FIND_LIGHT = 1 / 1600   # chance per birth of the first leaf, while nothing in an origins world lives on light.
+FIND_LIGHT = 1 / 1600   # chance per birth of the first leaf, while nothing in an origins world lives on light. That is
+                        # in a medium world: small ones have fewer births, so each has a better chance.
                         # Plain mutation gets there too, but can take 40,000 ticks. Once the light is
                         # taken there are no more such gifts, so eaters are left to be eaters
 NIGHT_SIGHT = 0.35      # how far eyes see at midnight, compared with noon
@@ -107,6 +113,15 @@ LAND_LIGHT = 1.5        # how much brighter origins land is than its water, whic
                         # the top. Plants there still have to find water
 ORIGINS_LIGHT = 0.4     # its light, compared with LIGHT. Specks need so little that in full light
                         # they fill the world, crowding costs nothing and eating gains nothing
+
+
+def _bounce(at, length):
+    """A place along a line with a wall at each end, for something that went to `at`."""
+    if at < 0:
+        at = -at
+    elif at >= length:
+        at = 2 * length - at
+    return min(max(at, 0.0), length - 1e-6)
 
 
 class World:
@@ -126,10 +141,11 @@ class World:
         self.settings = settings
         self.prepare()
         if founders is None:
-            founders = ORIGINS if origins else FOUNDERS
+            area = settings.width * settings.height / (SIZES['medium'][0] * SIZES['medium'][1])
+            founders = [(dna, max(1, round(count * area)), varied) for dna, count, varied in (ORIGINS if origins else FOUNDERS)]
         self.rng = random.Random(seed)
-        self.terrain = (
-            Terrain(self.rng, plain, settings.water, settings.tide, settings.vents) if origins else Terrain(self.rng, plain))
+        land = (settings.water, settings.tide, settings.vents) if origins else ()
+        self.terrain = Terrain(self.rng, plain, *land, width=settings.width, height=settings.height, wraps=settings.wrap)
         self.tick = 0
         self.births = self.paired = 0   # how many there have been, and how many of them had two parents
         self.turn()
@@ -158,7 +174,7 @@ class World:
         rng = self.rng
         creature = Creature(list(dna), facing=rng.uniform(0, 360))
         for _ in range(60):
-            creature.x, creature.y = rng.uniform(0, WIDTH), rng.uniform(0, HEIGHT)
+            creature.x, creature.y = rng.uniform(0, self.width), rng.uniform(0, self.height)
             if self._suits(creature):
                 break
         creature.line = Line(creature.id, parent_line, self.tick, 'arrivals from the breeder')
@@ -220,6 +236,13 @@ class World:
     def prepare(self):
         """Set what follows from the settings alone, for a new world or a loaded one."""
         self.origins = self.settings.start == 'origins'
+        self.width, self.height, self.wraps = self.settings.width, self.settings.height, self.settings.wrap
+        self.most = round(MAX_POPULATION * self.width * self.height / (SIZES['medium'][0] * SIZES['medium'][1]))
+        # Distances and grid squares are worked out the short way round. With walls, they are worked out
+        # as if the world were part of one so big that the other way is never the short one.
+        room = 1 if self.wraps else 4
+        self.columns, self.rows = self.width * room // CELL, self.height * room // CELL
+        self.spans = self.width * room, self.height * room, self.width * room / 2, self.height * room / 2
         self.usual_light = LIGHT * self.settings.light * (ORIGINS_LIGHT if self.origins else 1)
 
     def turn(self):
@@ -277,7 +300,7 @@ class World:
                     self._twitch(c)
             if self.origins and c.vitals['bite'] and not c.dormant and not c.nerves.bites and c.age % SIP_EVERY == 0:
                 self._sip(c, grid)
-            room = len(self.creatures) + len(newborns) < MAX_POPULATION
+            room = len(self.creatures) + len(newborns) < self.most
             if room and self._fertile(c) and c.energy > c.build_cost * c.breed_at:
                 child = self._breed(c, grid)
                 if child:
@@ -320,7 +343,8 @@ class World:
             self.lit = self.lit or bool(leafy)
             # Whoever is there first gets the best light, so seeds that sprout in a crowd struggle,
             # and so does whoever stands under a tree.
-            claims = [leaves * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED)
+            # Mouths cost their owners some of their share, which goes to their neighbors, so there is no more light in all.
+            claims = [leaves * c.vitals['leaf_focus'] * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED)
                       * (1 + TALL * c.vitals['height'] if self._anchored(c) else 1) for c, leaves in zip(leafy, working)]
             litter = sum(r.vitals['mass'] * r.left for r in residents if r.role == 'remains')
             caught = self.light * area / (area + LEAF_HALF + litter * SMOTHER) / (sum(claims) or 1)
@@ -328,18 +352,25 @@ class World:
                 tile = ground.tile(c.x, c.y)
                 depth = ground.depth[tile]
                 share = caught * claim
-                growth = self._drink(c, depth, ground.moisture[tile]) * (0.3 + 1.1 * self._richness(c, tile, depth))
+                drunk = self._drink(c, depth, ground.moisture[tile])
+                if not c.water and not c.vitals['roots']:
+                    # Nothing holds it up or feeds it water here. With roots it would only stop growing until the rain.
+                    c.health -= PARCH * c.vitals['health'] * c.activity
+                growth = drunk * (0.3 + 1.1 * self._richness(c, tile, depth))
                 share *= c.above if c.held else 1       # a plant eaten down has few leaves left
                 bright = 1 - DEEP_SHADE * depth if depth or not self.origins else LAND_LIGHT
-                grown = share * growth * bright
+                grown = share * growth * bright * (1 - TRAP_WASTE * (1 - c.vitals['leaf_focus']))
                 leaked = grown * LEAK if depth and self.origins else 0.0
                 ground.stir(tile, leaked)
                 c.gain(grown - leaked, 'light')
                 ground.enrich(tile, -grown * USES_SOIL)
+                c.fed = max(0.0, c.fed - grown * FED_USED)
 
     def _richness(self, c, tile, depth):
-        """The fertility a plant can get at. In the shallows, roots also reach the silt below."""
+        """The fertility a plant can get at. In the shallows, roots also reach the silt below, and prey makes up for poor soil."""
         fertility, roots = self.terrain.fertility[tile], c.vitals['roots']
+        if c.fed:
+            fertility += (1 - fertility) * c.fed / (c.fed + FED_HALF * c.adult_cost)
         if not depth or not roots or depth >= ROOT_REACH:
             return fertility
         return fertility + (1 - fertility) * roots / (roots + ROOT_HALF) * (1 - depth / ROOT_REACH)
@@ -458,11 +489,22 @@ class World:
     def _eat(self, c, target, strength=1.0):
         """Bite, keep what it can digest, and leave the rest as droppings."""
         kept = c.digestion(target)
+        if self._waits(c):
+            strength *= c.grip_on(target)
         source = 'plants' if target.lives_on_light else 'remains' if target.role == 'remains' else 'animals'
         taken = c.bite(target, strength * c.willing(target))     # bitter food is let go sooner
+        if c.vitals['light'] and self._anchored(c):
+            kept *= TRAP_ENERGY
+            c.fed = min(c.adult_cost, c.fed + taken * TRAP_FEEDS)
+            self._waste(c, taken * (1 - kept - TRAP_FEEDS))
+        else:
+            self._waste(c, taken * (1 - kept))
         c.gain(taken * kept, source)
         c.water = min(c.vitals['tank'], c.water + taken * FOOD_WATER)
-        self._waste(c, taken * (1 - kept))
+
+    def _waits(self, c):
+        """Whether it lives by waiting for prey to touch it, instead of chasing any."""
+        return bool(c.vitals['light']) or self._anchored(c)
 
     def _waste(self, c, energy):
         """Let food that nothing kept feed the ground, and the broth if this is water."""
@@ -500,9 +542,18 @@ class World:
             if not self._carry(remains, math.radians(remains.facing), DRIFT / (1 + remains.vitals['mass'] / DRIFT_MASS)):
                 remains.facing = (remains.facing + 180) % 360
 
+    def _place(self, x, y):
+        """Where something ends up that went to (x, y): across the edge, or bounced off the wall."""
+        if self.wraps:
+            return x % self.width, y % self.height
+        return _bounce(x, self.width), _bounce(y, self.height)
+
     def _carry(self, c, heading, distance):
-        """Move something along in the water. Returns False, leaving it be, if the shore is in the way."""
-        x, y = (c.x + math.cos(heading) * distance) % WIDTH, (c.y + math.sin(heading) * distance) % HEIGHT
+        """Move something along in the water. Returns False, leaving it be, if the shore or a wall is in the way."""
+        to_x, to_y = c.x + math.cos(heading) * distance, c.y + math.sin(heading) * distance
+        x, y = self._place(to_x, to_y)
+        if not self.wraps and (x != to_x or y != to_y):
+            return False
         if not self.terrain.depth[self.terrain.tile(x, y)]:
             return False
         c.x, c.y = x, y
@@ -521,24 +572,26 @@ class World:
     def _sip(self, c, grid):
         """Feed on whatever is touching a mouth that no nerves control. It can't tell family."""
         reach = c.radius + 15
-        columns, rows = WIDTH // CELL, HEIGHT // CELL
-        best, richest = None, 0.0
+        columns, rows = self.columns, self.rows
+        best, richest, waits = None, 0.0, self._waits(c)
         for gx in range(int((c.x - reach) // CELL), int((c.x + reach) // CELL) + 1):
             for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
                     if other is not c and other.alive and self._touching(c, other):
                         worth = c.digestion(other) * c.hold(other) * c.willing(other)
+                        if waits:
+                            worth *= c.grip_on(other)
                         if worth > richest:
                             best, richest = other, worth
         c.clinging = best is not None
         if best:
             self._eat(c, best, ABSORB * SIP_EVERY)
 
-    @staticmethod
-    def _offset(c, other):
+    def _offset(self, c, other):
         """(distance, direction in degrees) from one creature to another, the short way round."""
-        dx = (other.x - c.x + WIDTH / 2) % WIDTH - WIDTH / 2
-        dy = (other.y - c.y + HEIGHT / 2) % HEIGHT - HEIGHT / 2
+        span_x, span_y, half_x, half_y = self.spans
+        dx = (other.x - c.x + half_x) % span_x - half_x
+        dy = (other.y - c.y + half_y) % span_y - half_y
         return math.hypot(dx, dy), math.degrees(math.atan2(dy, dx))
 
     def _touching(self, c, other):
@@ -603,8 +656,12 @@ class World:
         c.pace = distance
         if distance > 0.05:
             c.last_moved = c.age
-        c.x %= WIDTH    # the edges wrap around
-        c.y %= HEIGHT
+        x, y = self._place(c.x, c.y)
+        if not self.wraps and (x != c.x or y != c.y):      # it turns away from the wall
+            ahead = math.radians(c.facing)
+            across, along = math.cos(ahead), math.sin(ahead)
+            c.facing = math.degrees(math.atan2(along if y == c.y else -along, across if x == c.x else -across)) % 360
+        c.x, c.y = x, y
 
     def _sense(self, c, grid, depth):
         """Return (senses for its nerves, tastiest touched stranger or None, touched family or None)."""
@@ -623,13 +680,14 @@ class World:
 
         # The margin covers neighbours with big bodies, or that moved since the grid was made.
         reach = widest + 15
-        columns, rows = WIDTH // CELL, HEIGHT // CELL
+        span_x, span_y, half_x, half_y = self.spans
+        columns, rows = self.columns, self.rows
         for gx in range(int((c.x - reach) // CELL), int((c.x + reach) // CELL) + 1):
             for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
                     # This loop is most of the simulation's work, so cheap tests come first.
-                    dx = (other.x - c.x + WIDTH / 2) % WIDTH - WIDTH / 2
-                    dy = (other.y - c.y + HEIGHT / 2) % HEIGHT - HEIGHT / 2
+                    dx = (other.x - c.x + half_x) % span_x - half_x
+                    dy = (other.y - c.y + half_y) % span_y - half_y
                     gap = dx * dx + dy * dy
                     contact = c.radius + other.radius + REACH
                     if (gap > widest * widest and gap > contact * contact) or other is c or not other.alive:
@@ -711,7 +769,7 @@ class World:
         Stripes only confuse when there are others beside them, moving too.
         """
         crowd = 0
-        columns, rows = WIDTH // CELL, HEIGHT // CELL
+        columns, rows = self.columns, self.rows
         for gx in range(int((target.x - DAZZLE_RANGE) // CELL), int((target.x + DAZZLE_RANGE) // CELL) + 1):
             for gy in range(int((target.y - DAZZLE_RANGE) // CELL), int((target.y + DAZZLE_RANGE) // CELL) + 1):
                 crowd += sum(other.dazzles and other.moving and other is not target and other is not c
@@ -721,13 +779,14 @@ class World:
 
     def _crowded(self, x, y, gap, grid):
         """Whether anything living on light is within `gap` of here."""
-        columns, rows = WIDTH // CELL, HEIGHT // CELL
+        span_x, span_y, half_x, half_y = self.spans
+        columns, rows = self.columns, self.rows
         for gx in range(int((x - gap) // CELL), int((x + gap) // CELL) + 1):
             for gy in range(int((y - gap) // CELL), int((y + gap) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
                     if other.alive and other.lives_on_light:
-                        dx = (other.x - x + WIDTH / 2) % WIDTH - WIDTH / 2
-                        dy = (other.y - y + HEIGHT / 2) % HEIGHT - HEIGHT / 2
+                        dx = (other.x - x + half_x) % span_x - half_x
+                        dy = (other.y - y + half_y) % span_y - half_y
                         if dx * dx + dy * dy < gap * gap:
                             return True
         return False
@@ -739,7 +798,7 @@ class World:
     def _find_mate(self, c, grid):
         """The one nearby whose body is most like its own, out of those that could afford half a child, or None."""
         price = c.metabolism['birth_size'] * (1 + c.metabolism['child_energy']) / 2     # near enough, before it is conceived
-        columns, rows = WIDTH // CELL, HEIGHT // CELL
+        columns, rows = self.columns, self.rows
         near = []
         for gx in range(int((c.x - MATE_RANGE) // CELL), int((c.x + MATE_RANGE) // CELL) + 1):
             for gy in range(int((c.y - MATE_RANGE) // CELL), int((c.y + MATE_RANGE) // CELL) + 1):
@@ -762,9 +821,9 @@ class World:
         rooted = parent.lives_on_light
         throw = parent.seed_range if rooted else SCATTER
         angle, distance = rng.uniform(0, math.tau), rng.uniform(parent.radius, throw)
-        x = (parent.x + math.cos(angle) * distance) % WIDTH
-        y = (parent.y + math.sin(angle) * distance) % HEIGHT
-        if rooted and self._crowded(x, y, parent.spacing, grid):
+        x, y = self._place(parent.x + math.cos(angle) * distance, parent.y + math.sin(angle) * distance)
+        if rooted and (self._crowded(x, y, parent.spacing, grid)
+                       or not self.terrain.seed_can_reach(self.terrain.tile(parent.x, parent.y), self.terrain.tile(x, y))):
             return None
         mate = self._find_mate(parent, grid)
         if mate and rng.random() < chance(likeness(parent.dna, mate.dna)):
@@ -779,16 +838,20 @@ class World:
         dna = mix(parent.dna, mate.dna, rng) if mate else parent.dna
         dna = inherit(dna, rng, MUTATION_RATE * self.settings.mutation)
         # A leafy child costs more than a bare parent usually has, so the lucky one saves up for it.
-        parent.first_leaf = self.origins and not self.lit and (parent.first_leaf or rng.random() < FIND_LIGHT)
+        parent.first_leaf = self.origins and not self.lit and (parent.first_leaf or rng.random() < FIND_LIGHT / self.terrain.area)
         if parent.first_leaf:
             dna = dna[:GENE_SIZE] + FIRST_LEAF + dna[GENE_SIZE:]
         parents = (parent, mate) if mate else (parent,)
         child = Creature(dna, x, y, rng.uniform(0, 360), generation=max(p.generation for p in parents) + 1, newborn=True)
         child.energy = child.build_cost * parent.vitals['child_energy']
         price = child.build_cost + child.energy
+        if child.vitals['light'] and not self.terrain.depth[self.terrain.tile(x, y)]:
+            # A seed on dry land has only the water its parent could give it, so a line without roots soon dries out.
+            child.water *= parent.water / parent.vitals['tank']
         if parent.lives_on_light:
             price *= 1 + SEED_COST * throw / SCATTER
-        share = price / 2 if mate else price * LONE_COST
+        # A speck simply divides, which takes no more than two parents would.
+        share = price / 2 if mate else price * (1 + (LONE_COST - 1) * (1 - parent.tiny))
         if any(p.energy <= share + (p.build_cost * MATE_RESERVE if mate else 0) for p in parents):
             return None  # too big for them to afford
         for p in parents:
@@ -824,8 +887,17 @@ def main():
     parser.add_argument('--save', action='store_true', help='keep the world, and its run in the museum, when it ends or you press Ctrl+C')
     for name, (least, most, _, _, about) in RANGES.items():
         parser.add_argument(f'--{name}', type=float, metavar='N', help=f'{about} From {least} to {most}'.replace('%', '%%'))
+    parser.add_argument('--size', metavar='SIZE', help=f"{', '.join(SIZES)}, or a width and height such as 1200x800, "
+                        f'each from {LENGTHS[0]} to {LENGTHS[1]} in steps of {LENGTHS[2]}')
+    parser.add_argument('--no-wrap', action='store_true', help='put walls at the edges, instead of joining them up')
     args = parser.parse_args()
     chosen = {name: getattr(args, name) for name in RANGES if getattr(args, name) is not None}
+    if args.size:
+        chosen['width'], chosen['height'] = SIZES.get(args.size) or (*args.size.lower().split('x'), '', '')[:2]
+        if '' in (chosen['width'], chosen['height']):
+            parser.error(f"--size has to be {', '.join(SIZES)}, or a width and height such as 1200x800")
+    if args.no_wrap:
+        chosen['wrap'] = False
     try:
         if args.load:
             if chosen or args.classic or args.seed is not None:

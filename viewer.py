@@ -35,8 +35,8 @@ from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, looks, svg
 from genome import mutability, random_dna, split
 from metabolism import TRAITS as METABOLIC
-from settings import Settings, form
-from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH, YEAR_EVERY
+from settings import LENGTHS, SIZES, Settings, form
+from terrain import MOST_BROTH, YEAR_EVERY
 from world import World
 
 LITTER = 15
@@ -310,7 +310,7 @@ class Simulation:
         """What the page needs to set up a new world or open a saved one."""
         with self.lock:
             run, settings = self.run, self.world.settings.as_dict()
-        return {'form': form(), 'now': settings, 'saved': [s for s in saves.summaries() if s['name'] != run]}
+        return {'form': form(), 'sizes': SIZES, 'lengths': LENGTHS, 'now': settings, 'saved': [s for s in saves.summaries() if s['name'] != run]}
 
     def tree(self, run, view=''):
         """One run's fossil tree, with the list of runs to choose from. `view` can be 'species'."""
@@ -381,7 +381,7 @@ class Simulation:
         with self.lock:
             t = self.world.terrain
             return {'ground': self.epoch, 'water': t.water, 'heights': [round(v, 3) for v in t.height],
-                    'width': WIDTH, 'height': HEIGHT, 'columns': COLUMNS, 'rows': ROWS,
+                    'width': t.wide, 'height': t.high, 'columns': t.columns, 'rows': t.rows, 'wraps': t.wraps,
                     'rock': [int(v) for v in t.rock],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
 
@@ -452,6 +452,8 @@ class Simulation:
             earned = sum(c.eaten.values())
             if earned:
                 facts.append(('Lives on', ', '.join(f'{100 * v / earned:.0f}% {k}' for k, v in c.eaten.items() if v)))
+            if c.fed > 0.01:
+                facts.append(('Fertilizer from prey', f'{c.fed:.1f}'))
             if c.lives_on_light:
                 facts += [('Water', f'{100 * c.water / c.vitals["tank"]:.0f}%'),
                           ('Space its seeds need', f'{c.spacing:.0f}'), ('Seeds fly up to', f'{c.seed_range:.0f}')]
