@@ -17,8 +17,8 @@ Every world is different, and some never get far.
 You need [uv](https://docs.astral.sh/uv/) and a browser. There is nothing else to install: uv fetches the right
 Python the first time.
 
-    git clone https://github.com/eric-oaktree/aornos-soup-kitchen.git
-    cd aornos-soup-kitchen
+    git clone https://github.com/eric-oaktree/aornos-soup.git
+    cd aornos-soup
     uv run viewer.py
 
 This opens http://127.0.0.1:8017/world. Set **Speed** to 30× and give it a few minutes, because the beginning is slow.
