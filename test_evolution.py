@@ -46,6 +46,18 @@ class EvolutionTest(unittest.TestCase):
         self.assertGreater(changes(0.5), changes(0.0))
         self.assertEqual(mutability(gene()), 1)
 
+    def test_most_children_keep_their_parents_wiring_but_weights_still_vary(self):
+        rng = random.Random(4)
+        def wiring(brain):
+            return sorted((source, target) for source, target, _ in brain.wires)
+        parent = Brain(ANCESTOR)
+        children = [Brain(mutate(ANCESTOR, rng, 0.3)) for _ in range(600)]
+        rewired = sum(wiring(c) != wiring(parent) for c in children)
+        tuned = sum(wiring(c) == wiring(parent) and c.wires != parent.wires for c in children)
+        self.assertLess(rewired, 90)
+        self.assertGreater(rewired, 10)     # new wiring must still turn up
+        self.assertGreater(tuned, 90)
+
     def test_part_grows_on_every_copy_of_its_host(self):
         trunk = gene(repeat=0)
         legs = gene(kind=0.25, attach=0, angle=0.75, mirror=0.9, repeat=0.7)   # 3 pairs

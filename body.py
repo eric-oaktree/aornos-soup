@@ -9,7 +9,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 
-from genome import FIELDS, split
+from genome import FIELDS, NERVE_BELOW, is_nerve, split
 
 KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna', 'fin', 'claw', 'gill', 'root')
 STRUCTURAL = ('trunk', 'limb')  # the kinds other parts can grow from
@@ -17,7 +17,6 @@ MAX_PARTS = 120
 # Which part a gene's 'kind' value makes: the first whose limit is above the value.
 # Neighbours turn into each other by small mutations, so legs can become fins, and
 # roots leaves.
-NERVE_BELOW = 1 / 12    # wiring for the brain, not a body part
 KIND_LIMITS = (
     (1 / 6, 'trunk'), (0.285, 'limb'), (1 / 3, 'fin'), (0.38, 'claw'), (0.5, 'spike'),
     (0.62, 'mouth'), (2 / 3, 'gill'), (0.78, 'eye'), (5 / 6, 'antenna'),
@@ -79,10 +78,6 @@ class Part:
 
 def _scale(value, low, high):
     return low + value * (high - low)
-
-
-def is_nerve(gene_values):
-    return gene_values[0] < NERVE_BELOW
 
 
 def _kind(value):

@@ -27,6 +27,16 @@ STRUCTURAL_RATES = {
     'insert': 0.05,
 }
 
+# Genes whose 'kind' is below this build the brain instead of the body.
+NERVE_BELOW = 1 / 12
+# In a nerve gene these values say what is plugged into what. Any nudge there replugs a
+# wire at random instead of adjusting it, so they change less often than the rest, as do
+# whole nerve genes. Without this almost half of all children are born with a miswired
+# brain, and brains decay faster than selection can repair them.
+WIRING = {FIELDS.index('kind'), FIELDS.index('attach'), FIELDS.index('position')}
+WIRING_RATE = 0.1
+NERVE_RUN_RATE = 0.3
+
 _BELOW_ONE = 1 - 1e-9
 
 
@@ -61,6 +71,10 @@ def mutability(dna):
     return 4 ** (2 * dna[FIELDS.index('attach')] - 1) if len(dna) >= GENE_SIZE else 1.0
 
 
+def is_nerve(gene_values):
+    return gene_values[0] < NERVE_BELOW
+
+
 def _nudge(value, slot, rng):
     value += rng.gauss(0, POINT_SIZE)
     if slot in WRAPPING:
@@ -79,6 +93,11 @@ def _pick_run(genes, rng):
     return start, start + size
 
 
+def _spared(genes, start, end, rng):
+    """Whether a run is left alone for holding brain genes. The first gene is never one."""
+    return any(is_nerve(g) for g in genes[max(start, 1):end]) and rng.random() >= NERVE_RUN_RATE
+
+
 def mutate(dna, rng=random, rate=1.0):
     """Return a mutated copy; `rate` scales every chance. The parent's DNA is not changed."""
     genes = split(dna)
@@ -86,10 +105,12 @@ def mutate(dna, rng=random, rate=1.0):
 
     if genes and rng.random() < STRUCTURAL_RATES['duplicate'] * rate:
         start, end = _pick_run(genes, rng)
-        genes[end:end] = [list(g) for g in genes[start:end]]
+        if not _spared(genes, start, end, rng):
+            genes[end:end] = [list(g) for g in genes[start:end]]
     if len(genes) > 1 and rng.random() < STRUCTURAL_RATES['delete'] * rate:
         start, end = _pick_run(genes, rng)
-        del genes[start:end]
+        if not _spared(genes, start, end, rng):
+            del genes[start:end]
         genes = genes or split(dna)[:1]  # never delete everything
     if len(genes) > 1 and rng.random() < STRUCTURAL_RATES['move'] * rate:
         moved = genes.pop(rng.randrange(len(genes)))
@@ -98,9 +119,10 @@ def mutate(dna, rng=random, rate=1.0):
         genes.insert(rng.randrange(len(genes) + 1), random_dna(rng, 1))
     del genes[MAX_GENES:]
 
-    for g in genes:
+    for i, g in enumerate(genes):
+        nerve = i > 0 and is_nerve(g)
         for slot in range(GENE_SIZE):
-            roll = rng.random() / rate
+            roll = rng.random() / (rate * WIRING_RATE if nerve and slot in WIRING else rate)
             if roll < RESET_RATE:
                 g[slot] = rng.random()
             elif roll < RESET_RATE + POINT_RATE:
