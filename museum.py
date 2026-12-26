@@ -64,6 +64,8 @@ def name(creature):
         suffix = 'monas'
     elif creature.role == 'plant':
         suffix = 'phyton' if v['roots'] else 'phycus'
+    elif creature.role == 'soaker':
+        suffix = 'bacter'
     elif creature.role == 'scavenger':
         suffix = 'saprus'
     elif creature.role == 'hunter':

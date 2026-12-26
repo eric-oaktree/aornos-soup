@@ -16,9 +16,9 @@ from collections import defaultdict
 import museum
 from body import body_plan
 from chronicle import EVERY
-from creatures import (ABSORB, ANCESTOR, FISH, GERM, HUNTER, MOVE_COST, PLANT, SCATTER, WATER_PLANT, WAYS,
+from creatures import (ABSORB, ANCESTOR, FIRST_LEAF, FISH, HUNTER, MOVE_COST, PLANT, SCATTER, SOAKER, WATER_PLANT, WAYS,
                        Creature, Remains)
-from genome import FIELDS
+from genome import FIELDS, GENE_SIZE
 from museum import Line, Museum
 from nerves import inherit
 from terrain import HEIGHT, WEATHER_EVERY, WIDTH, Terrain
@@ -61,6 +61,9 @@ ROOT_HALF = 1.0         # root area that gets half of what the silt there offers
 FEEDS_SOIL = 0.01       # fertility a tile gains per unit of energy that rots there
 USES_SOIL = 0.003       # fertility a tile loses per unit of energy grown there. Less than comes back,
                         # since most of what a plant catches is burned to stay alive
+SOAK = 0.2              # share of the broth around it a creature soaks up per tick, for a body of mass 1
+LEAK = 0.05             # share of what plants grow in water that leaks out as broth
+CRUMBS = 0.5            # share of what rots or is wasted in water that turns to broth
 ROT = 1 / 10000         # share of a dead body that rots away per tick with nothing to eat it
 HEAP_EVERY = 10         # ticks between piling up remains that lie on the same tile
 SMOTHER = 0.3           # light that remains block, as leaf area per unit of mass
@@ -80,7 +83,11 @@ FOUNDERS = (
     (FISH, 50, True),
     (HUNTER, 8, False),
 )
-ORIGINS = ((GERM, 150, False),)
+ORIGINS = ((SOAKER, 150, False),)
+FIND_LIGHT = 1 / 1600   # chance per birth of the first leaf, while nothing in an origins world lives on light.
+                        # Plain mutation gets there too, but can take 40,000 ticks. Once the light is
+                        # taken there are no more such gifts, so eaters are left to be eaters
+ORIGINS_VENTS = 8       # places broth wells up
 ORIGINS_WATER = 0.8     # share of the origins world under water
 ORIGINS_TIDE = 0.04     # how much more or less of it is under water at high and low tide
 LAND_LIGHT = 1.5        # how much brighter origins land is than its water, which dims light even near
@@ -91,22 +98,25 @@ ORIGINS_LIGHT = 0.4     # its light, compared with LIGHT. Specks need so little 
 
 class World:
     def __init__(self, seed=None, founders=None, plain=False, origins=True):
-        """`origins` starts from GERM alone, and has what the first steps toward animals need:
-        water moves things about, tides bare the shore, land is bright, mouths feed
-        without nerves to work them, and nobody wanders in.
+        """`origins` starts from SOAKER alone, which lives on food dissolved in the water, until
+        one of its descendants finds how to live on light. It has what the first steps toward
+        animals need: water moves things about, tides bare the shore, land is bright, and
+        mouths feed without nerves to work them.
         Without it a world starts with ready-made plants and animals, which is handy for tests.
         """
         self.origins = origins
         if founders is None:
             founders = ORIGINS if origins else FOUNDERS
         self.rng = random.Random(seed)
-        self.terrain = Terrain(self.rng, plain, ORIGINS_WATER, ORIGINS_TIDE) if origins else Terrain(self.rng, plain)
+        self.terrain = Terrain(self.rng, plain, ORIGINS_WATER, ORIGINS_TIDE, ORIGINS_VENTS) if origins else Terrain(self.rng, plain)
         self.light = LIGHT * ORIGINS_LIGHT if origins else LIGHT
         self.tick = 0
         self.creatures = []
         self.remains = []
         self.museum = Museum(random.Random(seed))   # its own dice, so fossils don't change history
         self.niches = {}    # (role, lives in water) -> (DNA, line) of the latest to raise two children
+        self.lit = False    # whether anything alive has leaves
+        self.light_found = None     # the tick when something first did, if nothing did at the start
         self.arrivals = []  # [tick, role, lives in water] for each group of wanderers
         self.history = []   # [tick, how many live each of WAYS, all in water]
         for dna, count, varied in founders:
@@ -156,10 +166,17 @@ class World:
         depth, rock = self.terrain.depth[tile], self.terrain.rock[tile]
         if c.is_plant:
             return bool(depth) != bool(c.vitals['roots']) and not rock
+        if c.role == 'soaker' and self.origins and self.terrain.broth[tile] < 1:
+            return False
         return c.breath(depth) > 0.95 and c.top_speed(depth, rock) > 0.6 * max(c.vitals['speed'], c.vitals['swim'])
 
     def _welcome(self, creature):
         creature.flow = creature.facing
+        creature.leafy_line |= creature.vitals['light'] > 0
+        if creature.leafy_line and not self.lit:
+            self.lit = True
+            if self.tick and self.light_found is None:
+                self.light_found = self.tick
         creature.lifespan = creature.longevity * self.rng.uniform(0.6, 1.4)
         creature.next_breeding = self.rng.randint(1, BREED_WAIT) + int(creature.longevity * MATURE)
         self.creatures.append(creature)
@@ -184,7 +201,7 @@ class World:
         for c in self.creatures:
             grid[int(c.x // CELL), int(c.y // CELL)].append(c)
         for r in self.remains:
-            self.terrain.enrich(self.terrain.tile(r.x, r.y), r.rot(ROT) * FEEDS_SOIL)
+            self._waste(r, r.rot(ROT))
             if self.origins:
                 self._float(r)
             grid[int(r.x // CELL), int(r.y // CELL)].append(r)
@@ -208,6 +225,7 @@ class World:
             self._heal(c)
             if self.origins:
                 self._drift(c)
+                self._soak(c)
             if c.can_act:
                 if not c.simple:
                     self._act(c, grid)
@@ -247,9 +265,11 @@ class World:
         How much of its share a plant can use depends on the soil and its water.
         """
         ground = self.terrain
+        self.lit = False
         for residents in grid.values():
             leafy = [c for c in residents if c.vitals['light']]
             area = sum(c.vitals['light'] for c in leafy)
+            self.lit = self.lit or bool(leafy)
             # Whoever is there first gets the best light, so seeds that sprout in a crowd struggle,
             # and so does whoever stands under a tree.
             claims = [c.vitals['light'] * min(1.0, SEEDLING + (1 - SEEDLING) * c.age / ESTABLISHED)
@@ -264,7 +284,9 @@ class World:
                 share *= c.above if c.held else 1       # a plant eaten down has few leaves left
                 bright = 1 - DEEP_SHADE * depth if depth or not self.origins else LAND_LIGHT
                 grown = share * growth * bright
-                c.gain(grown, 'light')
+                leaked = grown * LEAK if depth and self.origins else 0.0
+                ground.stir(tile, leaked)
+                c.gain(grown - leaked, 'light')
                 ground.enrich(tile, -grown * USES_SOIL)
 
     def _richness(self, c, tile, depth):
@@ -364,7 +386,22 @@ class World:
         taken = c.bite(target, strength)
         c.gain(taken * kept, source)
         c.water = min(c.vitals['tank'], c.water + taken * FOOD_WATER)
-        self.terrain.enrich(self.terrain.tile(c.x, c.y), taken * (1 - kept) * FEEDS_SOIL)
+        self._waste(c, taken * (1 - kept))
+
+    def _waste(self, c, energy):
+        """Let food that nothing kept feed the ground, and the broth if this is water."""
+        tile = self.terrain.tile(c.x, c.y)
+        self.terrain.enrich(tile, energy * FEEDS_SOIL)
+        if self.origins:
+            self.terrain.stir(tile, energy * CRUMBS)
+
+    def _soak(self, c):
+        """Take in broth through the skin."""
+        broth, tile = self.terrain.broth, self.terrain.tile(c.x, c.y)
+        if broth[tile] and self.terrain.depth[tile]:
+            taken = broth[tile] * min(0.5, SOAK * c.vitals['soak'])
+            broth[tile] -= taken
+            c.gain(taken, 'broth')
 
     def _drift(self, c):
         """Let water carry it, the lighter the further. Shores stop it, and so do roots in the bottom.
@@ -594,16 +631,22 @@ class World:
         y = (parent.y + math.sin(angle) * distance) % HEIGHT
         if rooted and self._crowded(x, y, parent.spacing, grid):
             return None
-        child = Creature(inherit(parent.dna, rng, MUTATION_RATE), x, y,
+        dna = inherit(parent.dna, rng, MUTATION_RATE)
+        # A leafy child costs more than a bare parent usually has, so the lucky one saves up for it.
+        parent.first_leaf = self.origins and not self.lit and (parent.first_leaf or rng.random() < FIND_LIGHT)
+        if parent.first_leaf:
+            dna = dna[:GENE_SIZE] + FIRST_LEAF + dna[GENE_SIZE:]
+        child = Creature(dna, x, y,
                          rng.uniform(0, 360), generation=parent.generation + 1)
         child.energy = child.build_cost * CHILD_ENERGY
         price = child.build_cost + child.energy
         if rooted:
             price *= 1 + SEED_COST * throw / SCATTER
-        child.habit = parent.role
+        child.habit, child.leafy_line = parent.role, parent.leafy_line
         if price >= parent.energy:
             return None  # too big for this parent to afford
         parent.energy -= price
+        parent.first_leaf = False
         parent.children += 1
         if parent.children == 2 and parent.role != 'scavenger':
             self.niches[self._niche(parent)] = parent.dna, parent.line
@@ -622,7 +665,7 @@ def main():
     parser.add_argument('--save', action='store_true', help='keep the run in the museum when it ends')
     args = parser.parse_args()
     world = World(args.seed, origins=not args.classic)
-    print(f'{"tick":>7} {"plants":>7} {"mixed":>6} {"grazers":>8} {"hunters":>8} {"scavengers":>11} '
+    print(f'{"tick":>7} {"plants":>7} {"mixed":>6} {"grazers":>8} {"hunters":>8} {"scavengers":>11} {"soakers":>8} '
           f'{"in water":>9} {"body plans":>11} {"max gen":>8}')
     every = max(1, args.ticks // 20)
     for _ in range(args.ticks):
@@ -631,7 +674,7 @@ def main():
             n = world.counts()
             plans = len({body_plan(c.parts) for c in world.creatures})
             oldest = max((c.generation for c in world.creatures), default=0)
-            print(f'{world.tick:7} {n["plant"]:7} {n["mixed"]:6} {n["grazer"]:8} {n["hunter"]:8} {n["scavenger"]:11} '
+            print(f'{world.tick:7} {n["plant"]:7} {n["mixed"]:6} {n["grazer"]:8} {n["hunter"]:8} {n["scavenger"]:11} {n["soaker"]:8} '
                   f'{world.history[-1][-1]:9} {plans:11} {oldest:8}')
     if args.save:
         run = time.strftime('%Y-%m-%d-%H%M%S')

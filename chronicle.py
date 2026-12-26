@@ -25,6 +25,8 @@ ABILITIES = {
     'a meal of living plants': lambda c: c.eaten['plants'] > 0,
     'a meal of living animals': lambda c: c.eaten['animals'] > 0,
     'a meal of remains': lambda c: c.eaten['remains'] > 0,
+    'leaves': lambda c: c.vitals['light'] > 0,
+    'a mouth, in a line that never had leaves': lambda c: not c.leafy_line and c.vitals['bite'] > 0,
     'an eater with no leaves': lambda c: c.vitals['bite'] > 0 and not c.vitals['light'],
     'roots': lambda c: c.vitals['roots'] > 0,
     'a body that can swim': lambda c: c.vitals['swim'] > 0.3,
@@ -48,6 +50,7 @@ FEATS = {
     'most energy from living plants': lambda c: round(c.eaten['plants']),
     'most energy from living animals': lambda c: round(c.eaten['animals']),
     'most energy from remains': lambda c: round(c.eaten['remains']),
+    'most energy from broth': lambda c: round(c.eaten['broth']),
 }
 
 
@@ -104,6 +107,7 @@ class Chronicle:
         return {
             'tick': world.tick, **world.counts(),
             'in water': sum(depth[tile(c.x, c.y)] > 0 for c in living),
+            'never leafy': sum(not c.leafy_line for c in living),
             'mouths': sum(c.vitals['bite'] > 0 for c in living),
             'leafless': sum(c.vitals['bite'] > 0 and not c.vitals['light'] for c in living),
             'swimmers': sum(c.vitals['swim'] > 0.3 for c in living),
@@ -114,6 +118,7 @@ class Chronicle:
             **{f'% from {source}': round(100 * v / total, 1) for source, v in earned.items()},
             'dead mass': round(sum(r.vitals['mass'] * r.left for r in world.remains)),
             'fertility': mean(world.terrain.fertility),
+            'broth': round(sum(world.terrain.broth)),
             'plant spacing': mean(c.spacing for c in plants),
             'seed range': mean(c.seed_range for c in plants),
             'rooted lifespan': round(mean(c.longevity for c in plants if c.vitals['roots'])),
@@ -203,7 +208,9 @@ creatures grow from DNA, and spread only by gathering enough energy to breed. Li
 **If you are asked to summarize it:** pick out the most interesting and most successful creatures, tell the story
 of how they came about, and cite ids and ticks. {'Compare what the fossils suggest with what really happened. ' if truth else ''}
 Say when something is a guess. Names are invented, but endings follow the way of life: -phycus water plant, -phyton rooted
-plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0f}% of its energy by eating), -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger.""",
+plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0f}% of its energy by eating), -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger,
+-bacter broth feeder (soaks up food dissolved in the water, with no need of a mouth). In a world that
+begins from specks, all life descends from cells that lived on broth, until one of them grew the first leaf.""",
            '\n# Part 1: the fossil record', f"""
 What a paleontologist could know. Only a small share of the dead fossilize: wet ground keeps more, animals are
 favored, and the newborn never do. At most 400 are kept, so in a long run many old ones have worn away. {len(fossils)} fossils.

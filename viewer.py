@@ -28,7 +28,7 @@ from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, in
 from creatures import ANCESTOR, SCALE, WAYS, with_instinct
 from drawing import decode, encode, frame, svg
 from genome import mutability, random_dna, split
-from terrain import COLUMNS, HEIGHT, ROWS, WIDTH
+from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH
 from world import World
 
 LITTER = 15
@@ -247,10 +247,13 @@ class Simulation:
                 # One digit per tile, to keep a message sent many times a second small.
                 'moisture': digits(self.world.terrain.moisture),
                 'fertility': digits(self.world.terrain.fertility),
+                'broth': digits(b / MOST_BROTH for b in self.world.terrain.broth),
+                'ways': [title.capitalize() + 's' for title in WAYS.values()],
                 'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
                 'fossils': len(self.world.museum.fossils),
                 'origins': self.world.origins,
                 'arrivals': self.world.arrivals[-3:],
+                'light_found': self.world.light_found,
                 'ground': id(self.world.terrain),
                 'sea': round(self.world.terrain.sea, 3),
             }
@@ -272,6 +275,8 @@ class Simulation:
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
+            if self.world.origins:
+                facts.append(('Ancestors with leaves', 'yes' if c.leafy_line else 'never'))
             earned = sum(c.eaten.values())
             if earned:
                 facts.append(('Lives on', ', '.join(f'{100 * v / earned:.0f}% {k}' for k, v in c.eaten.items() if v)))

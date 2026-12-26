@@ -111,9 +111,8 @@ WATER_PLANT = (
     + gene(kind=0.96, attach=0.1, position=0.2, angle=0.6, length=0.7, width=0.3, mirror=0.8, repeat=0.7, hue=0.42)
 )
 
-# The simplest thing that can live: a speck in the water with two small leaves, a gill so
-# that its children can give up the leaves without drowning, and a flagellum that barely
-# moves it. No mouth or limbs, and only the nerves that everything is born with.
+# A speck in the water that lives on light, with two small leaves, a gill so that its children
+# can give up the leaves without drowning, and a flagellum that barely moves it.
 GERM = (
     gene(length=0.1, width=0.05, repeat=0.1, hue=0.4)
     + gene(kind=0.96, attach=0.1, position=0.2, length=0.3, width=0.3, repeat=0.1, hue=0.42)
@@ -121,8 +120,15 @@ GERM = (
     + gene(kind=0.275, attach=0.1, position=0, angle=0, length=0.3, width=0.3, mirror=0, repeat=0.1, hue=0.4)
 )
 
-ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger'}     # by main source of energy
-WAYS = {'plant': 'plant', 'mixed': 'mixed feeder', 'grazer': 'grazer', 'hunter': 'hunter', 'scavenger': 'scavenger'}
+# The simplest thing that can live, and the ancestor of everything: the same speck with no
+# leaves. It has no mouth or limbs either, and only the nerves that everything is born with.
+# It lives on broth, the food dissolved in the water, which it soaks up through its skin.
+SOAKER = GERM[:9] + GERM[18:]
+FIRST_LEAF = GERM[9:18]     # all it takes to turn one into the other
+
+ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger', 'broth': 'soaker'}   # by main food
+WAYS = {'plant': 'plant', 'mixed': 'mixed feeder', 'grazer': 'grazer', 'hunter': 'hunter', 'scavenger': 'scavenger',
+        'soaker': 'broth feeder'}
 MIXED = 0.1             # share of its energy a creature living on light gets by eating before it is no mere plant
 
 _KIND, _POSITION, _MIRROR = (FIELDS.index(name) for name in ('kind', 'position', 'mirror'))
@@ -153,6 +159,8 @@ class Creature:
         self.children = 0
         self.eaten = dict.fromkeys(ROLES, 0.0)
         self.lost = 0.0         # share of its body that has been eaten and not healed
+        self.leafy_line = False     # whether it or any ancestor had leaves
+        self.first_leaf = False     # whether its next child gets the first leaf, once it can afford one
         self.held = False       # rooted in the ground, so part of it is out of reach
         self.clinging = False   # feeding by reflex, so not drifting
         self.habit = None       # its parent's role
@@ -211,6 +219,8 @@ class Creature:
             return self.habit
         if self.is_plant:
             return 'plant'
+        if not self.vitals['bite']:
+            return 'soaker'
         return 'hunter' if self.vitals['digest_flesh'] > self.vitals['digest_leaf'] else 'grazer'
 
     @property
@@ -230,8 +240,8 @@ class Creature:
 
     @property
     def is_plant(self):
-        """Whether its body is plant matter: mostly leaf, or at least unable to eat anything."""
-        return self.vitals['leafiness'] > 0.5 or not self.vitals['bite']
+        """Whether its body is plant matter: mostly leaf, or at least with leaves and no mouth."""
+        return self.vitals['leafiness'] > 0.5 or bool(self.vitals['light']) and not self.vitals['bite']
 
     @property
     def alive(self):

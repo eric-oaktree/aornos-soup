@@ -268,6 +268,9 @@ def stats(parts):
         'digest_flesh': 0.1 + 0.8 * flesh_eater,
         'armor': area('armor'),
         'light': leaves,
+        # What a body can soak up from water. Food only seeps toward it so fast, which goes by its
+        # width and not its bulk, so this suits the small. The stiff walls of leaves let little in.
+        'soak': mass ** (1 / 3) * (1 - sealed) * (mass / (leaves + mass)) ** 3,
         'leafiness': leaves / (leaves + mass),  # near 1 for plants, 0 for most animals
         'roots': area('root'),
         'buried': (below := sum(p.mass for p in by_kind['root'])) / (below + BURIED_HALF * mass),

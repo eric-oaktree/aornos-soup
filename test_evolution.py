@@ -11,7 +11,7 @@ from unittest import mock
 
 from body import MAX_PARTS, Part, body_plan, color_match, eye_reach, grow, sight_table, stats
 from nerves import FEELS, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
-from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, WATER_PLANT, Creature, Remains, with_instinct
+from creatures import ANCESTOR, FISH, GERM, HUNTER, PLANT, SOAKER, WATER_PLANT, Creature, Remains, with_instinct
 import chronicle
 import museum
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
@@ -332,6 +332,81 @@ class OriginsTest(unittest.TestCase):
             world.step()
         return eater, food
 
+    def test_the_first_cells_live_on_broth_alone(self):
+        cell = Creature(SOAKER)
+        self.assertFalse(cell.vitals['light'] or cell.vitals['bite'] or cell.is_plant)
+        self.assertEqual(cell.role, 'soaker')
+        with mock.patch('world.FIND_LIGHT', 0):
+            world = World(seed=3)
+            self.assertGreater(sum(world.terrain.broth[world.terrain.tile(c.x, c.y)] >= 1
+                                   for c in world.creatures), 140)     # by the vents
+            for _ in range(3000):
+                world.step()
+        self.assertGreater(len(world.creatures), 40)
+        self.assertGreater(world.counts()['soaker'], len(world.creatures) / 2)
+
+    def test_light_is_found_once_and_then_left_to_mutation(self):
+        world = World(seed=3)
+        self.assertFalse(world.lit)
+        parent = world.creatures[0]
+        parent.energy = 1000
+        with mock.patch('world.FIND_LIGHT', 1), mock.patch('world.MUTATION_RATE', 1e-9):
+            child = world._breed(parent, {})
+            self.assertEqual(child.dna, GERM)
+            world.tick = 7
+            world._welcome(child)
+            self.assertTrue(child.leafy_line and not parent.leafy_line)
+            self.assertEqual((world.lit, world.light_found), (True, 7))
+            self.assertEqual(world._breed(parent, {}).dna, SOAKER)
+            child.energy, child.age = 1000, 1000
+            self.assertTrue(world._breed(child, {}).leafy_line)
+        world.creatures.remove(child)
+        world.step()
+        self.assertFalse(world.lit)     # so it can be found again
+
+    def test_a_parent_saves_up_for_the_first_leaf(self):
+        world = World(seed=3)
+        parent = world.creatures[0]
+        parent.energy = parent.build_cost * 1.85     # enough for a bare child but not a leafy one
+        with mock.patch('world.FIND_LIGHT', 1):
+            self.assertIsNone(world._breed(parent, {}))
+        with mock.patch('world.FIND_LIGHT', 0), mock.patch('world.MUTATION_RATE', 1e-9):
+            self.assertIsNone(world._breed(parent, {}))
+            parent.energy = parent.build_cost * 2.5
+            before = parent.energy
+            child = world._breed(parent, {})
+            self.assertEqual(child.dna, GERM)
+            self.assertAlmostEqual(before - parent.energy, child.build_cost + child.energy)
+            parent.energy = before
+            self.assertEqual(world._breed(parent, {}).dna, SOAKER)
+
+    def test_broth_feeds_small_bare_bodies_best(self):
+        def worth(dna):
+            c = Creature(dna)
+            return c.vitals['soak'] / c.upkeep
+        big = gene(length=0.9, width=0.9, repeat=0.1) + SOAKER[GENE_SIZE:]
+        self.assertGreater(worth(SOAKER), 1.5 * worth(big))
+        self.assertGreater(worth(SOAKER), 5 * worth(GERM))
+
+    def test_broth_is_used_up_and_comes_from_plants_and_waste(self):
+        world = World(seed=3, founders=())
+        ground = world.terrain
+        tile = max(range(len(ground.broth)), key=lambda i: ground.depth[i] - ground.broth[i])
+        ground.broth[tile] = 0.0
+        plant = world.add(GERM)
+        plant.x, plant.y = (tile % 56 + 0.5) * 25, (tile // 56 + 0.5) * 25
+        world._shine({0: [plant]})
+        self.assertGreater(ground.broth[tile], 0)
+        cell = world.add(SOAKER)
+        cell.x, cell.y = plant.x, plant.y
+        before = ground.broth[tile]
+        world._soak(cell)
+        self.assertAlmostEqual(before - ground.broth[tile], cell.eaten['broth'])
+        self.assertGreater(cell.eaten['broth'], 0)
+        world._waste(cell, 0.1)
+        self.assertGreater(ground.broth[tile], before)
+        self.assertEqual(sum(World(seed=3, origins=False).terrain.broth), 0)
+
     def test_a_mouth_feeds_by_reflex_but_only_in_origins(self):
         eater, food = self.touching(GERM + self.MOUTH)
         self.assertGreater(eater.eaten['plants'], 0)
@@ -452,8 +527,8 @@ class OriginsTest(unittest.TestCase):
 
     def test_origins_starts_from_specks_alone_and_nobody_wanders_in(self):
         world = World(seed=5)
-        self.assertEqual({tuple(c.dna) for c in world.creatures}, {tuple(GERM)})
-        self.assertEqual(world.counts()['plant'], 150)
+        self.assertEqual({tuple(c.dna) for c in world.creatures}, {tuple(SOAKER)})
+        self.assertEqual(world.counts()['soaker'], 150)
         world.creatures.clear()
         for _ in range(401):
             world.step()
@@ -725,7 +800,7 @@ class TissueTest(unittest.TestCase):
 
 class FertilityTest(unittest.TestCase):
     def test_rotting_feeds_the_ground_and_growing_uses_it(self):
-        world = World(seed=4)
+        world = World(seed=4, founders=((GERM, 150, False),))
         place = next(c for c in world.creatures if world.terrain.depth[world.terrain.tile(c.x, c.y)])
         tile = world.terrain.tile(place.x, place.y)
         world.terrain.fertility[tile] = 0.5
@@ -901,7 +976,8 @@ class HabitatTest(unittest.TestCase):
             plant = Creature(GERM)
             world._shine({(0, 0): [plant]})
             grown.append(plant.eaten['light'])
-        self.assertAlmostEqual(grown[0] / grown[1], 1.5, delta=0.05)
+        # Water plants also leak a little of what they grow.
+        self.assertAlmostEqual(grown[0] / grown[1], 1.5 / 0.95, delta=0.05)
         world.terrain.depth = [0.0] * len(world.terrain.depth)
         world.terrain.moisture = [0.0] * len(world.terrain.depth)
         plant.water, before = 0.0, plant.eaten['light']
