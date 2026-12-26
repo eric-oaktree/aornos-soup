@@ -6,7 +6,7 @@ and no limbs. (The original 2022 version is in old/creatures_2022.py.)
 import itertools
 import math
 
-from body import HUE_BINS, grow, sight_table, stats
+from body import CAMOUFLAGE, DAZZLE, HUE_BINS, grow, marking_of, sight_table, stats
 from nerves import INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
 
@@ -43,9 +43,24 @@ LIFE_REACH = 10         # the longest-lived kinds live this many times longer, a
 REPAIR = 0.4            # how steeply upkeep rises with lifespan: 10 times the life costs 10 ** REPAIR times
 WOOD_LASTS = 0.6        # how much of that rise a body all of wood is spared
 ROOTS_LAST = 0.6        # and how much one that is all underground is
+ANTIDOTE = 2.0          # how much poison each unit of antidote deals with
+TOLERANT_GUT = 0.35     # share of all digestion that the most tolerant gut gives up
+SCENT_LURE = 1.0        # how much stronger a full lure makes a smell
+SCENT_STINK = 2.0       # and a full stink
+SCENT_BLOOD = 3.0       # and being mostly eaten
+FOUL = 2.5              # how fast a stink turns from a find to a warning as the nose gets near
+NOISY_PACE = 1.5        # speed that is one ordinary noise, for a body of NOISY_MASS
+NOISY_MASS = 4.0
+CALL_NOISE, CLICK_NOISE = 1.5, 1.0      # what calling and clicking add
+LOUDEST = 2.5
+VOICE_COST = 0.25       # what each of them costs, as a share of upkeep
 POISON_STRENGTH = 0.1   # damage per unit of poison to whatever bites
 SCALE_ARMOR = 0.3       # protection from scales, compared with armor
 SEED_REACH = 7          # the best seed throwers reach this many times further than typical
+PIGMENT = 0.04          # share that markings add to upkeep
+BLEND = 0.55            # how far off camouflage is noticed, compared with a plain body, while it keeps still
+BLEND_MOVING = 0.85     # and while it moves, which gives it away
+GLARE = 1.25            # and how far off stripes are, moving or not
 KIN_HUE = 0.08          # creatures whose trunks are this close in color look like family
 
 # Starting minds have one hidden neuron, which steers toward whatever they eat. They
@@ -175,6 +190,8 @@ class Creature:
         self.parts = grow(dna)
         self.vitals = stats(self.parts)
         self.sight = sight_table(self.parts)
+        self.marking = marking_of(self.parts[0].marking)
+        self.camouflaged, self.dazzles = self.marking in CAMOUFLAGE, self.marking in DAZZLE
         self.nerves = NervousSystem(dna)
         self.can_act = bool(self.vitals['speed'] or self.vitals['swim'] or self.nerves.grown and self.vitals['bite'])
         # With only innate nerves and no nose, all it can feel is how it is doing.
@@ -185,6 +202,8 @@ class Creature:
         self.last_moved = -MOTION_MEMORY    # its age when it last moved
         self.water = self.vitals['tank']
         self.last_smell = 0.0
+        self.pace = 0.0         # how fast it is moving under its own power, which others can hear
+        self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
         self.choking = 0.0
         self.parent = None      # only kept while young
         self.young = []         # children still young enough to care for
@@ -199,6 +218,8 @@ class Creature:
         mass = self.vitals['mass']
         self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + self.vitals['upkeep'] * UPKEEP_RATE
                        + self.nerves.cost * NERVE_UPKEEP)
+        if self.marking:
+            self.upkeep *= 1 + PIGMENT
         spared = min(1, WOOD_LASTS * self.vitals['woody'] + ROOTS_LAST * self.vitals['buried']) if years > 1 else 0
         self.upkeep *= years ** (REPAIR * (1 - spared))
         self.health = self.last_health = self.vitals['health']
@@ -237,6 +258,36 @@ class Creature:
     @property
     def moving(self):
         return self.age - self.last_moved < MOTION_MEMORY
+
+    @property
+    def loudness(self):
+        """How far off it can be heard, compared with an ordinary noise. Creeping is quiet."""
+        steps = self.pace / NOISY_PACE * (self.vitals['mass'] / NOISY_MASS) ** (1 / 3)
+        return min(LOUDEST, steps + CALL_NOISE * self.calling + CLICK_NOISE * self.clicking)
+
+    def scent(self, near):
+        """(leafy scent, flesh scent) that reaches a nose, for `near` from 0 at its limit to 1 up close.
+
+        A foul smell counts against the rest. It carries far, but only drives off noses that are close.
+        """
+        v = self.vitals
+        strength = v['mass'] * near * (1 - v['masked']) * (1 + SCENT_LURE * v['lure'] + SCENT_STINK * v['stink'])
+        strength *= 1 - FOUL * v['stink'] * near
+        if self.is_plant:
+            return strength, 0.0
+        strength *= 1 + SCENT_BLOOD * min(1.0, self.lost)
+        return strength * v['lure'], strength * (1 - v['lure'])
+
+    def willing(self, other):
+        """How readily it bites something that may taste bitter, 0 to 1. It can't tell poison from bluff."""
+        return 1 - self.vitals['fussy'] * other.vitals['bitter']
+
+    @property
+    def visible(self):
+        """How far off it can be seen, compared with a plain body. Eyes still have their own limits."""
+        if self.camouflaged:
+            return BLEND_MOVING if self.moving else BLEND
+        return GLARE if self.dazzles else 1.0
 
     @property
     def is_plant(self):
@@ -321,6 +372,7 @@ class Creature:
         # A plant's stem and roots are plant food too, not flesh.
         leafy = 1.0 if other.is_plant else other.vitals['leafiness']
         gut = (1 - LEAFY_GUT * self.vitals['leafiness']) * (1 - other.vitals['woody'])     # nothing digests wood
+        gut *= 1 - TOLERANT_GUT * self.vitals['tolerant_gut']
         return gut * (self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy))
 
     def bite(self, other, strength=1.0):
@@ -334,9 +386,10 @@ class Creature:
         other.bitten_by, other.bitten_at = self, other.age
         stored = other.energy * share
         other.energy -= stored
-        # Being spiky hurts whoever is biting, and so does poison unless the biter is as poisonous.
+        # Being spiky hurts whoever is biting, and so does poison, unless the biter has as much itself or an antidote.
         self.health -= strength * other.vitals['attack'] * BITE_STRENGTH / (1 + self.protection)
-        self.health -= strength * max(0.0, other.vitals['poison'] - self.vitals['poison']) * POISON_STRENGTH
+        proof = self.vitals['poison'] + ANTIDOTE * self.vitals['antidote']
+        self.health -= strength * max(0.0, other.vitals['poison'] - proof) * POISON_STRENGTH
         return other.build_cost * share + stored
 
     @property
@@ -370,6 +423,10 @@ class Remains:
     lives_on_light = held = False
     protection = 0.0
     above = 1.0
+    visible = 1.0
+    dazzles = False
+    loudness = 0.0
+    calling = False
     moving = can_act = False
     age = 0
 
@@ -384,9 +441,13 @@ class Remains:
         # Poison breaks down but wood stays wood. Nothing takes remains for family: no
         # living thing digests flesh this well.
         self.vitals = {'health': v['health'], 'mass': v['mass'], 'leafiness': v['leafiness'],
-                       'woody': v['woody'], 'poison': 0.0, 'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
+                       'woody': v['woody'], 'poison': 0.0, 'bitter': 0.0, 'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
         self.lost = creature.lost
         self.bitten_by, self.bitten_at = None, 0
+
+    def scent(self, near):
+        strength = self.vitals['mass'] * near
+        return (strength, 0.0) if self.is_plant else (0.0, strength)
 
     @property
     def alive(self):

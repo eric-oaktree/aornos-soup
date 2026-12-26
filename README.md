@@ -27,3 +27,26 @@ Options: `--port N`, `--no-open` (don't open a browser), `--classic` (start with
     uv run chronicle.py                       # report on the latest saved run, for a person or an LLM to read
     uv run world.py --ticks 20000 --save      # run a world without a display
     uv run python -m unittest test_evolution  # run the tests
+
+## Hiding, bluffing and listening in
+
+Each sense has ways to beat it, and each of those has a price.
+
+| Sense | Adaptation | Gains | Costs |
+|---|---|---|---|
+| Sight | Spots, speckles, dark tail end | Seen from less far, most of all when still | 4% more upkeep |
+| | Stripes, bands | Hard to aim at among other striped creatures on the move | 4% more upkeep, and seen from further off |
+| Smell | Mask gland | Fainter scent | Family lose track of it too |
+| | Lure gland | Smells of leaves, which draws grazers | A stronger smell |
+| | Stink gland | Drives off noses that are close | Smelled from further off |
+| Taste | Poison gland | Hurts whatever bites it, and tastes bitter | The dearest gland |
+| | Bitters gland | Tastes of poison without having any | Useless against eaters that don't mind bitterness |
+| | Fussy mouth | Lets go of bitter food | Wastes meals on bluffs |
+| | Antidote gland | Can eat poison | Digests everything less well |
+| Hearing | Ears | Hear what moves, all round | Dear, and deaf to what keeps still |
+| | Moving slowly | Hard to hear | Slow |
+| | Calling | Warns family that have ears | Heard by everyone else |
+| | Clicking | Echoes find animals that hide or keep still | Heard by everyone else |
+
+Wounded animals also smell stronger. A gland's color says what it makes: pink lure, gray mask, white antidote,
+green poison, orange bitters, brown stink. Calling and clicking cost energy, and take a wire in the nervous system.

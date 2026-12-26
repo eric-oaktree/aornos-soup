@@ -33,6 +33,7 @@ aside { overflow:auto; padding:16px; border:1px solid var(--line); border-width:
 .stone { filter:sepia(1) saturate(.45) contrast(.85) brightness(.8) } .in-life .stone { filter:none } .in-life .slab { fill:#d9d5c3 }
 .axis text { fill:#efe8dc; font-size:11px; paint-order:stroke; stroke:#171412; stroke-width:3 }
 .tag { cursor:pointer } .tag rect { fill:#171412e6; stroke:var(--go) } .tag text { fill:var(--ink); font-size:12px; text-anchor:middle } .leader { stroke:var(--go); stroke-opacity:.7; pointer-events:none } .tag:hover rect { fill:#3a3027 }
+.hues { display:flex; height:16px; border-radius:5px; overflow:hidden } .hues span { flex:1 }
 aside ul { margin:4px 0; padding-left:18px } th { color:var(--dim); font-size:12px; font-weight:400; text-align:right } th:first-child { text-align:left }
 aside h2 { font:italic 600 20px Georgia,serif; margin:0 } aside h3 { font-size:14px; margin:14px 0 2px }
 .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0 } figure { margin:0; text-align:center }
@@ -293,7 +294,7 @@ function describe() {
 
 // What each word in a name says.
 function meanings(name) {
-  const [stem, organs, color] = name.split(' '), {words} = data
+  const [stem, organs] = name.split(' '), {words} = data
   const suffix = Object.keys(words.suffix).find(end => stem.endsWith(end)), prefix = stem.slice(0, -suffix.length)
   const parts = []
   for (let rest = organs === words.bare[0] ? '' : organs.replace(/atus$/, ''); rest;) {
@@ -302,7 +303,7 @@ function meanings(name) {
     parts.push(words.organs[part])
     rest = rest.slice(part.length + 1)
   }
-  return {Body: [prefix, words.prefix[prefix]], Parts: [organs, parts.join(', ') || words.bare[1]], 'Way of life': [suffix, words.suffix[suffix]], Color: [color, words.color[color]]}
+  return {Body: [prefix, words.prefix[prefix]], Parts: [organs, parts.join(', ') || words.bare[1]], 'Way of life': [suffix, words.suffix[suffix]]}
 }
 
 function renamed(panel, before, after) {
@@ -327,6 +328,10 @@ function describeSpecies(panel, say) {
   }
   say('p', `Found from tick ${tick(node.born)} to ${tick(node.last)}, a span of ${tick(node.last - node.born)}. `
     + (node.living ? `${tick(node.living)} alive ${data.run === data.current ? 'now' : 'at the end'}.` : data.species ? 'None alive.' : ''))
+  if (node.finds > 1) {
+    say('h3', 'Colors, oldest to newest')
+    panel.append('div').attr('class', 'hues').selectAll('span').data(node.hues).join('span').style('background', hue => `hsl(${hue} 45% 55%)`)
+  }
   if (node.arose > 1) say('p', `The fossils suggest it evolved ${node.arose} separate times. The bar joins them all, and the line shows where the first came from.`)
   if (parent) {
     panel.append('p').append('button').text(`Go to ${parent.data.label}, which it came from`).on('click', () => pick(parent))

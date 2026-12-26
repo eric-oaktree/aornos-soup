@@ -28,7 +28,7 @@ import museum
 from body import KINDS, body_plan, grow, stats
 from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
-from drawing import decode, encode, frame, svg
+from drawing import decode, encode, frame, looks, svg
 from genome import mutability, random_dna, split
 from terrain import COLUMNS, HEIGHT, MOST_BROTH, ROWS, WIDTH
 from world import World
@@ -39,7 +39,7 @@ MAX_TICKS = 100     # most ticks one request may run
 DRIFT_STEPS = 24
 SAVE_EVERY = 1000   # ticks between saves of the museum
 TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
-          'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison',
+          'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing',
           'vision_range', 'vision_angle', 'smell_range')
 
 STYLE = """
@@ -199,7 +199,7 @@ def comparison(old, new, old_name, new_name, story, caption):
         return f'{value:.2f}'.rstrip('0').rstrip('.').replace('-', '−') if value else '–'
 
     was, now = museum.meanings(old_name), museum.meanings(new_name)
-    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Way of life', 'color': 'Color'}
+    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Way of life'}
     named = ''.join(
         f'<li><b>{title}</b>: <i>{was[part][0]}</i> → <i>{now[part][0]}</i>'
         f'<div class="dim"><i>{was[part][0]}</i>: {was[part][1]}<br><i>{now[part][0]}</i>: {now[part][1]}</div></li>'
@@ -215,13 +215,12 @@ def comparison(old, new, old_name, new_name, story, caption):
             rows.append((gap / (360 if trait == 'Hue' else max(abs(a), abs(b))), trait, number(a), number(b)))
     rows.sort(key=lambda row: -row[0])
     same = len({*before, *after}) - len(rows)
-    only = [part for part in kinds if was[part] != now[part]] == ['color']
     table = ''.join(f'<tr><td>{escape(trait)}</td><td>{a}</td><td>{b}</td></tr>' for _, trait, a, b in rows)
     return (f'<p>{story}</p><div class="pair"><figure>{svg(old.parts)}<figcaption><i>{old_name}</i><br>{caption}</figcaption></figure>'
             f'<figure>{svg(new.parts)}<figcaption><i>{new_name}</i><br>this one</figcaption></figure></div>'
             + (f'<h3>Why it has another name</h3><ul class="reasons">{named}</ul>' if named else '<p>They have the same name.</p>')
-            + ('<p class="note">Only the color word differs. Color matters where creatures see: it is how they tell family '
-               'from food.</p>' if only else '')
+            + (f'<p>Looks: {looks(old.parts)} → {looks(new.parts)}. <span class="note">Looks vary within a species too.</span></p>'
+               if looks(old.parts) != looks(new.parts) else '')
             + (f'<h3>Everything that differs</h3><table class="diff"><tr><th>Biggest change first</th><th>Other</th><th>This one</th></tr>{table}</table>'
                if rows else '<p>Nothing they were born with differs.</p>')
             + f'<p class="note">{same} other traits are the same.</p>')
@@ -379,7 +378,9 @@ class Simulation:
             c = next((c for c in self.world.creatures if c.id == creature_id), None)
             if c is None:
                 return {'alive': False, 'html': '<span class="dim">That creature has died.</span>'}
-            facts = [('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
+            effect = ('hides it, best when still' if c.camouflaged else
+                      'confuses hunters in a crowd, stands out alone' if c.dazzles else '')
+            facts = [('Looks', looks(c.parts)), *([('Its marking', effect)] if effect else []), ('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]

@@ -32,6 +32,7 @@ SENSES = (
     'pain',             # health lost recently
     'touch',            # 1 when touching a creature that isn't family
     'taste',            # how well I could eat what I'm touching, 0 to 1
+    'bitter',           # how bitter it is, 0 to 1. Poison is, but so are bluffs
     'still near',       # nearest stranger that hasn't moved lately: closeness, 0 to 1
     'still side',       # and its direction: negative left, positive right, 0 ahead
     'moving near',      # nearest moving stranger
@@ -46,8 +47,13 @@ SENSES = (
     'attacker side',    # direction of whatever last bit me or my young
     'parent near',      # my parent, while I am young
     'parent side',
-    'smell',            # strength of scent, 0 to 1
+    'smell',            # strength of scent, 0 to 1, or below 0 if it is foul
     'smell change',     # whether it is getting stronger or weaker
+    'sound near',       # loudest stranger I can hear, moving or making a noise: closeness, 0 to 1
+    'sound side',
+    'alarm',            # how loudly my family is calling, 0 to 1
+    'echo near',        # nearest animal, alive or dead, if I clicked last tick. Hiding and stillness don't help it
+    'echo side',
     'choking',          # 0 breathing well to 1 not at all
     'in water',         # depth here, 0 to 1
     'deeper ahead',     # how much deeper the water is in front
@@ -55,12 +61,16 @@ SENSES = (
     'rock ahead',       # 1 if the ground in front is rock
     'gaining',          # whether food or light is coming in faster than it was, -1 to 1
 )
-ACTIONS = ('turn', 'go', 'bite', 'bite family', 'feed young', 'defend', 'tumble')
-NEURONS = ('mood', *(f'neuron {i + 1}' for i in range(12)))
+ACTIONS = ('turn', 'go', 'bite', 'bite family', 'feed young', 'defend',
+           'call',      # warn the family, and tell everyone else where I am
+           'click',     # listen for echoes, which everyone hears too
+           'tumble')
+NEURONS = ('mood', *(f'neuron {i + 1}' for i in range(20)))
 SLOTS = len(NEURONS)
 SOURCES = SENSES + NEURONS
 TARGETS = ACTIONS + NEURONS
 _MOVES = tuple(ACTIONS.index(action) for action in ('turn', 'go', 'tumble'))
+_VOICE = tuple(ACTIONS.index(action) for action in ('call', 'click'))
 _BITES = (ACTIONS.index('bite'), ACTIONS.index('bite family'))
 
 ACTIVATIONS = {
@@ -74,9 +84,10 @@ MAX_BIAS = 2.0
 FEELS = {
     'eye': ('still near', 'still side', 'moving near', 'moving side', 'moving size', 'family near', 'family side'),
     'antenna': ('smell', 'smell change'),
-    'mouth': ('touch', 'taste'),
+    'ear': ('sound near', 'sound side', 'alarm', 'echo near', 'echo side'),
+    'mouth': ('touch', 'taste', 'bitter'),
 }
-SENSE_ORGANS = ('eye', 'antenna')       # these arrive plugged in; a mouth has its own reflex
+SENSE_ORGANS = ('eye', 'antenna', 'ear')       # these arrive plugged in; a mouth has its own reflex
 MOVERS = {'limb', 'fin', 'flagellum'}
 FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
 SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
@@ -173,7 +184,7 @@ def inherit(dna, rng=random, rate=1.0):
 
 
 def _plug_in(before, genes, rng):
-    """Give the first eye or antenna a weak wire to moving or mood, for better or worse.
+    """Give the first eye, antenna or ear a weak wire to moving or mood, for better or worse.
 
     What it feels, what that does and which way are all chance, so nothing is born knowing
     what an eye is for. The mouth is left out, as a wire there replaces its reflex.
@@ -196,7 +207,8 @@ def _usable(genes):
     useless = {sense for organ, senses in FEELS.items() if organ not in organs for sense in senses}
     sources = [i for i, name in enumerate(SENSES) if name not in useless] + [len(SENSES) + n for n in neurons]
     # Wires can still land on the mouth by chance, but aren't sent there, as they replace its reflex.
-    return sources, [*(_MOVES if organs & MOVERS else ()), *(len(ACTIONS) + n for n in neurons)]
+    return sources, [*(_MOVES if organs & MOVERS else ()), *(_VOICE if 'ear' in organs else ()),
+                     *(len(ACTIONS) + n for n in neurons)]
 
 
 def _sprout(genes, rng):

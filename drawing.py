@@ -1,11 +1,46 @@
 """Pictures of bodies as SVG, and DNA as text short enough for a web address."""
 import math
 
+from body import marking_of, secretion
 from creatures import bounds
 from genome import GENE_SIZE, MAX_GENES
 
 DRAW_ORDER = ('flagellum', 'root', 'wood', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'scales', 'gland', 'gill', 'armor',
-              'antenna', 'mouth', 'eye')
+              'antenna', 'ear', 'mouth', 'eye')
+
+
+GLANDS = {'lure': '#e58fb0', 'mask': '#9aa3ad', 'antidote': '#f2f2ea', 'poison': '#b8d432', 'bitters': '#e0a53a', 'stink': '#7a5a3a'}
+SHADES = ('red to orange', 'yellow', 'green', 'blue-green', 'blue', 'indigo', 'purple', 'pink')
+
+def looks(parts):
+    """The color and markings of a body in words. They vary within a species."""
+    marking = marking_of(parts[0].marking)
+    return SHADES[int(parts[0].hue * len(SHADES))] + (f', with {marking}' if marking else '')
+
+
+def _paint(part):
+    """The markings on a root trunk, which always lies flat."""
+    marking = marking_of(part.marking)
+    if not marking:
+        return ''
+    x, y, length, width = part.x, part.y, part.length, part.width
+    # The second color drifts along with the value, so markings vary in color too.
+    hue = (part.hue + 2 * part.marking) % 1 * 360
+    light, dark = f'hsl({hue:.0f} 65% 80%)', f'hsl({hue:.0f} 50% 28%)'
+    if marking == 'a stripe':
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{x + length:.1f}" y2="{y:.1f}" stroke="{light}" '
+                f'stroke-width="{width * .3:.1f}" stroke-linecap="round"/>')
+    if marking == 'a dark tail end':
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{x + length * .12:.1f}" y2="{y:.1f}" stroke="{dark}" '
+                f'stroke-width="{width:.1f}" stroke-linecap="round"/>')
+    if marking == 'bands':
+        n = max(2, round(length / (width * .6)))
+        return ''.join(f'<line x1="{x + length * (i + .5) / n:.1f}" y1="{y - width / 2:.1f}" x2="{x + length * (i + .5) / n:.1f}" '
+                       f'y2="{y + width / 2:.1f}" stroke="{dark}" stroke-width="{length / n * .4:.1f}"/>' for i in range(n))
+    size, gap, color = (.17, .5, dark) if marking == 'spots' else (.07, .2, light)
+    n = max(2, round(length / (width * gap)))
+    return ''.join(f'<circle cx="{x + length * (i + .5) / n:.1f}" cy="{y + width * (.2, -.22, .02, -.3, .3)[i % (2 if marking == "spots" else 5)]:.1f}" '
+                   f'r="{width * size:.1f}" fill="{color}"/>' for i in range(n))
 
 
 def encode(dna):
@@ -29,7 +64,7 @@ def _shape(part):
     if part.kind in ('trunk', 'limb'):
         line = f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke-linecap="round"'
         return (f'{line} stroke="{dark}" stroke-width="{part.width + 1.6:.1f}"/>'
-                f'{line} stroke="{fill}" stroke-width="{part.width:.1f}"/>')
+                f'{line} stroke="{fill}" stroke-width="{part.width:.1f}"/>' + _paint(part))
     # Unit vector across the part, for shapes with a base.
     nx, ny = -math.sin(part.angle) * part.width / 2, math.cos(part.angle) * part.width / 2
     if part.kind == 'spike':
@@ -85,8 +120,15 @@ def _shape(part):
                        for sx, sy in (part.along(t) for t in (0.8, 0.55, 0.3, 0.05)))
     if part.kind == 'gland':
         cx, cy = part.along(0.5)
-        return (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{(part.length + part.width) / 4:.1f}" fill="#b8d432" '
+        return (f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{(part.length + part.width) / 4:.1f}" fill="{GLANDS[secretion(part.hue)]}" '
                 f'stroke="#5a6a10"/><circle cx="{cx:.1f}" cy="{cy:.1f}" r="1.3" fill="#5a6a10"/>')
+    if part.kind == 'ear':
+        # A cup, open at the far end.
+        cx, cy = part.along(0.6)
+        return (f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{part.length * .6:.1f}" ry="{part.width * .5:.1f}" fill="{fill}" stroke="{dark}" '
+                f'transform="rotate({math.degrees(part.angle):.0f} {cx:.1f} {cy:.1f})"/>'
+                f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{part.length * .35:.1f}" ry="{part.width * .25:.1f}" fill="#f3c6bd" '
+                f'transform="rotate({math.degrees(part.angle):.0f} {cx:.1f} {cy:.1f})"/>')
     if part.kind == 'antenna':
         return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
                 f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')

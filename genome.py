@@ -9,7 +9,7 @@ import random
 # The meaning of each slot in a gene.
 FIELDS = ('kind', 'attach', 'position', 'angle', 'length', 'width', 'mirror', 'repeat', 'hue')
 GENE_SIZE = len(FIELDS)
-MAX_GENES = 40
+MAX_GENES = 80
 
 # These are circular, so 0.99 and 0.01 are neighbours.
 WRAPPING = {FIELDS.index('angle'), FIELDS.index('hue')}

@@ -39,6 +39,14 @@ ABILITIES = {
     'wood': lambda c: c.vitals['woody'] > 0,
     'scales': lambda c: c.vitals['scales'] > 0,
     'poison': lambda c: c.vitals['poison'] > 0,
+    'an antidote': lambda c: c.vitals['antidote'] > 0,
+    'a bitter bluff': lambda c: c.vitals['bitter'] > 0 and not c.vitals['poison'],
+    'a scent mask': lambda c: c.vitals['masked'] > 0,
+    'a scent lure': lambda c: c.vitals['lure'] > 0,
+    'a stink': lambda c: c.vitals['stink'] > 0,
+    'ears': lambda c: c.vitals['hearing'] > 0,
+    'an alarm call': lambda c: c.calling,
+    'echolocation': lambda c: c.clicking and c.vitals['hearing'] > 0,
     'a kind that lives 5,000 ticks': lambda c: c.longevity >= 5000,
     'nerves of its own that move the body': lambda c: c.can_act and c.nerves.steers,
     'nerves of its own that work the mouth': lambda c: c.nerves.bites and c.vitals['bite'] > 0,
@@ -127,6 +135,10 @@ class Chronicle:
             'woody': sum(c.vitals['woody'] > 0 for c in living),
             'scaly': sum(c.vitals['scales'] > 0 for c in living),
             'poisonous': sum(c.vitals['poison'] > 0 for c in living),
+            'bluffing': sum(c.vitals['bitter'] > 0 and not c.vitals['poison'] for c in living),
+            'eared': sum(c.vitals['hearing'] > 0 for c in living),
+            'spotted': sum(c.camouflaged for c in living),
+            'striped': sum(c.dazzles for c in living),
         }
 
     def consider(self, creature, tick, name):
@@ -255,7 +267,7 @@ creatures grow from DNA, and spread only by gathering enough energy to breed. Li
 
 **If you are asked to summarize it:** pick out the most interesting and most successful creatures, tell the story
 of how they came about, and cite ids and ticks. {'Compare what the fossils suggest with what really happened. ' if truth else ''}
-Say when something is a guess. Names are invented. The middle word lists the parts, as in flagellobranchiatus (a flagellum and gills),
+Say when something is a guess. Names are invented. The second word lists the parts, as in flagellobranchiatus (a flagellum and gills),
 or is simplex when there are none beyond what the way of life needs. The first word ends with the way of life: -phycus water plant, -phyton rooted
 plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0f}% of its energy by eating), -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger,
 -bacter broth feeder (soaks up food dissolved in the water, with no need of a mouth). In a world that

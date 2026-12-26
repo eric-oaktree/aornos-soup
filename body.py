@@ -12,20 +12,21 @@ from dataclasses import dataclass
 from genome import FIELDS, NERVE_BELOW, is_nerve, split
 
 KINDS = ('trunk', 'limb', 'spike', 'mouth', 'eye', 'armor', 'leaf', 'antenna', 'fin', 'claw', 'gill', 'root',
-         'wood', 'scales', 'gland', 'flagellum')
+         'wood', 'scales', 'gland', 'flagellum', 'ear')
 STRUCTURAL = ('trunk', 'limb')  # the kinds other parts can grow from
-MAX_PARTS = 120
+MAX_PARTS = 200
 # Which part a gene's 'kind' value makes: the first whose limit is above the value.
 # Neighbours turn into each other by small mutations, so tails can become fins, roots
-# wood or leaves, and leaves poison glands.
+# wood or leaves, leaves glands, and eyes ears.
 KIND_LIMITS = (
     (1 / 6, 'trunk'), (0.265, 'limb'), (0.285, 'flagellum'), (1 / 3, 'fin'), (0.38, 'claw'), (0.5, 'spike'),
-    (0.62, 'mouth'), (2 / 3, 'gill'), (0.78, 'eye'), (0.815, 'antenna'),
-    (0.84, 'scales'), (0.863, 'armor'), (0.885, 'wood'), (11 / 12, 'root'), (0.975, 'leaf'), (1.0, 'gland'),
+    (0.62, 'mouth'), (2 / 3, 'gill'), (0.75, 'eye'), (0.78, 'ear'), (0.815, 'antenna'),
+    (0.84, 'scales'), (0.863, 'armor'), (0.885, 'wood'), (11 / 12, 'root'), (0.965, 'leaf'), (1.0, 'gland'),
 )
 MAX_REPEAT = 5
 HUE_BINS = 12
 LEAF_SCENT = 0.3
+HEARS = 10              # how far off an ear hears an ordinary noise, per unit of its length
 EYE_POWER = 150         # scales how far every eye sees
 BREATH = 1.9            # above 1, so a body can breathe fully with only part of its lungs or gills
 GILL_HALF = 0.15        # gill area, per unit of mass, that leaves half the room for lungs
@@ -38,6 +39,12 @@ LASH = 2.0              # thrust of a flagellum per unit of length, on a weightl
 LASH_MASS = 3.0         # mass at which that has halved. Bigger bodies need fins
 BURIED_HALF = 0.3       # weight of roots, per unit of mass, that keeps half a plant safe underground
 SCALE_HALF = 1.0        # scales, per unit of mass, that halve what passes through the skin
+
+# Markings on the root trunk, by the range of values that gives each. All the first creatures are plain, at 0.5.
+# Plain has a camouflage on one side and a dazzle on the other, so chance favors neither.
+MARKINGS = ((0.26, 'spots'), (0.4, 'speckles'), (0.6, None), (0.74, 'a stripe'), (0.87, 'bands'), (1.0, 'a dark tail end'))
+CAMOUFLAGE = {'spots', 'speckles', 'a dark tail end'}   # these break up its outline
+DAZZLE = {'a stripe', 'bands'}      # and these make it hard to tell where it's going, in a crowd of them
 
 # (min length, max length, min width, max width)
 SIZES = {
@@ -57,14 +64,20 @@ SIZES = {
     'scales': (8, 30, 4, 14),
     'gland': (4, 14, 4, 12),
     'flagellum': (10, 40, 1, 2),
+    'ear': (4, 14, 4, 10),
 }
 DENSITY = {'trunk': 1.0, 'limb': 1.0, 'spike': 1.2, 'mouth': 1.0, 'eye': 1.0, 'armor': 2.5,
            'leaf': 0.2, 'antenna': 1.0, 'fin': 0.5, 'claw': 1.2, 'gill': 0.4, 'root': 0.8,
-           'wood': 1.2, 'scales': 0.6, 'gland': 0.8, 'flagellum': 0.2}
+           'wood': 1.2, 'scales': 0.6, 'gland': 0.8, 'flagellum': 0.2, 'ear': 0.6}
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {'trunk': 1.0, 'limb': 1.5, 'spike': 0.8, 'mouth': 5.0, 'eye': 6.0, 'armor': 0.4,
           'leaf': 4.0, 'antenna': 6.0, 'fin': 1.5, 'claw': 0.8, 'gill': 3.0, 'root': 1.0,
-          'wood': 0.1, 'scales': 0.4, 'gland': 6.0, 'flagellum': 4.0}
+          'wood': 0.1, 'scales': 0.4, 'gland': 6.0, 'flagellum': 4.0, 'ear': 6.0}
+# What a gland makes goes by its color, in equal shares around the circle starting from red:
+# a lure smells of leaves, a mask hides scent, an antidote is proof against poison, bitters
+# only taste of poison, and stink drives noses off. With what each costs, compared with poison.
+SECRETIONS = {'lure': 0.5, 'mask': 0.5, 'antidote': 0.7, 'poison': 1.0, 'bitters': 0.3, 'stink': 0.5}
+SECRETED = 0.1          # gland area, per unit of mass, that gives half the effect of most of them
 
 
 @dataclass
@@ -78,6 +91,7 @@ class Part:
     hue: float
     side: int       # 1 or -1; -1 is a mirror image, so its children bend the other way
     gene: int       # index of the gene that made it
+    marking: float = 0.5    # 0 to 1, which of MARKINGS a root trunk has
 
     def along(self, t):
         return (self.x + math.cos(self.angle) * self.length * t,
@@ -98,6 +112,14 @@ def _scale(value, low, high):
 
 def kind_of(value):
     return next(kind for limit, kind in KIND_LIMITS if value < limit)
+
+
+def marking_of(value):
+    return next(marking for limit, marking in MARKINGS if value < limit)
+
+
+def secretion(hue):
+    return list(SECRETIONS)[int(hue * len(SECRETIONS) + 0.5) % len(SECRETIONS)]
 
 
 def _repeats(value):
@@ -132,6 +154,8 @@ def grow(dna):
 
         if not hosts:
             made = _chain(kind, 0.0, 0.0, 0.0, length, width, g['hue'], 1, index, count)
+            for part in made:       # a root points forward whatever its angle, which is free for this
+                part.marking = g['angle']
         else:
             # Counting back from here, rather than from the front, keeps a copied
             # or moved run of genes attached together.
@@ -253,6 +277,14 @@ def stats(parts):
     jaw = (sum(m.length for m in mouths) / sum(m.length + m.width for m in mouths)) if mouths else 0.5
     flesh_eater = min(max((jaw - 0.3) / 0.4, 0.0), 1.0)
 
+    glands = dict.fromkeys(SECRETIONS, 0.0)
+    for p in by_kind['gland']:
+        glands[secretion(p.hue)] += p.length * p.width / 50
+
+    def effect(*made):
+        amount = sum(glands[what] for what in made)
+        return amount / (amount + SECRETED * mass)
+
     eyes = by_kind['eye']
     return {
         'mass': mass,
@@ -278,7 +310,18 @@ def stats(parts):
         'woody': sum(p.mass for p in by_kind['wood']) / mass,
         'scales': scales,
         'sealed': sealed,
-        'poison': area('gland'),
+        'poison': glands['poison'],
+        'antidote': glands['antidote'],
+        # These all run from 0 to 1. Poison can't help tasting bitter.
+        'tolerant_gut': effect('antidote'),
+        'bitter': effect('poison', 'bitters'),
+        'masked': effect('mask'),
+        'lure': effect('lure'),
+        'stink': effect('stink'),
+        # How much bitterness puts it off goes by the color of its mouth: not at all for red.
+        'fussy': (sum(m.length * m.width * (1 - color_match(m.hue, 0)) for m in mouths)
+                  / sum(m.length * m.width for m in mouths)) if mouths else 0.0,
+        'hearing': max((e.length * HEARS for e in by_kind['ear']), default=0),
         'tank': sum(p.mass for p in by_kind['trunk']) * WATER_STORE,
         'vision_range': max((eye_reach(e)[0] for e in eyes), default=0),
         'vision_angle': len(field_of_view(eyes)),
@@ -287,5 +330,5 @@ def stats(parts):
         'smell_range': max((a.length * 6 for a in by_kind['antenna']), default=0),
         'smell_leaf': sum(a.width * color_match(a.hue, LEAF_SCENT) for a in by_kind['antenna']),
         'smell_flesh': sum(a.width * (1 - color_match(a.hue, LEAF_SCENT)) for a in by_kind['antenna']),
-        'upkeep': sum(p.mass * UPKEEP[p.kind] for p in parts) / 10,
+        'upkeep': sum(p.mass * UPKEEP[p.kind] * (SECRETIONS[secretion(p.hue)] if p.kind == 'gland' else 1) for p in parts) / 10,
     }

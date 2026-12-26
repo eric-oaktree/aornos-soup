@@ -12,8 +12,8 @@ from pathlib import Path
 
 from body import KINDS, body_plan
 from chronicle import Chronicle, diet, parts_of, wiring
-from drawing import encode, svg
-from genome import split
+from drawing import decode, encode, svg
+from genome import FIELDS, split
 
 FOLDER = Path(__file__).with_name('museum')
 MAX_FOSSILS = 5000
@@ -22,10 +22,12 @@ MAX_FOSSILS = 5000
 DRY_CHANCE = 0.002
 WET_CHANCE = 0.008
 ANIMAL_BONUS = 6
+HUE = FIELDS.index('hue')
 MIN_AGE = 60            # newborns that starve at once would fill the museum
 
 STATS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite', 'digest_leaf',
-         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'vision_range', 'vision_angle', 'smell_range')
+         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing', 'vision_range', 'vision_angle', 'smell_range')
+# Names once ended in a color, and runs saved then still do.
 COLORS = ('ruber', 'aurantius', 'flavus', 'viridis', 'cyaneus', 'caeruleus', 'violaceus', 'roseus')
 
 
@@ -85,20 +87,19 @@ ORGANS = {
     'flagellum': ('flagell', 'a flagellum'), 'fin': ('pinn', 'fins'), 'limb': ('ped', 'limbs'), 'claw': ('ungul', 'claws'),
     'gill': ('branchi', 'gills'), 'mouth': ('stom', 'a mouth'), 'spike': ('spin', 'spikes'), 'eye': ('ocul', 'eyes'),
     'antenna': ('antenn', 'antennae'), 'leaf': ('foli', 'leaves'), 'root': ('radic', 'roots'), 'wood': ('lign', 'wood'),
-    'scales': ('squam', 'scales'), 'gland': ('glandul', 'poison glands'), 'armor': ('loric', 'armor'),
+    'scales': ('squam', 'scales'), 'gland': ('glandul', 'glands'), 'armor': ('loric', 'armor'),
+    'ear': ('aur', 'ears'),
 }
 LEAFLESS = 'aphyll', 'no leaves of its own'
 BARE = 'simplex', 'no other parts'
 # Parts that the end of a name already tells of, so the middle leaves them out.
 IMPLIED = {'monas': {'leaf'}, 'phycus': {'leaf'}, 'phyton': {'leaf', 'root'}}
-SHADES = ('red to orange', 'yellow', 'green', 'blue-green', 'blue', 'indigo', 'purple', 'pink')
 # What every word in a name means, for the pages to explain.
 WORDS = {
     'prefix': {word: meaning for word, _, meaning in (*PREFIXES, (PLAIN[0], None, PLAIN[1]))},
     'suffix': SUFFIXES,
     'organs': dict([*ORGANS.values(), LEAFLESS]),
     'bare': BARE,
-    'color': {word: f'{shade} (hue {45 * i}° to {45 * (i + 1)}°)' for i, (word, shade) in enumerate(zip(COLORS, SHADES))},
 }
 
 
@@ -116,7 +117,10 @@ def organs_word(kinds, suffix):
 
 
 def name(creature):
-    """A mock-Latin name: its most striking feature with its way of life, then its parts, then its color."""
+    """A mock-Latin name: its most striking feature with its way of life, then its parts.
+
+    Color and markings are left out, as they vary within a species.
+    """
     v = creature.vitals
     water = v['breathe_water'] > v['breathe_air']
     prefix = next((word for word, fits, _ in PREFIXES if fits(creature, v)), PLAIN[0])
@@ -133,14 +137,14 @@ def name(creature):
     else:
         suffix = 'ichthys' if water else 'therium'
     organs = organs_word({part.kind for part in creature.parts}, suffix)
-    return f'{prefix}{suffix} {organs} {COLORS[int(creature.hue * len(COLORS))]}'
+    return f'{prefix}{suffix} {organs}'
 
 
 def meanings(species):
-    """What a name says, as {'prefix', 'suffix', 'organs' or 'color': (word, meaning)}."""
-    genus, organs, color = species.split(' ')
+    """What a name says, as {'prefix', 'suffix' or 'organs': (word, meaning)}."""
+    genus, organs = species.split(' ')
     suffix = _suffix(genus)
-    words = {'prefix': genus.removesuffix(suffix), 'suffix': suffix, 'color': color}
+    words = {'prefix': genus.removesuffix(suffix), 'suffix': suffix}
     said = {part: (word, WORDS[part][word]) for part, word in words.items()}
     # Some stems have an o in them, so they are looked for rather than split off.
     found, rest = [], '' if organs == BARE[0] else organs.removesuffix('atus')
@@ -273,6 +277,13 @@ class Museum:
         return {'tick': tick, 'fossils': len(self.fossils), 'most': MAX_FOSSILS, 'species': species, 'nodes': nodes}
 
 
+def _hues(found, most=60):
+    """The body colors of some fossils in degrees, oldest first, to show how they varied."""
+    found = sorted(found, key=lambda n: (n['born'], n['id']))
+    some = [found[i * len(found) // most] for i in range(most)] if len(found) > most else found
+    return [round(decode(n['fossil']['dna'])[HUE] * 360) for n in some]
+
+
 # What a fossil can be the first to show: (what a tag says, test on what is known of the fossil).
 # The most telling come first, since a crowded page can't show every tag.
 NEWS = (
@@ -284,6 +295,9 @@ NEWS = (
     ('on land', lambda f: f['found'] in ('dry ground', 'damp ground', 'rock')),
     ('amphibians', lambda f: f['name'].startswith('Amphi')),
     *((meaning.removeprefix('a '), lambda f, kind=kind: kind in f['parts']) for kind, (_, meaning) in ORGANS.items()),
+    *((what, lambda f, trait=trait: f['stats'].get(trait, 0) > 0) for what, trait in (
+        ('poison', 'poison'), ('antidote', 'antidote'), ('scent mask', 'masked'), ('scent lure', 'lure'), ('stink', 'stink'))),
+    ('bluffers', lambda f: f['stats'].get('bitter', 0) > 0 and not f['stats']['poison']),
     ('evolved nerves', lambda f: bool(f.get('wiring'))),
     ('extra neuron', lambda f: f['neurons'] > 1),
 )
@@ -347,6 +361,7 @@ def by_species(tree):
         above = other(first)
         node = {'id': label, 'label': label, 'kind': 'species', 'parent': above['id'], 'born': first['born'],
                 'last': last['fossil']['died'], 'finds': len(found), 'first': first['id'],
+                'hues': _hues(found),
                 'tags': sorted(tag for n in found for tag in n.get('tags', ())),
                 'living': tree.get('species', {}).get(label, 0), 'fossil': first['fossil'], 'latest': last['fossil'],
                 # The same name can evolve again. Finds below the same ancestor count once.
@@ -387,15 +402,15 @@ def load(run):
 
 
 def _rename(tree):
-    """Bring runs saved before names told of parts up to date with the names used now."""
+    """Bring runs saved when names ended in a color, or didn't tell of parts, up to date."""
     def full(name, parts):
-        genus, color = name.split(' ')
-        return f'{genus} {organs_word(parts, _suffix(genus))} {color}'
+        genus = name.split(' ')[0]
+        return f'{genus} {organs_word(parts, _suffix(genus))}'
 
     for node in tree['nodes']:
         if node['kind'] == 'origin' and 'soaker' in node['label']:
             node['label'] = 'First broth feeders'
-    old = [n for n in tree['nodes'] if n['kind'] == 'fossil' and n['label'].count(' ') == 1]
+    old = [n for n in tree['nodes'] if n['kind'] == 'fossil' and n['label'].split(' ')[-1] in COLORS]
     for node in old:
         node['label'] = node['fossil']['name'] = full(node['label'], node['fossil']['parts'])
     if old:

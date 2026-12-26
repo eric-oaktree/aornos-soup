@@ -16,8 +16,8 @@ from collections import defaultdict
 import museum
 from body import body_plan
 from chronicle import EVERY
-from creatures import (ABSORB, ANCESTOR, FIRST_LEAF, FISH, HUNTER, MOVE_COST, PLANT, SCATTER, SOAKER, WATER_PLANT, WAYS,
-                       Creature, Remains)
+from creatures import (ABSORB, ANCESTOR, FIRST_LEAF, FISH, HUNTER, LOUDEST, MOVE_COST, PLANT, SCATTER, SOAKER, VOICE_COST,
+                       WATER_PLANT, WAYS, Creature, Remains)
 from genome import FIELDS, GENE_SIZE
 from museum import Line, Museum
 from nerves import inherit
@@ -68,6 +68,9 @@ ROT = 1 / 10000         # share of a dead body that rots away per tick with noth
 HEAP_EVERY = 10         # ticks between piling up remains that lie on the same tile
 SMOTHER = 0.3           # light that remains block, as leaf area per unit of mass
 REACH = 0.5             # creatures this close count as touching
+DAZZLE_RANGE = 50       # how close striped creatures must be to each other to confuse whoever is watching
+DAZZLE_CROWD = 3        # how many others it takes for the full effect
+DAZZLE_ERROR = 70       # degrees they are misjudged by then, typically
 MAX_TURN = 60           # degrees per tick
 SMELL_HALF = 60.0       # amount of scent that smells half as strong as possible
 SAMPLE_EVERY = 20       # ticks between population samples
@@ -345,7 +348,8 @@ class World:
         depth = ground.depth[tile]
         senses, touching, family = self._sense(c, grid, depth)
         attacker = self._attacker(c)
-        turn, go, wants_bite, wants_family, wants_feed, wants_defend, tumble = c.nerves.think(senses)
+        turn, go, wants_bite, wants_family, wants_feed, wants_defend, c.calling, c.clicking, tumble = c.nerves.think(senses)
+        c.energy -= (c.calling + c.clicking) * VOICE_COST * c.upkeep
         if self._anchored(c):
             go = 0.0
         elif c.clinging:
@@ -385,7 +389,7 @@ class World:
         """Bite, keep what it can digest, and leave the rest as droppings."""
         kept = c.digestion(target)
         source = 'plants' if target.lives_on_light else 'remains' if target.role == 'remains' else 'animals'
-        taken = c.bite(target, strength)
+        taken = c.bite(target, strength * c.willing(target))     # bitter food is let go sooner
         c.gain(taken * kept, source)
         c.water = min(c.vitals['tank'], c.water + taken * FOOD_WATER)
         self._waste(c, taken * (1 - kept))
@@ -453,7 +457,7 @@ class World:
             for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
                     if other is not c and other.alive and self._touching(c, other):
-                        worth = c.digestion(other) * c.hold(other)
+                        worth = c.digestion(other) * c.hold(other) * c.willing(other)
                         if worth > richest:
                             best, richest = other, worth
         c.clinging = best is not None
@@ -484,9 +488,10 @@ class World:
 
         def near_and_side(other):
             distance, direction = self._offset(c, other)
-            if distance > CARE_RANGE:
+            reach = CARE_RANGE * (1 - other.vitals['masked'])       # family go by scent, so a mask hides it from them too
+            if distance >= reach:
                 return 0.0, 0.0
-            return 1 - distance / CARE_RANGE, ((direction - c.facing + 180) % 360 - 180) / 180
+            return 1 - distance / reach, ((direction - c.facing + 180) % 360 - 180) / 180
 
         values = [0.0] * 7
         if c.young:
@@ -509,6 +514,7 @@ class World:
         pain = min(1.0, max(0.0, c.last_health - c.health) / c.vitals['health'] * 10)
         c.last_health = c.health
         gaining = self._gaining(c, TWITCH_EVERY)
+        c.pace = 0.0
         if c.clinging or self._anchored(c):
             return
         ground = self.terrain
@@ -517,6 +523,7 @@ class World:
         turn = self.rng.gauss(0, TUMBLE * tumble) * math.sqrt(TWITCH_EVERY) if tumble else 0.0
         self._swim(c, c.facing + turn, TWITCH_EVERY * go * c.top_speed(ground.depth[tile], ground.rock[tile]),
                    ground.depth[tile])
+        c.pace /= TWITCH_EVERY
 
     def _swim(self, c, heading, distance, depth):
         """Move it under its own power."""
@@ -526,6 +533,7 @@ class World:
                                                         c.y + math.sin(ahead) * distance)]:
                 heading, distance = heading + 180, 0.0      # fins can't push it onto dry land
         c.move(heading, distance)
+        c.pace = distance
         if distance > 0.05:
             c.last_moved = c.age
         c.x %= WIDTH    # the edges wrap around
@@ -535,13 +543,16 @@ class World:
         """Return (senses for its nerves, tastiest touched stranger or None, touched family or None)."""
         vitals = c.vitals
         smell_range = vitals['smell_range']
-        widest = max(vitals['vision_range'], smell_range, c.radius * 2)
+        hearing = vitals['hearing']
+        widest = max(vitals['vision_range'], smell_range, c.radius * 2, hearing * LOUDEST)
         # Nearest of each sort, as squared distance (cheap to compare), direction, creature.
         still = moving = family = (math.inf, 0.0, None)
         touched = touched_family = None
         touched_family_gap = math.inf
-        taste = 0.0
+        taste = bitter = 0.0
         scent = 0.0
+        sound = echo = (0.0, 0.0)       # closeness and direction
+        alarm = 0.0
 
         # The margin covers neighbours with big bodies, or that moved since the grid was made.
         reach = widest + 15
@@ -562,19 +573,31 @@ class World:
                             if gap < touched_family_gap:
                                 touched_family, touched_family_gap = other, gap
                         else:
-                            worth = c.digestion(other) * c.hold(other)
+                            worth = c.digestion(other) * c.hold(other) * c.willing(other)
                             if worth > taste:
-                                touched, taste = other, worth
+                                touched, taste, bitter = other, worth, other.vitals['bitter']
                     if gap < smell_range * smell_range:
-                        kind = 'smell_leaf' if other.is_plant else 'smell_flesh'
-                        scent += vitals[kind] * other.vitals['mass'] * (1 - math.sqrt(gap) / smell_range)
+                        leafy, fleshy = other.scent(1 - math.sqrt(gap) / smell_range)
+                        scent += vitals['smell_leaf'] * leafy + vitals['smell_flesh'] * fleshy
+                    if hearing:     # ears work all round, and in the dark
+                        distance = math.sqrt(gap)
+                        carries = hearing * other.loudness
+                        if distance < carries:
+                            close = 1 - distance / carries
+                            if kin:
+                                alarm = max(alarm, close if other.calling else 0.0)
+                            elif close > sound[0]:
+                                sound = close, math.degrees(math.atan2(dy, dx))
+                        # Leaves are too soft to send back an echo.
+                        if c.clicking and not kin and not other.is_plant and 1 - distance / hearing > echo[0]:
+                            echo = 1 - distance / hearing, math.degrees(math.atan2(dy, dx))
                     if c.sight is None:
                         continue
                     nearest = family if kin else moving if other.moving else still
                     if gap >= nearest[0]:
                         continue
                     direction = math.degrees(math.atan2(dy, dx))
-                    if not c.can_see(other.color, direction, math.sqrt(gap)):
+                    if not c.can_see(other.color, direction, math.sqrt(gap) / other.visible):
                         continue
                     found = gap, direction, other
                     if kin:
@@ -588,10 +611,15 @@ class World:
             gap, direction, other = found
             if other is None:
                 return 0.0, 0.0
+            if other.dazzles and other is moving[2]:
+                direction += self._dazzle(c, other, grid)
             side = (direction - c.facing + 180) % 360 - 180
             return max(0.0, 1 - math.sqrt(gap) / vitals['vision_range']), side / 180
 
-        smell = scent / (scent + SMELL_HALF)
+        def side(heard):
+            return heard[0], ((heard[1] - c.facing + 180) % 360 - 180) / 180 if heard[0] else 0.0
+
+        smell = scent / (abs(scent) + SMELL_HALF)
         smell_change = max(-1.0, min(1.0, (smell - c.last_smell) * 20))
         c.last_smell = smell
         pain = max(0.0, c.last_health - c.health) / vitals['health']
@@ -604,11 +632,25 @@ class World:
             theirs = moving[2].vitals['mass']
             size = (theirs - vitals['mass']) / (theirs + vitals['mass'])
         senses = [1.0, self.rng.gauss(0, 1), max(0.0, 1 - c.energy / (c.build_cost * BREED_AT)),
-                  min(1.0, pain * 10), 1.0 if touched else 0.0, taste,
+                  min(1.0, pain * 10), 1.0 if touched else 0.0, taste, bitter,
                   *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
-                  *self._sense_kin(c), smell, smell_change,
+                  *self._sense_kin(c), smell, smell_change, *side(sound), alarm, *side(echo),
                   c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead, self._gaining(c)]
         return senses, touched, touched_family
+
+    def _dazzle(self, c, target, grid):
+        """How far `c` misjudges the direction of a striped creature on the move, in degrees.
+
+        Stripes only confuse when there are others beside them, moving too.
+        """
+        crowd = 0
+        columns, rows = WIDTH // CELL, HEIGHT // CELL
+        for gx in range(int((target.x - DAZZLE_RANGE) // CELL), int((target.x + DAZZLE_RANGE) // CELL) + 1):
+            for gy in range(int((target.y - DAZZLE_RANGE) // CELL), int((target.y + DAZZLE_RANGE) // CELL) + 1):
+                crowd += sum(other.dazzles and other.moving and other is not target and other is not c
+                             and self._offset(target, other)[0] < DAZZLE_RANGE
+                             for other in grid.get((gx % columns, gy % rows), ()))
+        return self.rng.gauss(0, DAZZLE_ERROR * min(1, crowd / DAZZLE_CROWD)) if crowd else 0.0
 
     def _crowded(self, x, y, gap, grid):
         """Whether anything living on light is within `gap` of here."""
