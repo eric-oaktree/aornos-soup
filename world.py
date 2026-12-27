@@ -348,7 +348,10 @@ class World:
             self._dry(c, ticks)
         if self.terrain.blooms and c.age % SICKEN_EVERY < ticks and not c.is_plant:
             self._sicken(c)
-        self._heal(c, ticks)
+        if c.bleeding or c.venom:
+            c.suffer(ticks)
+        else:
+            self._heal(c, ticks)
         if not c.dormant:
             c.grow_up()
         if c.age % STRAIN_EVERY < ticks:
@@ -496,7 +499,7 @@ class World:
     def _heal(self, c, ticks=1):
         full = c.vitals['health']
         if c.health < full and c.energy > c.build_cost * HEAL_RESERVE:
-            healed = min(full * HEAL_RATE * c.vitals['metabolic_pace'] * c.activity * ticks, full - c.health)
+            healed = min(full * HEAL_RATE * (1.0 if c.is_plant else c.vigor) * c.vitals['metabolic_pace'] * c.activity * ticks, full - c.health)
             c.health += healed
             c.lost = max(0.0, c.lost - healed / full)
             c.energy -= healed / full * c.build_cost
@@ -522,7 +525,7 @@ class World:
         self._swim(c, heading, distance, depth)
 
         target = touching if wants_bite and touching else family if wants_family else None
-        if target and c.vitals['bite']:
+        if target and c.vitals['bite'] and not c.spares(target):
             self._eat(c, target, ticks)
 
         if wants_defend and attacker and self._touching(c, attacker):
@@ -552,7 +555,7 @@ class World:
         kept = c.digestion(target)
         if self._waits(c):
             strength *= c.grip_on(target)
-        source = 'plants' if target.lives_on_light else 'remains' if target.role == 'remains' else 'animals'
+        source = 'plants' if target.lives_on_light else 'remains' if target.role == 'remains' and not target.hunted_by(c) else 'animals'
         taken = c.bite(target, strength * c.willing(target))     # bitter food is let go sooner
         if c.vitals['light'] and self._anchored(c):
             kept *= TRAP_ENERGY
@@ -645,8 +648,8 @@ class World:
         for gx in range(int((c.x - reach) // CELL), int((c.x + reach) // CELL) + 1):
             for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
-                    if other is not c and other.alive and self._touching(c, other) and not c.close_kin(other):
-                        worth = c.digestion(other) * c.hold(other) * c.willing(other)
+                    if other is not c and other.alive and self._touching(c, other) and not c.close_kin(other) and not c.spares(other):
+                        worth = c.digestion(other) * c.hold(other) * c.cuts(other) * c.willing(other)
                         if waits:
                             worth *= c.grip_on(other)
                         if worth > richest:
@@ -714,6 +717,7 @@ class World:
 
     def _swim(self, c, heading, distance, depth):
         """Move it under its own power, for a tick."""
+        distance *= c.freedom * c.vigor
         if depth and distance and not c.vitals['speed']:
             # It feels as far ahead as it would get in TWITCH_EVERY ticks. Any closer, and the tide leaves it on the beach.
             ahead, stride = math.radians(heading), distance * TWITCH_EVERY
@@ -770,7 +774,7 @@ class World:
                             if gap < touched_family_gap:
                                 touched_family, touched_family_gap = other, gap
                         else:
-                            worth = c.digestion(other) * c.hold(other) * c.willing(other)
+                            worth = c.digestion(other) * c.hold(other) * c.cuts(other) * c.willing(other)
                             if worth > taste:
                                 touched, taste, bitter = other, worth, other.vitals['bitter']
                     if gap < smell_range * smell_range:

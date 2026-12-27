@@ -29,7 +29,9 @@ FORMAT = 6      # raise this when a change to the simulation means that older sa
 LIVED = ('id', 'x', 'y', 'facing', 'generation', 'age', 'children', 'dead', 'eaten', 'lost', 'leafy_line', 'first_leaf', 'held',
          'clinging', 'habit', 'grows_at', 'dormant', 'activity', 'rest_until', 'energy_then', 'earned', 'income',
          'usual_income', 'last_moved', 'water', 'last_smell', 'fed', 'strain', 'pace', 'calling', 'clicking', 'choking', 'parentage',
-         'bitten_at', 'health', 'last_health', 'ache', 'ordeal', 'energy', 'lifespan', 'next_breeding')
+         'bitten_at', 'health', 'last_health', 'ache', 'ordeal', 'energy', 'lifespan', 'next_breeding',
+         'bleeding', 'venom', 'seized', 'wounded_by')
+LATER = ('fed', 'strain', 'bleeding', 'venom', 'seized', 'wounded_by')      # those that older saves leave out
 WORLD = ('tick', 'lit', 'light_found', 'arrivals', 'history', 'births', 'paired')
 
 
@@ -118,7 +120,7 @@ def _thaw(data):
     for body in data['creatures']:
         c = Creature(body['dna'], size=body['size'])
         for name in LIVED:
-            if name in body or name not in ('fed', 'strain'):       # which the first saves leave out
+            if name in body or name not in LATER:
                 setattr(c, name, body[name])
         if len(body['nerves']) != SLOTS:
             raise ValueError('that saved world is damaged')
@@ -134,7 +136,7 @@ def _thaw(data):
     world.remains = []
     for body in data['remains']:
         r = Remains.__new__(Remains)
-        vars(r).update(body, bitten_by=None, bitten_at=0)
+        vars(r).update({'hunters': []} | body, bitten_by=None, bitten_at=0)
         world.remains.append(r)
     world.niches = {(role, water): (dna, lines[line]) for role, water, dna, line in data['niches']}
     world.museum = Museum(_set_dice(data['museum dice']))

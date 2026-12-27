@@ -20,10 +20,25 @@ BASE_MASS = 4.0         # mass at which it is half that. A flat price would star
 UPKEEP_RATE = 0.045
 NERVE_UPKEEP = 0.0005   # per nerve gene, so useless wiring has a small price. A speck pays about 0.02 in all
 MOVE_COST = 0.004       # energy per unit of mass per unit moved, with ordinary muscles
-KIN_DIET = 0.25         # and whose ability to digest flesh is this close
+KIN_DIET = 0.1          # and whose ability to digest flesh is this close. Any looser, and the first of a line to turn to flesh take the
+                        # grazers around them for family, and starve among them
 BITE_STRENGTH = 0.08
 SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
 BIG_GUARD = 2.0         # how fast a bite weakens on bigger flesh: twice the size, 1 / 2 ** BIG_GUARD the damage
+BLUNT = 0.2             # how well the broadest jaws bite live flesh, compared with the narrowest. Otherwise a crowd of grazers eats
+                        # any cousin whose jaws have changed enough for it to look like a stranger, and nothing gets to be a hunter
+KEEN = 2.0              # and how well the narrowest do, compared with a bite of leaves
+SEIZE = 0.7             # share of its speed that prey loses while the narrowest jaws have hold of it. Bigger prey loses less
+SEIZED_FOR = 4          # ticks that a bite holds it for. The least it can be is the ticks between bites
+BLEEDS = 2.0            # what a wound from the narrowest jaws goes on to bleed, compared with the bite that made it. Nothing heals meanwhile
+CLOTS = 0.03            # share of its bleeding that stops per tick
+VENOM = 1.0             # harm per tick from each unit of poison that the narrowest jaws leave in a bite, in a body of mass 1
+VENOM_FADES = 0.015     # share of it that wears off per tick
+WOUND_CLOSED = 0.0005   # share of its health lost per tick below which a wound has closed
+CREDIT = 300            # ticks after its last bite that an animal dying of its wounds still counts as hunted down
+PRIME = 0.6             # share of its life after which an animal starts to slow down
+FRAIL = 0.5             # share of its speed and healing that is gone by the end
+SATED = 0.9             # how full of energy an animal has to be, as a share of its store, to let live prey be
 SPIKE_REACH = 0.5       # each unit of spike lets a hunter tackle flesh this much bigger, in multiples of itself
 RAM_STRENGTH = 0.01     # damage per unit of mass when defending
 FIGHT_COST = 0.02       # energy per unit of mass per tick of defending, with ordinary muscles: like moving 5 units
@@ -255,6 +270,11 @@ class Creature:
         self.young = []         # children still young enough to care for
         self.bitten_by = None
         self.bitten_at = 0      # its age when last bitten
+        self.lifespan = self.longevity      # the world gives each its own
+        self.bleeding = 0.0     # health it loses per tick to wounds
+        self.venom = 0.0        # and to venom
+        self.wounded_by = []    # the ids of what bit it last, and of the parents of that
+        self.seized = 0.0       # share of its speed that whatever bit it is holding back
         self.hue = self.parts[0].hue
         self.color = int(self.hue * HUE_BINS)
         self.health = self.last_health = self.vitals['health']
@@ -510,6 +530,32 @@ class Creature:
         leafy = other.vitals['leafiness']
         return leafy + (1 - leafy) * size ** -BIG_GUARD
 
+    def cuts(self, other):
+        """How well its jaws bite into `other`, compared with leaves. Broad ones hardly hurt live flesh, spikes or no, unless it is a soft speck."""
+        if other.is_plant or isinstance(other, Remains):
+            return 1.0
+        sharp = BLUNT + (KEEN - BLUNT) * self.vitals['flesh_jaws']
+        return max(sharp, sharp + (1 - sharp) * max(other.tiny, other.vitals['leafiness']))
+
+    @property
+    def sated(self):
+        """Whether it is so full that it would waste most of a kill."""
+        return self.energy >= self.build_cost * self.vitals['energy_store'] * SATED
+
+    def spares(self, other):
+        """Whether it leaves live prey alone for now, being full. It may still graze, or pick at the dead."""
+        return self.sated and not other.is_plant and not isinstance(other, Remains)
+
+    @property
+    def vigor(self):
+        """The share of its speed and healing that age has left it."""
+        return 1 - FRAIL * min(1.0, max(0.0, self.age / self.lifespan - PRIME) / (1 - PRIME))
+
+    @property
+    def freedom(self):
+        """The share of its speed that it has left, when something may have it in its jaws."""
+        return 1 - self.seized if self.seized and self.age - self.bitten_at <= SEIZED_FOR else 1.0
+
     def grip_on(self, other):
         """How much of a bite tells, 0 to 1, for a mouth that waits for its prey to touch it.
 
@@ -526,7 +572,7 @@ class Creature:
         if not self.vitals['bite']:
             return 0.0
         strength = self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
-        return strength / (1 + other.protection) * self.hold(other)
+        return strength / (1 + other.protection) * self.hold(other) * self.cuts(other)
 
     @property
     def protection(self):
@@ -555,6 +601,12 @@ class Creature:
         other.health -= damage
         other.lost += share
         other.bitten_by, other.bitten_at = self, other.age
+        if not isinstance(other, Remains):
+            # What waits for its prey has a grip of its own.
+            if not other.is_plant:
+                other.wound(self, damage, strength)
+                other.wounded_by = [self.id, *self.parentage]
+            other.seized = 0.0 if self.vitals['light'] else SEIZE * self.vitals['flesh_jaws'] * min(1.0, self.vitals['mass'] / other.vitals['mass'])
         stored = other.energy * share
         other.energy -= stored
         # Being spiky hurts whoever is biting, and so does poison, unless the biter has as much itself or an antidote.
@@ -562,6 +614,21 @@ class Creature:
         proof = self.vitals['poison'] + ANTIDOTE * self.vitals['antidote']
         self.health -= strength * max(0.0, other.vitals['poison'] - proof) * POISON_STRENGTH
         return other.build_cost * share + stored
+
+    def wound(self, biter, damage, strength):
+        """Leave a bite that goes on doing harm, so that a hunter can let go and follow. It takes narrow jaws."""
+        sharp = biter.vitals['flesh_jaws']
+        self.bleeding += damage * sharp * BLEEDS * CLOTS
+        proof = self.vitals['poison'] + ANTIDOTE * self.vitals['antidote']
+        self.venom += max(0.0, biter.vitals['poison'] - proof) * sharp * strength * VENOM * VENOM_FADES / self.vitals['mass']
+
+    def suffer(self, ticks=1):
+        """Lose health to old wounds and venom, as both wear off."""
+        self.health -= (self.bleeding + self.venom) * ticks
+        self.bleeding *= (1 - CLOTS) ** ticks
+        self.venom *= (1 - VENOM_FADES) ** ticks
+        if self.bleeding + self.venom < self.vitals['health'] * WOUND_CLOSED:
+            self.bleeding = self.venom = 0.0
 
     @property
     def attacker(self):
@@ -618,6 +685,13 @@ class Remains:
                        'woody': v['woody'], 'poison': 0.0, 'bitter': 0.0, 'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
         self.lost = creature.lost
         self.bitten_by, self.bitten_at = None, 0
+        # Whatever killed it, for it is no scavenger that eats what it hunted down, nor is its family.
+        hunted = creature.health <= 0 and creature.age - creature.bitten_at <= CREDIT and not creature.is_plant
+        self.hunters = creature.wounded_by if hunted else []
+
+    def hunted_by(self, eater):
+        """Whether it is the kill of this eater, or of its parent, child, brother or sister."""
+        return bool(self.hunters) and (eater.id in self.hunters or any(p in self.hunters for p in eater.parentage))
 
     def scent(self, near):
         strength = self.vitals['mass'] * near

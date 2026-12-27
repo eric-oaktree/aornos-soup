@@ -399,6 +399,9 @@ SOAK_DEPTH, SOAK_CLIFF = 4.0, 4
 # Leaves that share a body with a mouth do worse at being leaves, as a flytrap's do. This is the most of its share of
 # the light that a mouth can cost, and the mouth, compared with the leaves, that costs half as much.
 TRAP_SHADE, TRAP_HALF = 0.7, 0.02
+# How much better jaws in between do than the average of the two extremes, which 1 would give them. It lets a grazer get by while its line
+# turns to flesh. Much more, and a gut for everything would be good at both.
+GUT_BEND = 1.3
 
 
 def on_both_sides(parts):
@@ -466,8 +469,9 @@ def stats(parts):
         "breathe_water": min(1.0, BREATH * gilled + leaf_air + skin),
         "attack": sum(p.length for p in by_kind["spike"]) / 10,
         "bite": area("mouth"),
-        "digest_leaf": 0.1 + 0.6 * (1 - flesh_eater),
-        "digest_flesh": 0.1 + 0.8 * flesh_eater,
+        "flesh_jaws": flesh_eater,
+        "digest_leaf": 0.1 + 0.6 * (1 - flesh_eater ** GUT_BEND),
+        "digest_flesh": 0.1 + 0.8 * flesh_eater ** (1 / GUT_BEND),
         "armor": area("armor"),
         "light": leaves,
         "leafage": sum(p.mass for p in by_kind["leaf"]) / mass,     # the share of the body that is leaf

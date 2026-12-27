@@ -159,6 +159,10 @@ within a species, and each color has a variety name, such as *viridis* for green
 - **Grazers eat the leaves first.** A stripped plant has only its buds to catch light with, but needs little to live on while its leaves grow back.
   Its stem is poor food and its wood is none, so grazers move on. Specks are so soft that they are eaten whole.
   Bitten leaves have ragged edges, and a chewed stem has pale bite marks.
+- **Hunting takes narrow jaws.** They bite deep into flesh, hold prey back, and leave wounds that bleed until they clot, so a hunter can
+  strike once and follow. Broad jaws hardly hurt anything alive but the smallest specks, even with spikes. A poison gland behind narrow
+  jaws makes venom. One kill lasts: a full hunter leaves live prey alone, and its close family can share the carcass.
+- **The old slow down.** Animals lose up to half their speed and healing over the last 40% of their lives, hunters too.
 - **Poison blooms** drift over land and sea, so there is no place that is always safe. Eyes see them coming, noses find them
   foul, and an antidote gland makes them harmless. Plants don't mind them.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
@@ -183,7 +187,7 @@ Each sense has ways to beat it, and each of those has a price.
 | | Lure gland | Smells of leaves, which draws grazers | A stronger smell |
 | | Antennae on both sides | Tell which way a smell comes from | Twice the upkeep of one |
 | | Stink gland | Drives off noses that are close | Smelled from further off |
-| Taste | Poison gland | Hurts whatever bites it, and tastes bitter | The dearest gland |
+| Taste | Poison gland | Hurts whatever bites it, tastes bitter, and is venom behind narrow jaws | The dearest gland |
 | | Bitters gland | Tastes of poison without having any | Useless against eaters that don't mind bitterness |
 | | Fussy mouth | Lets go of bitter food | Wastes meals on bluffs |
 | | Antidote gland | Can eat poison, and stand poison blooms | Digests everything less well |

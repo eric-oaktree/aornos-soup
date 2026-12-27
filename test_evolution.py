@@ -950,11 +950,13 @@ class PairingTest(unittest.TestCase):
         self.assertTrue(any(not {'eye', 'fin'} & kinds for kinds in found))
 
     def test_most_first_cells_have_two_parents_and_some_have_one(self):
-        world = World(seed=1)
-        for _ in range(2500):
-            world.step()
-        self.assertGreater(world.paired, world.births * 0.35)
-        self.assertLess(world.paired, world.births)
+        worlds = [World(seed=seed) for seed in (1, 2, 3)]       # one alone can be well above or below the usual 0.39
+        for world in worlds:
+            for _ in range(2500):
+                world.step()
+        paired, births = sum(w.paired for w in worlds), sum(w.births for w in worlds)
+        self.assertGreater(paired, births * 0.35)
+        self.assertLess(paired, births)
 
 
 class SeasonTest(unittest.TestCase):
@@ -1876,6 +1878,134 @@ class RemainsTest(unittest.TestCase):
         self.assertGreater(senses[SENSES.index('still near')], 0)
 
 
+class HuntTest(unittest.TestCase):
+    """What gets a line from grazing to hunting, and lets one kill feed a hunter for a while."""
+    SPIKE = gene(kind=0.45, attach=0.1, length=0.5, repeat=0.1)
+
+    @staticmethod
+    def eater(length, width, *extras):
+        """A swimmer of an ordinary size, with jaws of this shape."""
+        return Creature(FISH[:4 * GENE_SIZE] + gene(kind=0.56, attach=0.4, position=0.95, length=length, width=width, mirror=0.2, repeat=0.2)
+                        + [v for e in extras for v in e])
+
+    def setUp(self):
+        self.grazer, self.between, self.hunter = self.eater(0, 0.7), self.eater(0.4, 0.4), self.eater(0.7, 0)
+        self.world = World(seed=1, founders=(), plain=True)
+
+    def test_broad_jaws_hardly_hurt_live_flesh_even_with_spikes(self):
+        prey = self.eater(0.4, 0.4)
+        self.assertLess(self.grazer.cuts(prey), self.between.cuts(prey))
+        self.assertLess(self.between.cuts(prey), self.hunter.cuts(prey))
+        spiky = [self.eater(*jaws, self.SPIKE) for jaws in ((0, 0.7), (0.7, 0))]
+        self.assertLess(spiky[0].bite_damage(prey) * 5, spiky[1].bite_damage(prey))
+        for soft in (Creature(PLANT), Remains(prey)):
+            self.assertEqual(self.grazer.cuts(soft), 1)
+        self.assertGreater(self.grazer.cuts(Creature(SOAKER)), 0.8)     # anything can eat a speck
+
+    def test_a_line_turning_to_flesh_soon_stops_taking_grazers_for_family(self):
+        turning = self.eater(0.2, 0.45)
+        self.assertLess(turning.vitals['flesh_jaws'] - self.grazer.vitals['flesh_jaws'], 0.35)
+        self.assertFalse(turning.looks_like(self.grazer))
+        self.assertTrue(self.grazer.looks_like(self.eater(0, 0.68)))
+
+    def test_narrow_jaws_hold_prey_back_for_a_moment(self):
+        for biter, least, most in ((self.hunter, 0.2, 0.5), (self.grazer, 0.95, 1)):
+            prey = self.eater(0, 0.7)
+            self.assertEqual(prey.freedom, 1)
+            biter.bite(prey)
+            self.assertTrue(least <= prey.freedom <= most, prey.freedom)
+            prey.age += creatures_module.SEIZED_FOR + 1
+            self.assertEqual(prey.freedom, 1)
+
+    def test_a_seized_animal_swims_slower(self):
+        free, caught = self.eater(0, 0.7), self.eater(0, 0.7)
+        self.hunter.bite(caught)
+        for c in (free, caught):
+            c.x = c.y = 500
+            self.world._swim(c, 0, 5, 0)
+        self.assertLess(caught.x, free.x)
+
+    def test_wounds_go_on_bleeding_until_they_clot(self):
+        prey = self.eater(0, 0.7)
+        self.hunter.bite(prey, 2)
+        after = prey.health
+        self.assertGreater(prey.bleeding, 0)
+        for _ in range(2000):
+            prey.suffer()
+        self.assertEqual(prey.bleeding, 0)
+        self.assertLess(prey.health, after)
+        plant = Creature(PLANT)
+        self.hunter.bite(plant)
+        self.assertEqual(plant.bleeding, 0)
+
+    def test_a_poison_gland_behind_narrow_jaws_is_venom(self):
+        poison = gene(kind=0.98, attach=0.1, hue=0.5)
+        prey, immune = self.eater(0, 0.7), self.eater(0, 0.7, poison)
+        venomous = self.eater(0.7, 0, poison)
+        self.assertGreater(venomous.vitals['poison'], 0)
+        venomous.bite(prey)
+        venomous.bite(immune)
+        self.assertGreater(prey.venom, 0)
+        self.assertEqual(immune.venom, 0)
+        harmless = self.eater(0, 0.7)
+        self.hunter.bite(harmless)
+        self.assertEqual(harmless.venom, 0)
+
+    def test_a_full_hunter_lets_live_prey_be_but_not_the_dead(self):
+        prey, dead, plant = self.eater(0, 0.7), Remains(self.eater(0, 0.7)), Creature(PLANT)
+        self.assertFalse(self.hunter.spares(prey))
+        self.hunter.energy = self.hunter.build_cost * self.hunter.vitals['energy_store']
+        self.assertEqual([self.hunter.spares(o) for o in (prey, dead, plant)], [True, False, False])
+
+    def test_what_bleeds_to_death_counts_as_hunted_by_its_killer_and_its_family(self):
+        prey, child, stranger = self.eater(0, 0.7), self.eater(0.7, 0), self.eater(0.7, 0)
+        child.parentage = [self.hunter.id]
+        self.hunter.bite(prey)
+        prey.age += 100         # long after it has forgotten who bit it
+        self.assertIsNone(prey.attacker)
+        prey.health = -0.01
+        carcass = Remains(prey)
+        for eater, source in ((self.hunter, 'animals'), (child, 'animals'), (stranger, 'remains')):
+            self.world._eat(eater, carcass)
+            self.assertGreater(eater.eaten[source], 0)
+        starved = self.eater(0, 0.7)
+        self.hunter.bite(starved)
+        starved.energy = 0
+        self.assertFalse(Remains(starved).hunted_by(self.hunter))
+
+    def test_animals_slow_down_with_age(self):
+        c = self.grazer
+        c.age = c.lifespan * 0.5
+        self.assertEqual(c.vigor, 1)
+        c.age = c.lifespan * 0.8
+        middle = c.vigor
+        c.age = c.lifespan
+        self.assertTrue(c.vigor < middle < 1)
+        self.assertAlmostEqual(c.vigor, 1 - creatures_module.FRAIL)
+
+    def test_wounds_and_kills_are_saved(self):
+        w = self.world
+        prey, killed = w.add(FISH), w.add(FISH)
+        for c in (prey, killed):
+            self.hunter.bite(c)
+        killed.health = -0.01
+        w.remains.append(Remains(killed))
+        w.creatures.remove(killed)
+        data = json.loads(json.dumps(saves.freeze(w)))
+        again = saves.thaw(data)
+        for name in ('bleeding', 'venom', 'seized', 'wounded_by'):
+            self.assertEqual(getattr(again.creatures[0], name), getattr(prey, name))
+        self.assertTrue(again.remains[0].hunted_by(self.hunter))
+        for body in data['creatures']:      # saves from before there were wounds
+            for name in ('bleeding', 'venom', 'seized', 'wounded_by'):
+                del body[name]
+        del data['remains'][0]['hunters']
+        older = saves.thaw(data)
+        self.assertEqual(older.creatures[0].bleeding, 0)
+        self.assertFalse(older.remains[0].hunted_by(self.hunter))
+        older.step()
+
+
 class TradeOffTest(unittest.TestCase):
     MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
     LEAF = gene(kind=0.96, attach=0, mirror=0.9, repeat=0.7)
@@ -1937,7 +2067,7 @@ class TissueTest(unittest.TestCase):
         self.assertEqual(big.hold(small), 1)
         self.assertEqual(small.hold(animal(0.05)), 1)
         self.assertLess(small.hold(big), 0.1)
-        self.assertAlmostEqual(small.bite_damage(big), small.vitals['bite'] * BITE_STRENGTH * small.hold(big))
+        self.assertAlmostEqual(small.bite_damage(big), small.vitals['bite'] * BITE_STRENGTH * small.hold(big) * small.cuts(big))
         spike = gene(kind=0.45, attach=0.1, length=0.9, repeat=0.1)
         self.assertGreater(animal(0.05, spike).hold(big), 2 * small.hold(big))
         # Size is no help to plants, or to the dead, and only some to a leafy animal.
