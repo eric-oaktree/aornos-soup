@@ -1,0 +1,21 @@
+[package]
+name = "spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+# Sines and the like in plain Rust, so that every machine gets the same answer. Without it they are the system's own.
+same-everywhere = ["dep:libm"]
+
+[dependencies]
+libm = { version = "0.2", optional = true }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1
