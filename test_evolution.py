@@ -330,6 +330,25 @@ class WorldTest(unittest.TestCase):
         self.assertEqual(len(first['bodies']), len(first['creatures']))
         self.assertEqual(simulation.step(0, first['newest'])['bodies'], [])
 
+    def test_grazed_plants_are_drawn_bitten_and_sent_again(self):
+        simulation = Simulation()
+        plant = simulation.world.add(PLANT)
+        first = simulation.step(0, 0)
+        def sent(seen):
+            return {b['id']: b['svg'] for b in simulation.step(0, first['newest'], seen=seen)['bodies']}
+        looks, leafage = [next(b['svg'] for b in first['bodies'] if b['id'] == plant.id)], plant.vitals['leafage']
+        for stage, lost in ((1, leafage * 0.2), (3, leafage), (4, leafage + 0.1), (6, 1)):
+            simulation.world.tick += 1
+            plant.lost = lost
+            self.assertEqual(viewer.grazed(plant), stage)
+            looks.append(sent(simulation.world.tick - 1)[plant.id])
+            self.assertEqual(sent(simulation.world.tick), {})       # once is enough for each page
+            self.assertEqual(set(sent(simulation.world.tick - 1)), {plant.id})      # but another may not have it yet
+        self.assertEqual(len(set(looks)), 5)
+        simulation.world.tick += 1
+        plant.lost = 0
+        self.assertEqual(sent(simulation.world.tick - 1)[plant.id], looks[0])       # grown back
+
     def test_a_request_stops_when_its_time_is_up(self):
         simulation = Simulation()
         self.assertEqual(simulation.step(100, 0, patience=0)['tick'], 1)       # never none, or a slow world would stand still

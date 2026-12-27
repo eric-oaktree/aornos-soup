@@ -144,7 +144,9 @@ let epoch = '', daylight = 1, newest = 0, creatures = [], paused = false, picked
 // Drawing an SVG every frame is slow, so each body is painted to a small canvas, and again only
 // when the view is close enough to need it sharper.
 function addSprite({id, svg, side}) {
-  const sprite = {side, image: null, source: null, sharp: 0}
+  // One that is sent again, as it was grazed or grew back, shows its old look until the new one is ready.
+  const {image: old = null, source = null, sharp = 0} = sprites.get(id) ?? {}
+  const sprite = {side, image: old, source, sharp}
   sprites.set(id, sprite)
   const image = new Image()
   image.onload = () => { sprite.source = image; paintSprite(sprite) }
@@ -535,7 +537,7 @@ async function advance(ticks) {
   if (busy) return
   busy = true
   try {
-    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&epoch=${epoch}`, 'POST').finally(() => { busy = false })
+    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&seen=${tick}&epoch=${epoch}`, 'POST').finally(() => { busy = false })
     if (epoch !== s.epoch) {    // another world, where the same ids are other creatures
       if (epoch) dismiss()
       epoch = s.epoch

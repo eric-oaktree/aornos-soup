@@ -150,6 +150,7 @@ within a species, and each color has a variety name, such as *viridis* for green
   times as far, for a price. Nothing looks at a plant that has been eaten to a stump.
 - **Grazers eat the leaves first.** A stripped plant has only its buds to catch light with, but needs little to live on while its leaves grow back.
   Its stem is poor food and its wood is none, so grazers move on. Specks are so soft that they are eaten whole.
+  Bitten leaves have ragged edges, and a chewed stem has pale bite marks.
 - **Poison blooms** drift over land and sea, so there is no place that is always safe. Eyes see them coming, noses find them
   foul, and an antidote gland makes them harmless. Plants don't mind them.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.

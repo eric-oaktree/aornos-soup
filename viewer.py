@@ -34,7 +34,7 @@ import saves
 from body import KINDS, body_plan, grow
 from nerves import ACTIONS, FEELS, MOVERS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
-from drawing import decode, encode, frame, looks, svg
+from drawing import decode, encode, frame, grazed, looks, svg
 from genome import mutability, random_dna, split
 from metabolism import TRAITS as METABOLIC
 from settings import LENGTHS, SIZES, Settings, form
@@ -295,6 +295,7 @@ class Simulation:
     def _begin(self, world, run):
         self.world, self.run = world, run
         self.saved_at = self.kept_at = world.tick
+        self.shown = {}     # creature id -> (how far it is grazed, the tick when that was first noticed)
         self.epoch = secrets.token_hex(4)   # tells pages that this is another world, where ids start afresh
 
     def _save(self):
@@ -373,10 +374,11 @@ class Simulation:
             for _ in range(RELEASED):
                 self.world.add(dna)
 
-    def step(self, ticks, since, epoch=None, patience=math.inf):
+    def step(self, ticks, since, epoch=None, patience=math.inf, seen=math.inf):
         """Run some ticks, or as many of them as fit in `patience` seconds, but at least one.
 
-        Bodies are only sent for creatures the page hasn't seen, or all if it last saw another world."""
+        Bodies are only sent for creatures the page hasn't seen or that were grazed or grew back after `seen`,
+        the tick it last saw, or all if it last saw another world."""
         with self.lock:
             if epoch is not None and epoch != self.epoch:
                 ticks = since = 0
@@ -390,6 +392,10 @@ class Simulation:
             if self.world.tick - self.kept_at >= KEEP_EVERY:
                 self._keep()
             alive = self.world.creatures
+            shown, self.shown = self.shown, {}
+            for c in alive:
+                before, now = shown.get(c.id, (0, 0)), grazed(c)
+                self.shown[c.id] = before if before[0] == now else (now, self.world.tick)
             return {
                 'tick': self.world.tick,
                 'epoch': self.epoch,
@@ -399,8 +405,8 @@ class Simulation:
                 'daylight': round(self.world.daylight, 2),
                 'newest': max((c.id for c in alive), default=since),
                 'creatures': [[c.id, round(c.x, 1), round(c.y, 1), round(c.facing), round(c.scale, 2)] for c in alive],
-                'bodies': [{'id': c.id, 'svg': svg(c.parts), 'side': round(frame(c.parts)[2] * SCALE, 1)}
-                           for c in alive if c.id > since],
+                'bodies': [{'id': c.id, 'svg': svg(c.parts, self.shown[c.id][0]), 'side': round(frame(c.parts)[2] * SCALE, 1)}
+                           for c in alive if c.id > since or self.shown[c.id][1] > seen],
                 'remains': [[round(r.x), round(r.y), round(r.radius * r.health / r.vitals['health'], 1)]
                             for r in self.world.remains if r.alive],
                 'history': self.world.history,
@@ -487,6 +493,8 @@ class Simulation:
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
             if {'filter', 'mouth'} <= {part.kind for part in c.parts}:
                 facts.append(('Its filter', "idle: it can't eat broth while it has another mouth"))
+            if c.vitals['leafage'] and c.lost:
+                facts.append(('Leaves left', f'{100 * c.foliage:.0f}%, after grazing'))
             if not c.grown:
                 facts.append(('Growing', f'{100 * c.size:.0f}% of its full weight'))
             if c.parentage:
@@ -509,7 +517,7 @@ class Simulation:
                       for name in TRAITS if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
             return {'alive': True, 'name': museum.called(c),
-                    'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
+                    'html': f'{svg(c.parts, grazed(c))}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
                             f'<table>{rows}</table>{wiring(c.dna, self.world.origins)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
 
@@ -566,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == '/world/step':
                 ticks = min(max(int(query.get('ticks', 1)), 0), MAX_TICKS)
-                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch'), PATIENCE))
+                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch'), PATIENCE, float(query.get('seen', 'inf'))))
             elif url.path == '/world/reset':
                 self.simulation.reset(Settings.make(query))
                 self._send_json({})
