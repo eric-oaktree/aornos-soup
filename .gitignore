@@ -4,5 +4,7 @@ __pycache__/
 /museum/
 # and worlds saved to go on with
 /worlds/
+# and creatures you kept
+/zoo/
 /.claude/worktrees/
 .venv/

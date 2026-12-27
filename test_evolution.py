@@ -27,6 +27,7 @@ import nerves
 import saves
 import viewer
 import world as world_module
+import zoo
 from drawing import DRAW_ORDER, looks, svg
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna, split
 from metabolism import TRAITS, metabolic_traits, metabolism
@@ -2685,6 +2686,112 @@ class MetabolismTest(unittest.TestCase):
         self.assertEqual(self.made(dormancy=0.2).vitals['dormancy'], 0)
 
 
+class ZooTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for module in (saves, museum, zoo):
+            patch = mock.patch.object(module, 'FOLDER', Path(folder.name) / module.__name__)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_creature_is_kept_exactly_and_only_once(self):
+        simulation = Simulation(Settings(seed=1))
+        c = simulation.world.creatures[0]
+        self.assertFalse(simulation.inspect(c.id)['kept'])
+        key = simulation.keep(c.id)
+        self.assertTrue(simulation.inspect(c.id)['kept'])
+        self.assertEqual(simulation.keep(c.id), key)
+        found, = zoo.kept()
+        self.assertEqual((found['key'], found['dna'], found['species']), (key, c.dna, museum.called(c)))
+        self.assertIn('seed 1 at tick 0', found['origin'])
+        with self.assertRaises(ValueError):
+            simulation.keep(-1)
+        simulation.reset(Settings(seed=2, start='blank'))       # and it goes into another world
+        simulation.release(found['dna'], 5)
+        self.assertEqual([c.dna for c in simulation.world.creatures], [found['dna']] * 5)
+
+    def test_creatures_can_be_renamed_and_removed_but_starters_stay(self):
+        key = zoo.keep(FISH, 'Some species', 'Here.')
+        zoo.rename(key, '  Bub  bles ')
+        zoo.keep(FISH, 'Some species', 'There.')        # which doesn't undo that
+        self.assertEqual((zoo.read(key)['name'], zoo.read(key)['origin']), ('Bub bles', 'Here.'))
+        zoo.rename(key, '')
+        self.assertEqual(zoo.read(key)['name'], 'Some species')
+        with self.assertRaises(ValueError):
+            zoo.rename(key, 'x' * (zoo.LONGEST + 1))
+        for starter in zoo.STARTERS:
+            for change in (zoo.remove, lambda key: zoo.rename(key, 'Mine')):
+                with self.assertRaises(ValueError):
+                    change(starter)
+        zoo.remove(key)
+        self.assertEqual(zoo.kept(), [])
+
+    def test_bad_files_and_keys_are_turned_away(self):
+        good = zoo.keep(FISH, 'Fine', 'Here.')
+        record = json.loads((zoo.FOLDER / f'{good}.json').read_text())
+        for n, bad in enumerate(('', '[]', '{}', *(json.dumps({**record, 'dna': dna}) for dna in ([], [0.5], [2] * GENE_SIZE, ['x'] * GENE_SIZE, None)))):
+            (zoo.FOLDER / f'{n:012x}.json').write_text(bad)
+            with self.assertRaises(ValueError, msg=bad):
+                zoo.read(f'{n:012x}')
+        self.assertEqual([found['key'] for found in zoo.kept()], [good])
+        for key in ('', '../../x', 'f' * 12, good + '\n'):
+            with self.assertRaises(ValueError):
+                zoo.read(key)
+
+    def test_the_pages_keep_show_and_release_creatures(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def ask(path, form=None, **headers):
+            with urlopen(Request(f'http://127.0.0.1:{server.server_port}{path}', form, headers), timeout=10) as reply:
+                return reply.url, reply.read().decode()
+        with mock.patch.object(Handler, 'simulation', Simulation(Settings(seed=1, start='blank'))):
+            world = Handler.simulation.world
+            self.assertIn('Nothing yet', ask('/zoo')[1])
+            url, html = ask(f'/zoo/keep?dna={encode(FISH)}', b'')
+            key = url.partition('?id=')[2]
+            self.assertIn(f'/?dna={encode(FISH)}', html)        # the way to the breeder
+            ask(f'/zoo/rename?id={key}', b'name=%3Cb%3EBob')
+            self.assertIn('&lt;b&gt;Bob', ask('/zoo')[1])
+            self.assertNotIn('<b>Bob', ask('/zoo')[1] + ask(f'/zoo?id={key}')[1])
+            self.assertTrue(ask(f'/zoo/release?id={key}', b'count=3')[0].endswith('/world'))
+            self.assertEqual(len(world.creatures), 3)
+            ask('/zoo/release?id=first-cell', b'count=4')
+            self.assertEqual(len({tuple(c.dna) for c in world.creatures[3:]}), 4)       # each with wires of its own
+            for form in (b'count=0', b'count=9999', b'count=x'):
+                with self.assertRaises(HTTPError) as refused:
+                    ask(f'/zoo/release?id={key}', form)
+                self.assertEqual(refused.exception.code, 400)
+                refused.exception.close()
+            with self.assertRaises(HTTPError) as refused:
+                ask(f'/zoo/remove?id={key}', b'', Origin='http://elsewhere.example')
+            self.assertEqual(refused.exception.code, 403)
+            refused.exception.close()
+            self.assertEqual(len(world.creatures), 7)
+            ask(f'/zoo/remove?id={key}', b'')
+            self.assertEqual(zoo.kept(), [])
+
+
+class BlankWorldTest(unittest.TestCase):
+    def test_nothing_lives_there_until_it_is_released(self):
+        simulation = Simulation(Settings.make({'seed': 3, 'start': 'blank'}))
+        world = simulation.world
+        self.assertEqual(simulation.step(50, 0)['creatures'], [])
+        self.assertTrue(world.origins)
+        simulation.release(WATER_PLANT, 20)
+        for _ in range(300):
+            world.step()
+        self.assertGreater(len(world.creatures), 0)
+        self.assertIsNone(world.light_found)        # it was given leaves, and didn't find them
+
+    def test_it_can_be_saved_and_loaded(self):
+        again = saves.thaw(json.loads(json.dumps(saves.freeze(World(settings=Settings(seed=3, start='blank'))))))
+        again.step()
+        self.assertEqual((again.creatures, again.settings.start), ([], 'blank'))
+
+
 class PageTest(unittest.TestCase):
     def test_the_next_free_port_is_used(self):
         first = viewer.listen(0)
@@ -2724,7 +2831,7 @@ class PageTest(unittest.TestCase):
             with urlopen(f'http://127.0.0.1:{server.server_port}{path}', timeout=10) as reply:
                 return reply.headers['Content-Type'], reply.read()
 
-        for path in ('/', '/drift', '/world', '/museum'):
+        for path in ('/', '/drift', '/world', '/museum', '/zoo', '/zoo?id=first-cell'):
             html = get(path)[1].decode()
             self.assertIn('<select id="theme"><option value="system">', html)
             used = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', html))

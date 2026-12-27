@@ -39,6 +39,7 @@ If port 8017 is taken, the next free one is used. The terminal says which.
   life and run slower.
   The same seed and settings always give the same world, so you can share one by sharing those. Releasing your own
   creatures into it changes what follows.
+  A world can also start with nothing alive, for you to fill from the zoo and the breeder.
 - **Save** keeps the world as it is at that moment. Going on from there never overwrites it.
 - **Load…** lists your saves. The world you leave is kept too, as it is every 5,000 ticks and when you stop the viewer.
 
@@ -72,6 +73,13 @@ changed. You can also open past runs here.
 
 **The breeder** lets you do the choosing. Click an offspring to make it the next parent, then release your creation
 into the world.
+
+**The zoo** keeps creatures for as long as you like. Click one in the world and choose **Add to zoo**, or do so in the breeder. In the
+zoo you can look at each closely, name it, open it in the breeder, or release copies into the world that is running, even if that isn't the one
+it came from. A few ready-made creatures are always there, such as the first cell and a water plant.
+
+To build a world by hand, choose **New world…** and start from **Nothing**, then release what you want in it. Start with
+something that lives on light or broth, as the rest need something to eat.
 
 **Theme**, at the top right of every page, switches between light, dark and your system's setting, which is the default.
 
@@ -210,11 +218,11 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
     uv run python -m unittest test_evolution  # run the tests
 
 Both `viewer.py` and `world.py` take `--seed N`, `--load NAME` and `--classic` (start with ready-made plants and
-animals, for testing). `viewer.py` also takes `--port N` and `--no-open` (don't open a browser), and `world.py` takes
+animals, for testing). `viewer.py` also takes `--blank` (start with nothing alive), `--port N` and `--no-open` (don't open a browser), and `world.py` takes
 every setting in the pop-up, such as `--water 0.6`,
 `--size large`, `--size 1200x800` or `--no-wrap`. Ctrl+C stops `world.py` early, and `--save` still saves.
 
-Fossils of past runs are files in the `museum` folder, and saved worlds in the `worlds` folder. Delete any you don't want. If you closed the terminal with the viewer still running, stop it on macOS or Linux with:
+Fossils of past runs are files in the `museum` folder, saved worlds in the `worlds` folder, and creatures you kept in the `zoo` folder. Delete any you don't want. If you closed the terminal with the viewer still running, stop it on macOS or Linux with:
 
     kill -INT $(lsof -ti tcp:8017 -sTCP:LISTEN)
 
