@@ -148,6 +148,13 @@ class EvolutionTest(unittest.TestCase):
         self.assertEqual(faded(SOAKER + wire('current', 'go', 1)), {'current', 'smell change', 'bite', 'bite family'})
         self.assertEqual(faded(SOAKER + whisker + wire('current', 'go', 1)), {'smell change', 'bite', 'bite family'})
 
+    def test_the_wiring_says_when_a_mouth_works_by_itself(self):
+        jaws, note = SOAKER + gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1), 'No wire works its mouth'
+        self.assertIn(note, viewer.wiring(jaws, True))
+        self.assertNotIn(note, viewer.wiring(jaws))
+        self.assertNotIn(note, viewer.wiring(SOAKER, True))
+        self.assertNotIn(note, viewer.wiring(jaws + wire('hunger', 'bite', 1), True))
+
     def test_the_first_cells_all_behave_differently(self):
         world = World(seed=3)
         self.assertTrue(all(len(c.nerves.grown) == world_module.FIRST_WIRES for c in world.creatures))
@@ -163,6 +170,9 @@ class EvolutionTest(unittest.TestCase):
                                if s < len(SENSES) and t < len(ACTIONS)) for seed in range(300)) / 300
         self.assertAlmostEqual(steers(seen + jaws, seen), nerves.JAWS_STEER, delta=0.1)
         self.assertEqual(steers(seen + jaws, seen + jaws), 0)      # only the first time
+        shy = seen + wire('still side', 'turn', -1.5)
+        self.assertAlmostEqual(steers(shy + jaws, shy), nerves.JAWS_STEER, delta=0.1)     # what turned it away now turns it toward food
+        self.assertEqual(steers(shy + jaws, shy + jaws), 0)
 
     def test_what_can_move_sometimes_sprouts_a_weak_wire_it_can_use(self):
         ways = set()

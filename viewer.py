@@ -120,7 +120,16 @@ def network(nerves, dna):
         if s >= len(SENSES) and t - len(ACTIONS) == s - len(SENSES):
             shapes.append(f'<circle cx="{x1:.0f}" cy="{y1 - 8:.0f}" r="6" fill="none" {look}/>')
         else:
-            shapes.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" {look}/>')
+            # Bend it past any neuron in its way, or it would seem to end there.
+            bend, length = 0.0, math.hypot(x2 - x1, y2 - y1)
+            for x, y in (start[len(SENSES) + slot] for slot in slots):
+                along = ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / length ** 2
+                off = ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1)) / length
+                if (x, y) not in (start[s], end[t]) and 0 < along < 1 and abs(off) < 10:
+                    bend = -math.copysign((12 - abs(off)) / (2 * along * (1 - along)), off)
+                    bend = max(-40.0, min(40.0, bend))
+            cx, cy = (x1 + x2) / 2 - (y2 - y1) / length * bend, (y1 + y2) / 2 + (x2 - x1) / length * bend
+            shapes.append(f'<path d="M{x1:.0f} {y1:.0f}Q{cx:.0f} {cy:.0f} {x2:.0f} {y2:.0f}" fill="none" {look}/>')
     for s in used:
         shapes.append(f'<text x="80" y="{start[s][1] + 3:.0f}" text-anchor="end"{faint if s in numb else ""}>{SENSES[s]}</text>')
     for t, name in enumerate(ACTIONS):
@@ -134,9 +143,13 @@ def network(nerves, dna):
             f'aria-label="Nerve wiring, listed in full below">{"".join(shapes)}</svg>')
 
 
-def wiring(dna):
-    """The nervous system as a picture, with every number in a list folded away underneath."""
+def wiring(dna, reflex=False):
+    """The nervous system as a picture, with every number in a list folded away underneath.
+
+    `reflex` is whether mouths feed by themselves in its world, unless a wire works them.
+    """
     nerves = NervousSystem(dna)
+    sips = reflex and not nerves.bites and any(part.kind == 'mouth' for part in grow(dna))
     lines = [f'{NEURONS[slot]}: {activation}, bias {bias:+.1f}'
              for slot, (bias, activation) in sorted(nerves.neurons.items())]
     lines += [f'{SOURCES[s]} → {TARGETS[t]} {w:+.1f}'
@@ -144,7 +157,8 @@ def wiring(dna):
     neurons = f'{len(nerves.neurons)} neuron{"" if len(nerves.neurons) == 1 else "s"}'
     return (f'<h3>Nervous system: {neurons}, {len(nerves.wires)} wires</h3>{network(nerves, dna)}'
             f'<div class="note"><span class="key plus"></span> encourages '
-            f'<span class="key minus"></span> discourages. Faded: it lacks the part for it</div>'
+            f'<span class="key minus"></span> discourages. Faded: it lacks the part for it.'
+            f'{" No wire works its mouth, so it bites whatever food it touches." if sips else ""}</div>'
             f'<details><summary>Every number</summary><div class="note">{"<br>".join(lines)}</div></details>')
 
 
@@ -497,7 +511,7 @@ class Simulation:
             return {'alive': True, 'name': museum.name(c),
                     'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
-                            f'<table>{rows}</table>{wiring(c.dna)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
+                            f'<table>{rows}</table>{wiring(c.dna, self.world.origins)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
 
 
 class Handler(BaseHTTPRequestHandler):

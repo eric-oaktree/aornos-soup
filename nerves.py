@@ -259,7 +259,12 @@ def _plug_in(before, genes, rng):
     had, has = _organs(before), _organs(genes)
     if {'eye', 'mouth'} <= has and not {'eye', 'mouth'} <= had and has & MOVERS and len(genes) < MAX_GENES and rng.random() < JAWS_STEER:
         toward = [(SOURCES.index(sense), TARGETS.index('turn')) for sense in ('still side', 'moving side')]
-        if not any(_is_wire(g) and _ends(g) in toward for g in genes[1:]):
+        steering = [i for i, g in enumerate(genes) if i and _is_wire(g) and _ends(g) in toward]
+        if steering:
+            for i in steering:      # what turned it away from food now turns it toward some
+                genes[i] = list(genes[i])
+                genes[i][_LENGTH] = max(genes[i][_LENGTH], 1 - genes[i][_LENGTH])
+        else:
             at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == 'eye')
             genes.insert(at + 1, wire(SOURCES[rng.choice(toward)[0]], 'turn', rng.uniform(FIRST_WEIGHT, 2 * FIRST_WEIGHT)))
     for organ in SENSE_ORGANS:
