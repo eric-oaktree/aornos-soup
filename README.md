@@ -49,13 +49,17 @@ A save only opens in a version of the simulation that can go on with it exactly,
 **The world** is the live map. Its edges wrap around, unless you start it with walls.
 
 - Scroll to zoom, and drag to move. **Space** pauses.
-- Click a creature to see its body, what it eats, its abilities and its nervous system. **F** follows it.
+- Click a creature to see its body, what it eats, its abilities and its nervous system, where whatever it lacks the parts for
+  is faded. **F** follows it.
 - **What changed?** compares it with the species it came from, or with any other living species.
 - Under each chart, open the species list and click a name to visit one.
 - **Map** switches the view to soil moisture, fertility, rainfall or broth, the dissolved food that rises from vents on
   the sea floor.
 - Small creatures may be young. Click one to see how far it has grown.
 - At 1× speed you can watch night fall. Faster than that it would flicker, so only the season is shown, beside the clock.
+- Faint streaks in the water show the currents, which never change. The *Currents* map shows them best: a main current winds
+  right round the world, with eddies beside it and still water in between.
+- Purple patches are poison blooms. They drift about for a while, and hurt any animal inside.
 - Brown circles are remains. They feed scavengers, then rot into the soil and the broth.
 
 ![A close-up of a grazer among its neighbors, with a panel of facts about it](docs/creature.png)
@@ -101,45 +105,63 @@ If there are still no plants after about 10,000 ticks, you can wait, or press **
 
 ### Reading the names
 
-Names are mock Latin that describes the creature. *Microtherium flagellostomatus* is a tiny (*Micro-*) grazer that breathes
-well in air (*-therium*), with a flagellum and a mouth (*flagello-stom-*). The end of the first word is its way of life:
+Names are mock Latin that describes the body. *Microtherium flagellostomatus* is a tiny (*Micro-*) animal with a mouth
+(*-therium*), and has a flagellum as well (*flagello-stom-*). The end of the first word is what it could live by:
 
-| Ending | Way of life |
+| Ending | Body |
 |---|---|
-| *-bacter* | Soaks up broth |
-| *-phycus*, *-phyton* | Plant without roots, plant with roots |
-| *-monas* | Lives mainly on light, but eats too |
-| *-ichthys*, *-therium* | Grazer that breathes best in water, or well in air |
-| *-pristis*, *-raptor* | Hunter that breathes best in water, or well in air |
-| *-saprus* | Scavenger |
+| *-bacter* | No leaves or mouth. Most live on broth |
+| *-phycus*, *-phyton* | Leaves without roots, leaves with roots |
+| *-monas* | Leaves and a mouth |
+| *-ichthys* | A mouth and fins, but no limbs |
+| *-therium* | Any other animal with a mouth |
 
-A species here is simply every creature with the same name. Colors and markings vary within one.
+What it really eats is not in its name, as the same animals change diet with what there is. Click one to see.
+
+A species here is a group with the same kinds of parts whose members can interbreed. When some have less than a 10% chance of
+young with the first of their kind, they become a species of their own, with a color as a third word: *Microphyton ethmatus
+viridis*. Neighboring species can often still interbreed, as losing a fin gives another name at once. Colors and markings vary
+within a species, and each color has a variety name, such as *viridis* for green.
 
 ## How it works
 
 - **DNA** is a list of numbers. Each gene adds a body part, a nerve or a wire, or sets the metabolism. Any list makes
   a valid creature, so mutation can try anything. Mutation rates evolve too, and the children of parents that have lately
-  been starving, parched, stifled or wounded mutate up to three times as much.
-- **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water, and a mouth's shape decides what it digests.
+  been starving, parched, stifled or wounded mutate up to three times as much. After a hard enough time, the
+  next child is also sure to have at least one change to its nerves.
+- **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water,
+  a flagellum pushes a speck along but a bunch of them gets tangled, and a mouth's shape decides what it digests.
 - **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
   until they are full-grown.
 - **One parent or two.** There are no sexes. A creature ready to breed first tries with whoever nearby is most like it,
   and the child gets a mix of both parents' genes. The less their genes have in common, the less often it works. If
   it doesn't, or nobody is near, it copies itself instead. That costs a quarter more than two parents pay between them.
-- **Living on broth** takes a small body, as food only soaks so far in, and a mouth gets in its way. The smallest cells
+- **Drifting or swimming.** A steady current carries everything in the water, broth as well, and whatever drifts stays among the same neighbors.
+  Only what can move by itself gets to meet others, or can hold on to its food. A first flagellum just beats the current.
+  Leaves send seeds far off, but everything else has its young at its side. The vents that life starts at are in calm water.
+- **Living on broth** takes a filter, which the first cells have, and a small body, as what it catches only soaks so far in. A
+  small mutation turns a filter into jaws, but nothing has the use of both, so whatever does that has to live by biting. The smallest cells
   also breed cheaply and fast, so there is nearly always something at the bottom of the food chain.
 - **Leaves or a mouth.** A plant with a mouth loses light to neighbors without one, and only holds prey much smaller than
   itself. Rooted ones eat like a sundew, mostly for fertilizer, so it pays best on poor soil.
 - **Taking the land.** Seeds only sprout on the surface they came from, land or water, except on the shore, which counts as
   both. Plants without roots die when they dry out, so the way inland is through the tides.
+- **Senses start small.** The least eye is a mere spot that costs next to nothing and sees about 25 units. A big one sees six
+  times as far, for a price. Nothing looks at a plant that has been eaten to a stump.
+- **Grazers eat the leaves first.** A stripped plant has only its buds to catch light with, but needs little to live on while its leaves grow back.
+  Its stem is poor food and its wood is none, so grazers move on. Specks are so soft that they are eaten whole.
+  Bitten leaves have ragged edges, and a chewed stem has pale bite marks.
+- **Poison blooms** drift over land and sea, so there is no place that is always safe. Eyes see them coming, noses find them
+  foul, and an antidote gland makes them harmless. Plants don't mind them.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
 - **The world pushes back.** Plants shade each other and use up the soil, the dead feed it, and storms and tides move
   the water around. Days last 200 ticks and years 3,000. Leaves earn nothing at midnight and less in winter, and eyes
   see only a third as far in the dark.
 
 There is one nudge. While nothing lives on light, each birth has a small chance of bringing the first leaf. Mutation can find
-it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops. New sense organs also come with one weak
-wire. For half of first eyes it steers, toward what they see or away; whether that is any use is up to evolution.
+it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops. Every eye, ear, antenna and
+whisker of a creature that can move also has at least one weak wire to how it moves, and gets a new one if the last is lost.
+Whether it goes toward what it feels or away is left to chance, and whether that is any use is up to evolution.
 
 ### Hiding, bluffing and listening in
 
@@ -151,17 +173,19 @@ Each sense has ways to beat it, and each of those has a price.
 | | Stripes, bands | Hard to aim at among other striped creatures on the move | 4% more upkeep, and seen from further off |
 | Smell | Mask gland | Fainter scent | Family lose track of it too |
 | | Lure gland | Smells of leaves, which draws grazers | A stronger smell |
+| | Antennae on both sides | Tell which way a smell comes from | Twice the upkeep of one |
 | | Stink gland | Drives off noses that are close | Smelled from further off |
 | Taste | Poison gland | Hurts whatever bites it, and tastes bitter | The dearest gland |
 | | Bitters gland | Tastes of poison without having any | Useless against eaters that don't mind bitterness |
 | | Fussy mouth | Lets go of bitter food | Wastes meals on bluffs |
-| | Antidote gland | Can eat poison | Digests everything less well |
+| | Antidote gland | Can eat poison, and stand poison blooms | Digests everything less well |
+| Current | Whiskers | Feel how fast the water flows and where from, so their owner can hold its place where food drifts by | Upkeep, for nothing on land or in still water |
 | Hearing | Ears | Hear what moves, all round | Dear, and deaf to what keeps still |
 | | Moving slowly | Hard to hear | Slow |
 | | Calling | Warns family that have ears | Heard by everyone else |
 | | Clicking | Echoes find animals that hide or keep still | Heard by everyone else |
 
-Wounded animals also smell stronger. A gland's color says what it makes: pink lure, gray mask, white antidote,
+Wounded animals also smell stronger, and grazed plants fainter. A gland's color says what it makes: pink lure, gray mask, white antidote,
 green poison, orange bitters, brown stink. Calling and clicking cost energy, and take a wire in the nervous system.
 
 ### Metabolism

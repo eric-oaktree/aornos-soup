@@ -1,12 +1,13 @@
 """Pictures of bodies as SVG, and DNA as text short enough for a web address."""
 import math
+import zlib
 
 from body import marking_of, secretion
 from creatures import bounds
 from genome import GENE_SIZE, MAX_GENES
 
 DRAW_ORDER = ('flagellum', 'root', 'wood', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'scales', 'gland', 'gill', 'armor',
-              'antenna', 'ear', 'mouth', 'eye')
+              'antenna', 'whisker', 'ear', 'filter', 'mouth', 'eye')
 
 
 GLANDS = {'lure': '#e58fb0', 'mask': '#9aa3ad', 'antidote': '#f2f2ea', 'poison': '#b8d432', 'bitters': '#e0a53a', 'stink': '#7a5a3a'}
@@ -76,6 +77,10 @@ def _shape(part):
             f'<path d="M{x:.1f} {y:.1f}L{x + s * nx * 1.6:.1f} {y + s * ny * 1.6:.1f}'
             f'L{tx + s * nx * .7:.1f} {ty + s * ny * .7:.1f}Z" fill="#c4473a" stroke="#6e1f18" stroke-width=".6"/>'
             for s in (1, -1))
+    if part.kind == 'filter':
+        # A comb of fine bristles, spread like a fan.
+        return ''.join(f'<line x1="{x + s * nx * .5:.1f}" y1="{y + s * ny * .5:.1f}" x2="{tx + s * nx * 1.6:.1f}" y2="{ty + s * ny * 1.6:.1f}" '
+                       f'stroke="#e8c06a" stroke-width=".9" stroke-linecap="round"/>' for s in (-1, -.5, 0, .5, 1))
     if part.kind == 'eye':
         # Drawn in its real shape, with the iris in the color it sees best.
         r, turn = part.width / 2, math.degrees(part.angle)
@@ -129,6 +134,10 @@ def _shape(part):
                 f'transform="rotate({math.degrees(part.angle):.0f} {cx:.1f} {cy:.1f})"/>'
                 f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{part.length * .35:.1f}" ry="{part.width * .25:.1f}" fill="#f3c6bd" '
                 f'transform="rotate({math.degrees(part.angle):.0f} {cx:.1f} {cy:.1f})"/>')
+    if part.kind == 'whisker':
+        # A fine hair, bent by the flow.
+        return (f'<path d="M{x:.1f} {y:.1f}Q{(x + tx) / 2 - ny * 4:.1f} {(y + ty) / 2 + nx * 4:.1f} {tx:.1f} {ty:.1f}" fill="none" '
+                f'stroke="#d9d2c0" stroke-width=".7" stroke-linecap="round"/>')
     if part.kind == 'antenna':
         return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
                 f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')
@@ -150,8 +159,65 @@ def frame(parts):
     return (left + right - side) / 2, (top + bottom - side) / 2, side
 
 
-def svg(parts):
+# How far a plant has been eaten down: 0 for whole, then this many steps of losing its leaves, then as many of losing its stem.
+GRAZED_STEPS = 3
+
+
+def grazed(creature):
+    """How far a plant has been eaten down, in the steps that it is drawn in."""
+    leafage = creature.vitals['leafage']
+    if not leafage or not creature.lost:
+        return 0
+    if creature.lost < leafage:
+        return math.ceil(creature.lost / leafage * GRAZED_STEPS)
+    return GRAZED_STEPS + min(GRAZED_STEPS, math.ceil((creature.lost - leafage) / (1 - leafage) * GRAZED_STEPS))
+
+
+def _bitten_leaf(part, left):
+    """A leaf with only the share `left` of its length, a ragged edge, and its midrib showing."""
+    fill, dark = f'hsl({part.hue * 360:.0f} 45% 55%)', f'hsl({part.hue * 360:.0f} 45% 32%)'
+    x, y, (tx, ty) = part.x, part.y, part.tip
+    ux, uy = math.cos(part.angle), math.sin(part.angle)
+    nx, ny = -uy * part.width / 2, ux * part.width / 2
+    # Each side of a whole leaf is a curve from its base to its tip. This is the first part of both.
+    along = part.length * (.9 * left * (1 - left) + left * left)
+    wide = 4 * left * (1 - left)
+    bx, by = part.length * .45 * left, 2 * left
+    def at(forward, across):
+        return f'{x + ux * forward + nx * across:.1f} {y + uy * forward + ny * across:.1f}'
+    tooth = part.length * .09
+    edge = ''.join(f'L{at(along + (tooth if i % 2 else -tooth), wide * (1 - i / 2.5))}' for i in range(1, 5))
+    rib = part.length * (.5 + .4 * left)
+    return (f'<path d="M{x:.1f} {y:.1f}L{at(rib, 0)}" fill="none" stroke="{dark}" stroke-width="1.2" stroke-linecap="round"/>'
+            f'<path d="M{x:.1f} {y:.1f}Q{at(bx, by)} {at(along, wide)}{edge}L{at(along, -wide)}Q{at(bx, -by)} {x:.1f} {y:.1f}Z" fill="{fill}" stroke="{dark}"/>')
+
+
+def _bite_out(shapes, trunk, count):
+    """The drawing with bites taken out of both sides of its stem, and the pale flesh showing at their edges."""
+    ux, uy, r = math.cos(trunk.angle), math.sin(trunk.angle), trunk.width * .34
+    spots = []
+    for i in range(count):
+        forward, side = trunk.length * (.08 + .84 * (i * .38 % 1)), trunk.width * (.52 if i % 2 else -.52)
+        spots.append((trunk.x + ux * forward - uy * side, trunk.y + uy * forward + ux * side))
+    def circles(radius, color):
+        return ''.join(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{radius:.1f}" fill="{color}"/>' for x, y in spots)
+    # Pictures on one page share their names, so each kind of cut needs its own.
+    name = f'{zlib.crc32(repr((spots, r)).encode()):x}'
+    half = trunk.width / 2
+    return (f'<defs><mask id="m{name}" maskUnits="userSpaceOnUse" x="-999" y="-999" width="1998" height="1998">'
+            f'<rect x="-999" y="-999" width="1998" height="1998" fill="#fff"/>{circles(r, "#000")}</mask>'
+            f'<clipPath id="c{name}"><rect x="{trunk.x - half:.1f}" y="{trunk.y - half:.1f}" width="{trunk.length + trunk.width:.1f}" height="{trunk.width:.1f}" '
+            f'rx="{half:.1f}" transform="rotate({math.degrees(trunk.angle):.1f} {trunk.x:.1f} {trunk.y:.1f})"/></clipPath></defs>'
+            f'<g mask="url(#m{name})">{shapes}<g clip-path="url(#c{name})">{circles(r + trunk.width * .13, "#efe3bd")}</g></g>')
+
+
+def svg(parts, eaten=0):
+    """A picture of a body. `eaten` is how far it has been grazed, as `grazed` tells it."""
     left, top, side = frame(parts)
-    shapes = ''.join(_shape(p) for kind in DRAW_ORDER for p in parts if p.kind == kind)
+    leaves = 1 - min(eaten, GRAZED_STEPS) / GRAZED_STEPS * .75      # buds always stay
+    shapes = ''.join(_bitten_leaf(p, leaves) if eaten and kind == 'leaf' else _shape(p)
+                     for kind in DRAW_ORDER for p in parts if p.kind == kind)
+    if eaten > GRAZED_STEPS:
+        shapes = _bite_out(shapes, parts[0], 2 * (eaten - GRAZED_STEPS))
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" '
             f'viewBox="{left:.1f} {top:.1f} {side:.1f} {side:.1f}" aria-hidden="true">{shapes}</svg>')

@@ -6,7 +6,7 @@ and no limbs. (The original 2022 version is in old/creatures_2022.py.)
 import itertools
 import math
 
-from body import CAMOUFLAGE, DAZZLE, HUE_BINS, body_plan, grow, marking_of, scaled, sight_table, stats
+from body import CAMOUFLAGE, DAZZLE, HUE_BINS, UPKEEP, body_plan, grow, marking_of, scaled, sight_table, stats
 from nerves import BITE_HABIT, INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
 from metabolism import (DEEPEST, DORMANT_UPKEEP, PACE_AGES, PACE_FEEDS, PACE_MOVES, PACE_THIRST, POWER_MOVES, STORE,
@@ -18,10 +18,10 @@ FAT_WEIGHT = 0.1        # how much heavier each multiple of its build cost makes
 BASE_UPKEEP = 0.06      # energy per tick just for existing, for the largest bodies
 BASE_MASS = 4.0         # mass at which it is half that. A flat price would starve every small eater
 UPKEEP_RATE = 0.045
-NERVE_UPKEEP = 0.002    # per nerve gene, so useless wiring has a small price
+NERVE_UPKEEP = 0.0005   # per nerve gene, so useless wiring has a small price. A speck pays about 0.02 in all
 MOVE_COST = 0.004       # energy per unit of mass per unit moved, with ordinary muscles
 KIN_DIET = 0.25         # and whose ability to digest flesh is this close
-BITE_STRENGTH = 0.05
+BITE_STRENGTH = 0.08
 SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
 BIG_GUARD = 2.0         # how fast a bite weakens on bigger flesh: twice the size, 1 / 2 ** BIG_GUARD the damage
 SPIKE_REACH = 0.5       # each unit of spike lets a hunter tackle flesh this much bigger, in multiples of itself
@@ -43,6 +43,9 @@ FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
 ABSORB = 1.0            # how fast a mouth feeds with no nerves to work it, compared with biting
+BUDS = 0.2              # share of its leaves that no grazer can get at. Without any, a stripped plant could never earn enough to grow back
+BARE = 0.1              # share of its leaves below which a plant counts as stripped
+STEM_FOOD = 0.3         # how well stems and roots feed a grazer, compared with leaves. A speck is so soft that it is all food
 LEAFY_GUT = 0.8         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
                         # gets the best of both lives and nothing ever gives up its leaves
 MOUTHFUL = 0.5          # the biggest live animal a mouth can hold without a chase, compared with its owner
@@ -151,9 +154,10 @@ GERM = (
 )
 
 # The simplest thing that can live, and the ancestor of everything: the same speck with no
-# leaves. It has no mouth or limbs either, and only the nerves that everything is born with.
-# It lives on broth, the food dissolved in the water, which it soaks up through its skin.
-SOAKER = GERM[:9] + GERM[18:]
+# leaves. It has no jaws or limbs either, and only the nerves that everything is born with.
+# It lives on broth, the food dissolved in the water, which it catches with a small filter.
+FILTER = gene(kind=0.515, attach=0.1, position=0.95, angle=0.5, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.1)
+SOAKER = GERM[:9] + FILTER + GERM[18:]
 FIRST_LEAF = GERM[9:18]     # all it takes to turn one into the other
 
 ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger', 'broth': 'soaker'}   # by main food
@@ -234,17 +238,18 @@ class Creature:
         self.can_act = bool(self.vitals['speed'] or self.vitals['swim'] or self.nerves.grown and self.vitals['bite'])
         # With only innate nerves and no nose, all it can feel is how it is doing.
         self.simple = not self.nerves.grown and not self.vitals['smell_range']
-        self.flow = 0.0         # which way the water is carrying it, in degrees
         self.earned = 0.0       # all it had ever eaten by the last tick
         self.income = self.usual_income = 0.0   # what it earns per tick, over a few ticks and over many
         self.last_moved = -MOTION_MEMORY    # its age when it last moved
         self.water = self.vitals['tank']
         self.last_smell = 0.0
         self.strain = 0.0       # how hard its life has lately been, 0 to 1
+        self.ordeal = 0.0       # the hardest it has been since its last child
         self.fed = 0.0          # what a rooted plant has left of its prey to use as fertilizer, in energy
         self.pace = 0.0         # how fast it is moving under its own power, which others can hear
         self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
         self.choking = 0.0
+        self.ache = 0.0         # pain it still feels, 0 to 1
         self.parentage = []     # the ids of its parents: none for the first of a kind, one if cloned, or two
         self.parents = []       # one or two, only kept while young
         self.young = []         # children still young enough to care for
@@ -278,6 +283,8 @@ class Creature:
         self.build_cost = mass * BUILD_COST * (1 - SPECK_SAVES * self.tiny)
         self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + v['upkeep'] * UPKEEP_RATE
                        + self.nerves.cost * NERVE_UPKEEP)
+        # The share of that which goes to its leaves, and so is saved while they are gone.
+        self.leaf_upkeep = v['leafage'] * mass * UPKEEP['leaf'] / 10 * UPKEEP_RATE / self.upkeep
         if self.marking:
             self.upkeep *= 1 + PIGMENT
         spared = min(1, WOOD_LASTS * v['woody'] + ROOTS_LAST * v['buried']) if self.years > 1 else 0
@@ -356,6 +363,22 @@ class Creature:
         return max(0.0, self.health / self.vitals['health'] - safe) / (1 - safe)
 
     @property
+    def foliage(self):
+        """The share of its leaves that is left, buds included. They are what gets eaten first, and what grows back last."""
+        return BUDS + (1 - BUDS) * self.edible_leaves if self.vitals['leafage'] else 0.0
+
+    @property
+    def edible_leaves(self):
+        """The share of the leaves in reach of grazers that is left."""
+        leafage = self.vitals['leafage']
+        return max(0.0, 1 - self.lost / leafage) if leafage else 0.0
+
+    @property
+    def stripped(self):
+        """Whether it is a plant that has too few leaves left to be worth staying at. Specks are eaten whole."""
+        return self.is_plant and self.tiny < 0.5 and self.edible_leaves < BARE
+
+    @property
     def moving(self):
         return self.age - self.last_moved < MOTION_MEMORY
 
@@ -369,14 +392,20 @@ class Creature:
         """(leafy scent, flesh scent) that reaches a nose, for `near` from 0 at its limit to 1 up close.
 
         A foul smell counts against the rest. It carries far, but only drives off noses that are close.
+        A plant smells of the leaves it has left, or noses would lead grazers back to those already stripped.
         """
         v = self.vitals
         strength = v['mass'] * near * (1 - v['masked']) * (1 + SCENT_LURE * v['lure'] + SCENT_STINK * v['stink'])
         strength *= 1 - FOUL * v['stink'] * near
         if self.is_plant:
-            return strength, 0.0
+            return strength * (self.foliage if self.lost and v['leafage'] else 1.0), 0.0
         strength *= 1 + SCENT_BLOOD * min(1.0, self.lost)
         return strength * v['lure'], strength * (1 - v['lure'])
+
+    def close_kin(self, other):
+        """Whether they are parent and child, or share a parent."""
+        mine, theirs = self.parentage, other.parentage
+        return bool(theirs) and self.id in theirs or bool(mine) and (other.id in mine or any(p in theirs for p in mine))
 
     def willing(self, other):
         """How readily it bites something that may taste bitter, 0 to 1. It can't tell poison from bluff."""
@@ -509,7 +538,11 @@ class Creature:
             return 0.0      # eaten to the ground
         # A plant's stem and roots are plant food too, not flesh.
         leafy = 1.0 if other.is_plant else other.vitals['leafiness']
-        gut = (1 - LEAFY_GUT * self.vitals['leafiness']) * (1 - other.vitals['woody'])     # nothing digests wood
+        gut = 1 - LEAFY_GUT * self.vitals['leafiness']
+        if not other.is_plant or isinstance(other, Remains):
+            gut *= 1 - other.vitals['woody']        # nothing digests wood
+        elif not other.edible_leaves:         # the leaves went first, and have no wood in them
+            gut *= (STEM_FOOD + (1 - STEM_FOOD) * other.tiny) * max(0.0, 1 - other.vitals['woody'] / (1 - other.vitals['leafage']))
         gut *= 1 - TOLERANT_GUT * self.vitals['tolerant_gut']
         return gut * (self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy))
 
@@ -562,12 +595,14 @@ class Remains:
     lives_on_light = held = False
     protection = 0.0
     above = 1.0
+    stripped = False
     visible = 1.0
     dazzles = False
     loudness = 0.0
     calling = False
     moving = can_act = False
     age = 0
+    id, parentage = 0, ()
 
     def __init__(self, creature):
         v = creature.vitals

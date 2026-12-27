@@ -32,13 +32,13 @@ import chronicle
 import museum
 import saves
 from body import KINDS, body_plan, grow
-from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
+from nerves import ACTIONS, FEELS, MOVERS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
-from drawing import decode, encode, frame, looks, svg
+from drawing import decode, encode, frame, grazed, looks, svg
 from genome import mutability, random_dna, split
 from metabolism import TRAITS as METABOLIC
 from settings import LENGTHS, SIZES, Settings, form
-from terrain import MOST_BROTH, YEAR_EVERY
+from terrain import CURRENT, MOST_BROTH, TILE, YEAR_EVERY
 from world import World
 
 LITTER = 15
@@ -52,7 +52,7 @@ WORTH_KEEPING = 200 # ticks a world has to have run to be kept when it's left
 PORTS = 20          # how many ports to try before giving up
 TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
           'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing',
-          'vision_range', 'vision_angle', 'smell_range', *METABOLIC)
+          'vision_range', 'vision_angle', 'smell_range', 'smell_sides', 'feels_current', *METABOLIC)
 
 TYPES = {'.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2'}
 STATIC = {f'/static/{file.name}': file for file in (Path(__file__).parent / 'static').iterdir() if file.suffix in TYPES}
@@ -80,8 +80,23 @@ def describe(plan):
     return ', '.join(f'{n} {kind}' for n, kind in zip(plan, KINDS) if n) or 'nothing'
 
 
-def network(nerves):
-    """Draw the nervous system: senses in use on the left, neurons in the middle, actions on the right."""
+def idle(dna):
+    """The (senses, actions) that a body lacks the parts for, as indexes. Wires to them do nothing."""
+    parts = {part.kind for part in grow(dna)}
+    lacking = {sense for organ, senses in FEELS.items() if organ not in parts for sense in senses}
+    unable = set() if parts & MOVERS else {'turn', 'go', 'tumble'}
+    if 'mouth' not in parts:
+        unable |= {'bite', 'bite family'}
+    return {SENSES.index(sense) for sense in lacking}, {ACTIONS.index(action) for action in unable}
+
+
+def network(nerves, dna):
+    """Draw the nervous system: senses in use on the left, neurons in the middle, actions on the right.
+
+    What it lacks the parts for is faded.
+    """
+    numb, unable = idle(dna)
+    faint = ' opacity=".4"'
     used = sorted({s for s, _, _ in nerves.wires if s < len(SENSES)})
     slots = sorted(nerves.neurons)
     rows = max(len(used), len(ACTIONS), len(slots))
@@ -100,15 +115,25 @@ def network(nerves):
     shapes = []
     for s, t, w in nerves.wires:
         (x1, y1), (x2, y2) = start[s], end[t]
-        look = f'class="{"plus" if w > 0 else "minus"}" stroke-width="{0.5 + abs(w) * 0.6:.1f}"'
+        faded = ' opacity=".2"' if s in numb or t in unable else ''
+        look = f'class="{"plus" if w > 0 else "minus"}"{faded} stroke-width="{0.5 + abs(w) * 0.6:.1f}"'
         if s >= len(SENSES) and t - len(ACTIONS) == s - len(SENSES):
             shapes.append(f'<circle cx="{x1:.0f}" cy="{y1 - 8:.0f}" r="6" fill="none" {look}/>')
         else:
-            shapes.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" {look}/>')
+            # Bend it past any neuron in its way, or it would seem to end there.
+            bend, length = 0.0, math.hypot(x2 - x1, y2 - y1)
+            for x, y in (start[len(SENSES) + slot] for slot in slots):
+                along = ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / length ** 2
+                off = ((x2 - x1) * (y - y1) - (y2 - y1) * (x - x1)) / length
+                if (x, y) not in (start[s], end[t]) and 0 < along < 1 and abs(off) < 10:
+                    bend = -math.copysign((12 - abs(off)) / (2 * along * (1 - along)), off)
+                    bend = max(-40.0, min(40.0, bend))
+            cx, cy = (x1 + x2) / 2 - (y2 - y1) / length * bend, (y1 + y2) / 2 + (x2 - x1) / length * bend
+            shapes.append(f'<path d="M{x1:.0f} {y1:.0f}Q{cx:.0f} {cy:.0f} {x2:.0f} {y2:.0f}" fill="none" {look}/>')
     for s in used:
-        shapes.append(f'<text x="80" y="{start[s][1] + 3:.0f}" text-anchor="end">{SENSES[s]}</text>')
+        shapes.append(f'<text x="80" y="{start[s][1] + 3:.0f}" text-anchor="end"{faint if s in numb else ""}>{SENSES[s]}</text>')
     for t, name in enumerate(ACTIONS):
-        shapes.append(f'<text x="226" y="{end[t][1] + 3:.0f}">{name}</text>')
+        shapes.append(f'<text x="226" y="{end[t][1] + 3:.0f}"{faint if t in unable else ""}>{name}</text>')
     for slot in slots:
         x, y = start[len(SENSES) + slot]
         bias, activation = nerves.neurons[slot]
@@ -118,17 +143,22 @@ def network(nerves):
             f'aria-label="Nerve wiring, listed in full below">{"".join(shapes)}</svg>')
 
 
-def wiring(dna):
-    """The nervous system as a picture, with every number in a list folded away underneath."""
+def wiring(dna, reflex=False):
+    """The nervous system as a picture, with every number in a list folded away underneath.
+
+    `reflex` is whether mouths feed by themselves in its world, unless a wire works them.
+    """
     nerves = NervousSystem(dna)
+    sips = reflex and not nerves.bites and any(part.kind == 'mouth' for part in grow(dna))
     lines = [f'{NEURONS[slot]}: {activation}, bias {bias:+.1f}'
              for slot, (bias, activation) in sorted(nerves.neurons.items())]
     lines += [f'{SOURCES[s]} → {TARGETS[t]} {w:+.1f}'
               for s, t, w in sorted(nerves.wires, key=lambda wire: -abs(wire[2]))]
     neurons = f'{len(nerves.neurons)} neuron{"" if len(nerves.neurons) == 1 else "s"}'
-    return (f'<h3>Nervous system: {neurons}, {len(nerves.wires)} wires</h3>{network(nerves)}'
+    return (f'<h3>Nervous system: {neurons}, {len(nerves.wires)} wires</h3>{network(nerves, dna)}'
             f'<div class="note"><span class="key plus"></span> encourages '
-            f'<span class="key minus"></span> discourages</div>'
+            f'<span class="key minus"></span> discourages. Faded: it lacks the part for it.'
+            f'{" No wire works its mouth, so it bites whatever food it touches." if sips else ""}</div>'
             f'<details><summary>Every number</summary><div class="note">{"<br>".join(lines)}</div></details>')
 
 
@@ -218,11 +248,13 @@ def comparison(old, new, old_name, new_name, story, caption):
         return f'{value:.2f}'.rstrip('0').rstrip('.').replace('-', '−') if value else '–'
 
     was, now = museum.meanings(old_name), museum.meanings(new_name)
-    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Way of life'}
+    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Kind'}
     named = ''.join(
         f'<li><b>{title}</b>: <i>{was[part][0]}</i> → <i>{now[part][0]}</i>'
         f'<div class="dim"><i>{was[part][0]}</i>: {was[part][1]}<br><i>{now[part][0]}</i>: {now[part][1]}</div></li>'
         for part, title in kinds.items() if was[part] != now[part])
+    if not named and old_name != new_name:
+        named = '<li><b>Breeding</b>: they have the same parts, but have grown too different to have young together, or hardly ever do</li>'
     before, after = makeup(old), makeup(new)
     rows = []
     for trait in dict.fromkeys([*before, *after]):
@@ -263,6 +295,7 @@ class Simulation:
     def _begin(self, world, run):
         self.world, self.run = world, run
         self.saved_at = self.kept_at = world.tick
+        self.shown = {}     # creature id -> (how far it is grazed, the tick when that was first noticed)
         self.epoch = secrets.token_hex(4)   # tells pages that this is another world, where ids start afresh
 
     def _save(self):
@@ -341,10 +374,11 @@ class Simulation:
             for _ in range(RELEASED):
                 self.world.add(dna)
 
-    def step(self, ticks, since, epoch=None, patience=math.inf):
+    def step(self, ticks, since, epoch=None, patience=math.inf, seen=math.inf):
         """Run some ticks, or as many of them as fit in `patience` seconds, but at least one.
 
-        Bodies are only sent for creatures the page hasn't seen, or all if it last saw another world."""
+        Bodies are only sent for creatures the page hasn't seen or that were grazed or grew back after `seen`,
+        the tick it last saw, or all if it last saw another world."""
         with self.lock:
             if epoch is not None and epoch != self.epoch:
                 ticks = since = 0
@@ -358,6 +392,10 @@ class Simulation:
             if self.world.tick - self.kept_at >= KEEP_EVERY:
                 self._keep()
             alive = self.world.creatures
+            shown, self.shown = self.shown, {}
+            for c in alive:
+                before, now = shown.get(c.id, (0, 0)), grazed(c)
+                self.shown[c.id] = before if before[0] == now else (now, self.world.tick)
             return {
                 'tick': self.world.tick,
                 'epoch': self.epoch,
@@ -367,8 +405,8 @@ class Simulation:
                 'daylight': round(self.world.daylight, 2),
                 'newest': max((c.id for c in alive), default=since),
                 'creatures': [[c.id, round(c.x, 1), round(c.y, 1), round(c.facing), round(c.scale, 2)] for c in alive],
-                'bodies': [{'id': c.id, 'svg': svg(c.parts), 'side': round(frame(c.parts)[2] * SCALE, 1)}
-                           for c in alive if c.id > since],
+                'bodies': [{'id': c.id, 'svg': svg(c.parts, self.shown[c.id][0]), 'side': round(frame(c.parts)[2] * SCALE, 1)}
+                           for c in alive if c.id > since or self.shown[c.id][1] > seen],
                 'remains': [[round(r.x), round(r.y), round(r.radius * r.health / r.vitals['health'], 1)]
                             for r in self.world.remains if r.alive],
                 'history': self.world.history,
@@ -378,6 +416,8 @@ class Simulation:
                 'broth': digits(b / MOST_BROTH for b in self.world.terrain.broth),
                 'ways': [title.capitalize() + 's' for title in WAYS.values()],
                 'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
+                'blooms': [[round(b[0]), round(b[1]), round(b[2]), round(self.world.terrain.bloom_strength(b), 2)]
+                           for b in self.world.terrain.blooms],
                 'fossils': len(self.world.museum.fossils),
                 'origins': self.world.origins,
                 'arrivals': self.world.arrivals[-3:],
@@ -388,9 +428,15 @@ class Simulation:
     def ground(self):
         with self.lock:
             t = self.world.terrain
+            middles = [((i % t.columns + 0.5) * TILE, (i // t.columns + 0.5) * TILE) for i in range(t.columns * t.rows)]
+            flows = [(x, y, t.current(x, y)) for x, y in middles]
             return {'ground': self.epoch, 'water': t.water, 'heights': [round(v, 3) for v in t.height],
                     'width': t.wide, 'height': t.high, 'columns': t.columns, 'rows': t.rows, 'wraps': t.wraps,
                     'rock': [int(v) for v in t.rock],
+                    # How fast the water goes in each tile, and streaks to show it: where one is, and which way that goes.
+                    'paces': [round(math.hypot(*flow), 3) for _, _, flow in flows],
+                    'currents': [[round(x), round(y), *(round(v, 2) for v in flow)] for i, (x, y, flow) in enumerate(flows)
+                                 if (i % t.columns + i // t.columns) % 2 == 0 and math.hypot(*flow) > CURRENT / 10],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
 
     def species(self):
@@ -402,7 +448,7 @@ class Simulation:
             depth, tile = self.world.terrain.depth, self.world.terrain.tile
             groups = {way: defaultdict(list) for way in (*WAYS, 'in water')}
             for c in self.world.creatures:
-                name = museum.name(c)
+                name = museum.called(c)
                 groups[c.role][name].append(c.id)
                 if depth[tile(c.x, c.y)] > 0.3:     # as World counts them
                     groups['in water'][name].append(c.id)
@@ -415,18 +461,14 @@ class Simulation:
             c = next((c for c in self.world.creatures if c.id == creature_id), None)
             if c is None:
                 return {'html': '<p>That creature has died, so it can’t be compared.</p>'}
-            label, kind = museum.name(c), c.line.species
+            label, kind = museum.called(c), c.line.species
             if species:
-                others = [o for o in self.world.creatures if o is not c and museum.name(o) == species]
+                others = [o for o in self.world.creatures if o is not c and museum.called(o) == species]
                 if not others:
                     return {'html': '<p>None of that species are alive now.</p>'}
                 old, old_name = typical(others), species
                 story = f'Beside a typical living <i>{old_name}</i>.'
                 caption = 'typical'
-            elif label != kind.name:
-                old, old_name, caption = c, kind.name, 'when born'
-                story = (f'It was born a <i>{kind.name}</i>, and got its new name by taking up another way of life. '
-                         'Its body has not changed.')
             elif kind.parent:
                 old, old_name, caption = Creature(kind.before), kind.parent.name, 'its last ancestor'
                 since = c.generation - kind.generation
@@ -445,10 +487,14 @@ class Simulation:
                 return {'alive': False, 'html': '<span class="dim">That creature has died.</span>'}
             effect = ('hides it, best when still' if c.camouflaged else
                       'confuses hunters in a crowd, stands out alone' if c.dazzles else '')
-            facts = [('Looks', looks(c.parts)), *([('Its marking', effect)] if effect else []), ('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
+            facts = [('Variety', f'<i>{museum.variety(c.hue)[0]}</i>'), ('Looks', looks(c.parts)), *([('Its marking', effect)] if effect else []), ('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
+            if {'filter', 'mouth'} <= {part.kind for part in c.parts}:
+                facts.append(('Its filter', "idle: it can't eat broth while it has another mouth"))
+            if c.vitals['leafage'] and c.lost:
+                facts.append(('Leaves left', f'{100 * c.foliage:.0f}%, after grazing'))
             if not c.grown:
                 facts.append(('Growing', f'{100 * c.size:.0f}% of its full weight'))
             if c.parentage:
@@ -470,10 +516,10 @@ class Simulation:
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
                       for name in TRAITS if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
-            return {'alive': True, 'name': museum.name(c),
-                    'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
+            return {'alive': True, 'name': museum.called(c),
+                    'html': f'{svg(c.parts, grazed(c))}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
-                            f'<table>{rows}</table>{wiring(c.dna)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
+                            f'<table>{rows}</table>{wiring(c.dna, self.world.origins)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -528,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == '/world/step':
                 ticks = min(max(int(query.get('ticks', 1)), 0), MAX_TICKS)
-                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch'), PATIENCE))
+                self._send_json(self.simulation.step(ticks, int(query.get('since', 0)), query.get('epoch'), PATIENCE, float(query.get('seen', 'inf'))))
             elif url.path == '/world/reset':
                 self.simulation.reset(Settings.make(query))
                 self._send_json({})

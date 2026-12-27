@@ -23,9 +23,9 @@ from genome import FIELDS, GENE_SIZE
 from mating import chance, likeness, mix
 from metabolism import metabolism
 from museum import Line, Museum
-from nerves import inherit
+from nerves import first_wires, inherit
 from settings import LENGTHS, RANGES, SIZES, Settings
-from terrain import WEATHER_EVERY, Terrain
+from terrain import CURRENT, WEATHER_EVERY, Terrain
 
 CELL = 50               # size of a grid square; also the patch plants compete for light in
 LIGHT = 1.40            # energy reaching each grid square per tick
@@ -41,6 +41,8 @@ CARE_RANGE = 150        # how far apart they can sense each other
 LOOK_AHEAD = 30         # how far in front the ground is felt out
 STRESS_MUTATES = 3.0    # how many times as much the children of the most hard-pressed parents mutate. Some bacteria do this
                         # when starving: copying with care pays when life is good, and trying something new when it isn't
+STRESSED = 0.1          # how hard a parent's life has to have been since its last child, for its young to be sure of some change to their nerves
+FIRST_WIRES = 3         # weak wires that each of the first cells has, all different
 STRAIN_EVERY = 10       # ticks between checks on how life is going
 STRAIN_TAKES, STRAIN_LASTS = 40, 400     # ticks for a hard time to mostly tell, and to mostly get over one. It has to last,
                         # as nothing breeds until it has the energy, and by then the worst is over
@@ -66,11 +68,11 @@ MATE_RESERVE = 0.6      # energy each must have left afterwards, in multiples of
 SUITORS = 5             # most of those near enough that one looks into
 LONE_COST = 1.25        # what a child costs a parent on its own, compared with what two would split
 SEED_COST = 0.1         # extra energy to throw seeds the typical distance, as a share of the child's price
-DRIFT = 0.4             # how far water carries a weightless creature per tick
-DRIFT_MASS = 2.0        # mass that halves it
-DRIFT_TURN = 12         # degrees the current swings per tick, on average
 TUMBLE = 60             # degrees a full tumble turns, on average, per tick
-TWITCH_EVERY = 4        # ticks between moves of a creature with only innate nerves
+TWITCH_EVERY = 4        # ticks between decisions of a creature with only innate nerves. The rest think every tick, but how life is
+                        # going, and where a tumble leaves them, change at this pace for all, and all move every tick. Any
+                        # difference here makes a first wire a handicap, however useful, and then nothing evolves nerves
+ACHE = 0.4              # share of its pain that lasts from one such time to the next
 RECENT, USUAL = 0.1, 0.02   # how quickly a creature's sense of its income, now and lately, is updated
 SIP_EVERY = 4           # ticks between feeds for a mouth with no nerves to work it
 ROOTED_EVERY = 4        # ticks between turns of anything rooted in the ground, which live through them all at once.
@@ -92,12 +94,19 @@ CRUMBS = 0.5            # share of what rots or is wasted in water that turns to
 ROT = 1 / 10000         # share of a dead body that rots away per tick with nothing to eat it
 HEAP_EVERY = 10         # ticks between piling up remains that lie on the same tile
 SMOTHER = 0.3           # light that remains block, as leaf area per unit of mass
+STUMP = 0.1             # with less than this share of it left above ground, a plant is too low to see. Otherwise the nearest one
+                        # keeps drawing the eye of whatever just ate it
 REACH = 0.5             # creatures this close count as touching
 DAZZLE_RANGE = 50       # how close striped creatures must be to each other to confuse whoever is watching
 DAZZLE_CROWD = 3        # how many others it takes for the full effect
 DAZZLE_ERROR = 70       # degrees they are misjudged by then, typically
 MAX_TURN = 60           # degrees per tick
 SMELL_HALF = 60.0       # amount of scent that smells half as strong as possible
+BROTH_SMELLS = 8.0      # how strongly each unit of energy dissolved in the water smells, to what lives on it
+BLOOM_HARM = 0.012      # share of full health an animal loses per tick in the thick of a poison bloom. Healing takes most of that back
+                        # near the edge. Plants don't mind it
+SICKEN_EVERY = 4        # ticks between checks for whether one has. It has to be a multiple of ROOTED_EVERY
+BLOOM_STINKS = 80.0     # how foul one smells from up close, as an amount of scent
 SAMPLE_EVERY = 20       # ticks between population samples
 MAX_SAMPLES = 300
 WANDER_EVERY = 400      # ticks between checks for a way of life that has died out
@@ -148,11 +157,12 @@ class World:
             settings = replace(settings, seasons=0.0, nights=0.0)
         self.settings = settings
         self.prepare()
+        first = founders is None and origins
         if founders is None:
             area = settings.width * settings.height / (SIZES['medium'][0] * SIZES['medium'][1])
             founders = [(dna, max(1, round(count * area)), varied) for dna, count, varied in (ORIGINS if origins else FOUNDERS)]
         self.rng = random.Random(seed)
-        land = (settings.water, settings.tide, settings.vents) if origins else ()
+        land = (settings.water, settings.tide, settings.vents, settings.blooms) if origins else ()
         self.terrain = Terrain(self.rng, plain, *land, width=settings.width, height=settings.height, wraps=settings.wrap)
         self.tick = 0
         self.births = self.paired = 0   # how many there have been, and how many of them had two parents
@@ -170,7 +180,7 @@ class World:
                 dna = list(dna)
                 if varied:  # so there are several families from the start
                     dna[FIELDS.index('hue')] = self.rng.random()
-                founder = self.add(dna)
+                founder = self.add(first_wires(dna, self.rng, FIRST_WIRES) if first else dna)
                 role, water = niche = self._niche(founder)
                 # Broth feeders breathe anywhere, but are only ever at home in water.
                 founder.line.origin = 'broth feeders' if role == 'soaker' else f'{"water" if water else "land"} {role}s'
@@ -186,7 +196,7 @@ class World:
             if self._suits(creature):
                 break
         creature.line = Line(creature.id, parent_line, self.tick, 'arrivals from the breeder')
-        creature.line.species = museum.classify(creature, self.tick, parent_line, creature.dna)
+        creature.line.species = self.museum.classify(creature, self.tick, parent_line, creature.dna)
         self._welcome(creature)
         return creature
 
@@ -219,7 +229,6 @@ class World:
         return c.breath(depth) > 0.95 and c.top_speed(depth, rock) > 0.6 * max(c.vitals['speed'], c.vitals['swim'])
 
     def _welcome(self, creature):
-        creature.flow = creature.facing
         creature.leafy_line |= creature.vitals['light'] > 0
         if creature.leafy_line and not self.lit:
             self.lit = True
@@ -315,6 +324,7 @@ class World:
             self._sample()
         if self.tick % EVERY == 0:
             self.museum.chronicle.look(self)
+            self.museum.forget(self.creatures)
 
     def _live(self, c, grid, ticks):
         """Everything a creature does in a tick but breed, or in several `ticks` at once if it is rooted."""
@@ -322,17 +332,24 @@ class World:
             c.held = self._anchored(c)
         if c.vitals['dormancy']:
             self._rest(c, ticks)
-        # A stump has less to keep alive than a whole plant.
-        c.energy -= c.upkeep * c.activity * (c.health / c.vitals['health'] if c.held else 1) * ticks
+        # A stump has less to keep alive than a whole plant, and lost leaves need no upkeep.
+        need = c.health / c.vitals['health'] if c.held else 1.0
+        if c.lost and c.vitals['light']:
+            leaves = c.leaf_upkeep
+            need = need * (1 - leaves) + c.foliage * leaves
+        c.energy -= c.upkeep * c.activity * need * ticks
         self._breathe(c, ticks)
         if self.origins and not c.is_plant:
             self._dry(c, ticks)
+        if self.terrain.blooms and c.age % SICKEN_EVERY < ticks and not c.is_plant:
+            self._sicken(c)
         self._heal(c, ticks)
         if not c.dormant:
             c.grow_up()
         if c.age % STRAIN_EVERY < ticks:
             worse = c.hardship - c.strain
             c.strain += worse * STRAIN_EVERY / (STRAIN_TAKES if worse > 0 else STRAIN_LASTS)
+            c.ordeal = max(c.ordeal, c.strain)
         if c.parents and c.age >= YOUNG_UNTIL:
             c.leave_home()
         if self.origins:
@@ -343,6 +360,8 @@ class World:
                 self._act(c, grid, ticks)
             elif c.age % TWITCH_EVERY == 0:
                 self._twitch(c)
+            elif c.pace and not c.clinging:
+                self._swim(c, c.facing, c.pace, self.terrain.depth[self.terrain.tile(c.x, c.y)])
         if self.origins and c.vitals['bite'] and not c.dormant and not c.nerves.bites and c.age % SIP_EVERY == 0:
             self._sip(c, grid)
 
@@ -379,7 +398,8 @@ class World:
                     # Nothing holds it up or feeds it water here. With roots it would only stop growing until the rain.
                     c.health -= PARCH * c.vitals['health'] * c.activity
                 growth = drunk * (0.3 + 1.1 * self._richness(c, tile, depth))
-                share *= c.above if c.held else 1       # a plant eaten down has few leaves left
+                if c.lost:
+                    share *= c.foliage
                 bright = 1 - DEEP_SHADE * depth if depth or not self.origins else LAND_LIGHT
                 grown = share * growth * bright * (1 - TRAP_WASTE * (1 - c.vitals['leaf_focus']))
                 leaked = grown * LEAK if depth and self.origins else 0.0
@@ -428,6 +448,18 @@ class World:
         c.water = max(0.0, c.water - SKIN_THIRST * skin * (1 - DAMP_SAVES * self.terrain.moisture[tile]) * ticks)
         if not c.water:
             c.health -= PARCH * c.vitals['health'] * c.activity * ticks
+
+    def _sicken(self, c):
+        """Poison blooms hurt animals, worst in the middle. An antidote saves them, wholly if it is strong. Called every SICKEN_EVERY."""
+        span_x, span_y, half_x, half_y = self.spans
+        worst = 0.0
+        for bloom in self.terrain.blooms:
+            dx, dy = (bloom[0] - c.x + half_x) % span_x - half_x, (bloom[1] - c.y + half_y) % span_y - half_y
+            deep = 1 - (dx * dx + dy * dy) / (bloom[2] * bloom[2])
+            if deep > 0:
+                worst = max(worst, deep * self.terrain.bloom_strength(bloom))
+        if worst:
+            c.health -= BLOOM_HARM * worst * (1 - c.vitals['tolerant_gut']) * c.vitals['health'] * c.activity * SICKEN_EVERY
 
     @staticmethod
     def _rest(c, ticks=1):
@@ -479,7 +511,9 @@ class World:
             # It stays at a meal unless its own wiring drives it off.
             go = max(0.0, go - c.nerves.innate_go(c.nerves.state[0]))
         distance = go * c.top_speed(depth, ground.rock[tile])
-        heading = c.facing + turn * MAX_TURN + (self.rng.gauss(0, TUMBLE * tumble) if tumble else 0.0)
+        heading = c.facing + turn * MAX_TURN
+        if tumble and c.age % TWITCH_EVERY < ticks:
+            heading += self.rng.gauss(0, TUMBLE * tumble) * math.sqrt(TWITCH_EVERY)
         self._swim(c, heading, distance, depth)
 
         target = touching if wants_bite and touching else family if wants_family else None
@@ -545,25 +579,22 @@ class World:
             c.gain(taken, 'broth')
 
     def _drift(self, c):
-        """Let water carry it, the lighter the further. Shores stop it, and so do roots in the bottom.
+        """Let the current carry it. Roots in the bottom stop it, and so does holding on to food, for what can move by itself.
 
-        Something that can move faces its own way meanwhile; anything else turns with the water.
+        Everything goes along at the same pace, so what only drifts stays among the same neighbors, and has to swim to meet
+        others. Something that can move faces its own way meanwhile; anything else turns with the water.
         """
         depth = self.terrain.depth
         here = depth[self.terrain.tile(c.x, c.y)]
         if not here or c.clinging or self._anchored(c):
             return
-        c.flow = (c.flow + self.rng.gauss(0, DRIFT_TURN)) % 360
-        if not self._carry(c, math.radians(c.flow), DRIFT / (1 + c.vitals['mass'] / DRIFT_MASS)):
-            c.flow = (c.flow + 180) % 360
-        if not c.can_act:
-            c.facing = c.flow
+        across, down = self._carry(c)
+        if not c.can_act and (across or down):
+            c.facing = math.degrees(math.atan2(down, across)) % 360
 
     def _float(self, remains):
         if self.terrain.depth[self.terrain.tile(remains.x, remains.y)]:
-            remains.facing = (remains.facing + self.rng.gauss(0, DRIFT_TURN)) % 360
-            if not self._carry(remains, math.radians(remains.facing), DRIFT / (1 + remains.vitals['mass'] / DRIFT_MASS)):
-                remains.facing = (remains.facing + 180) % 360
+            self._carry(remains)
 
     def _place(self, x, y):
         """Where something ends up that went to (x, y): across the edge, or bounced off the wall."""
@@ -571,50 +602,61 @@ class World:
             return x % self.width, y % self.height
         return _bounce(x, self.width), _bounce(y, self.height)
 
-    def _carry(self, c, heading, distance):
-        """Move something along in the water. Returns False, leaving it be, if the shore or a wall is in the way."""
-        to_x, to_y = c.x + math.cos(heading) * distance, c.y + math.sin(heading) * distance
-        x, y = self._place(to_x, to_y)
-        if not self.wraps and (x != to_x or y != to_y):
-            return False
-        if not self.terrain.depth[self.terrain.tile(x, y)]:
-            return False
+    def _carry(self, c):
+        """Move something along with the current, and return which way it went."""
+        across, down = self.terrain.current(c.x, c.y)
+        x, y = self._place(c.x + across, c.y + down)
+        if not (across or down) or not self.terrain.depth[self.terrain.tile(x, y)]:
+            return 0.0, 0.0
         c.x, c.y = x, y
-        return True
+        return across, down
 
     @staticmethod
-    def _gaining(c, ticks=1):
+    def _pain(c, ticks):
+        """How much it hurts, 0 to 1: by the health it just lost, and fading after. Called every `ticks`."""
+        hurt = min(1.0, max(0.0, c.last_health - c.health) / c.vitals['health'] * 10)
+        if c.age % TWITCH_EVERY < ticks:    # until then it adds up, or slow harm such as drying out would hardly be felt
+            c.last_health = c.health
+            c.ache *= ACHE
+        c.ache = max(hurt, c.ache)
+        return c.ache
+
+    @staticmethod
+    def _gaining(c, ticks):
         """Whether it is earning more or less than it lately has, from -1 to 1. Called every `ticks`."""
-        earned = sum(c.eaten.values())
-        gained, c.earned = earned - c.earned, earned
-        c.income += (gained / ticks - c.income) * RECENT * ticks
-        c.usual_income += (gained / ticks - c.usual_income) * USUAL * ticks
+        if c.age % TWITCH_EVERY < ticks:
+            earned = sum(c.eaten.values())
+            gained, c.earned = earned - c.earned, earned
+            c.income += (gained / TWITCH_EVERY - c.income) * RECENT * TWITCH_EVERY
+            c.usual_income += (gained / TWITCH_EVERY - c.usual_income) * USUAL * TWITCH_EVERY
         both = c.income + c.usual_income
         return (c.income - c.usual_income) / both if both > 1e-9 else 0.0
 
     def _sip(self, c, grid):
-        """Feed on whatever is touching a mouth that no nerves control. It can't tell family."""
+        """Feed on whatever is touching a mouth that no nerves control. The only family it spares are its parents, young, brothers and sisters."""
         reach = c.radius + 15
         columns, rows = self.columns, self.rows
         best, richest, waits = None, 0.0, self._waits(c)
         for gx in range(int((c.x - reach) // CELL), int((c.x + reach) // CELL) + 1):
             for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
-                    if other is not c and other.alive and self._touching(c, other):
+                    if other is not c and other.alive and self._touching(c, other) and not c.close_kin(other):
                         worth = c.digestion(other) * c.hold(other) * c.willing(other)
                         if waits:
                             worth *= c.grip_on(other)
                         if worth > richest:
                             best, richest = other, worth
-        c.clinging = best is not None
+        # It nibbles at a stripped plant in passing, but doesn't stay for it.
+        c.clinging = best is not None and not best.stripped and bool(c.vitals['swim'] or c.vitals['speed'])
         if best:
             self._eat(c, best, ABSORB * SIP_EVERY)
 
     def _offset(self, c, other):
-        """(distance, direction in degrees) from one creature to another, the short way round."""
+        """(distance, direction in degrees) from one creature to another, or to a bloom, the short way round."""
         span_x, span_y, half_x, half_y = self.spans
-        dx = (other.x - c.x + half_x) % span_x - half_x
-        dy = (other.y - c.y + half_y) % span_y - half_y
+        x, y = other[:2] if isinstance(other, list) else (other.x, other.y)
+        dx = (x - c.x + half_x) % span_x - half_x
+        dy = (y - c.y + half_y) % span_y - half_y
         return math.hypot(dx, dy), math.degrees(math.atan2(dy, dx))
 
     def _touching(self, c, other):
@@ -650,12 +692,11 @@ class World:
         return values
 
     def _twitch(self, c):
-        """What `_act` comes to for a creature with only innate nerves and no nose, several ticks at a time.
+        """What `_act` comes to for a creature with only innate nerves and no nose. It goes on that way for several ticks.
 
         Most of an origins world is like this, so it is worth a short cut.
         """
-        pain = min(1.0, max(0.0, c.last_health - c.health) / c.vitals['health'] * 10)
-        c.last_health = c.health
+        pain = self._pain(c, TWITCH_EVERY)
         gaining = self._gaining(c, TWITCH_EVERY)
         c.pace = 0.0
         if c.clinging or self._anchored(c):
@@ -664,16 +705,15 @@ class World:
         tile = ground.tile(c.x, c.y)
         go, tumble = c.nerves.reflex(gaining, pain, c.choking)
         turn = self.rng.gauss(0, TUMBLE * tumble) * math.sqrt(TWITCH_EVERY) if tumble else 0.0
-        self._swim(c, c.facing + turn, TWITCH_EVERY * go * c.top_speed(ground.depth[tile], ground.rock[tile]),
-                   ground.depth[tile])
-        c.pace /= TWITCH_EVERY
+        self._swim(c, c.facing + turn, go * c.top_speed(ground.depth[tile], ground.rock[tile]), ground.depth[tile])
 
     def _swim(self, c, heading, distance, depth):
-        """Move it under its own power."""
+        """Move it under its own power, for a tick."""
         if depth and distance and not c.vitals['speed']:
-            ahead = math.radians(heading)
-            if not self.terrain.depth[self.terrain.tile(c.x + math.cos(ahead) * distance,
-                                                        c.y + math.sin(ahead) * distance)]:
+            # It feels as far ahead as it would get in TWITCH_EVERY ticks. Any closer, and the tide leaves it on the beach.
+            ahead, stride = math.radians(heading), distance * TWITCH_EVERY
+            if not self.terrain.depth[self.terrain.tile(c.x + math.cos(ahead) * stride,
+                                                        c.y + math.sin(ahead) * stride)]:
                 heading, distance = heading + 180, 0.0      # fins can't push it onto dry land
         c.move(heading, distance)
         c.pace = distance
@@ -698,13 +738,17 @@ class World:
         touched_family_gap = math.inf
         taste = bitter = 0.0
         scent = 0.0
+        across = along = 0.0            # where the scent comes from
         sound = echo = (0.0, 0.0)       # closeness and direction
         alarm = 0.0
+        sided = vitals['smell_sides']
 
         # The margin covers neighbours with big bodies, or that moved since the grid was made.
         reach = widest + 15
         span_x, span_y, half_x, half_y = self.spans
         columns, rows = self.columns, self.rows
+        if not (c.nerves.touches or c.sight or smell_range or hearing):
+            grid = {}       # it would notice nobody, and most of the first cells are like that
         for gx in range(int((c.x - reach) // CELL), int((c.x + reach) // CELL) + 1):
             for gy in range(int((c.y - reach) // CELL), int((c.y + reach) // CELL) + 1):
                 for other in grid.get((gx % columns, gy % rows), ()):
@@ -726,7 +770,12 @@ class World:
                                 touched, taste, bitter = other, worth, other.vitals['bitter']
                     if gap < smell_range * smell_range:
                         leafy, fleshy = other.scent(1 - math.sqrt(gap) / smell_range)
-                        scent += vitals['smell_leaf'] * leafy + vitals['smell_flesh'] * fleshy
+                        reeks = vitals['smell_leaf'] * leafy + vitals['smell_flesh'] * fleshy
+                        scent += reeks
+                        if gap and sided:
+                            far = math.sqrt(gap)
+                            across += reeks * dx / far
+                            along += reeks * dy / far
                     if hearing:     # ears work all round, and in the dark
                         distance = math.sqrt(gap)
                         carries = hearing * other.loudness
@@ -742,7 +791,7 @@ class World:
                     if c.sight is None:
                         continue
                     nearest = family if kin else moving if other.moving else still
-                    if gap >= nearest[0]:
+                    if gap >= nearest[0] or other.above < STUMP or other.stripped:
                         continue
                     direction = math.degrees(math.atan2(dy, dx))
                     if not c.can_see(other.color, direction, math.sqrt(gap) / (other.visible * self.sight)):
@@ -754,6 +803,15 @@ class World:
                         moving = found
                     else:
                         still = found
+
+        danger = 0.0, 0.0
+        if self.terrain.blooms and (c.sight or smell_range):
+            danger, foul = self._sense_blooms(c)
+            scent -= foul
+        if smell_range and vitals['soak']:
+            broth, to_x, to_y = self._smell_broth(c)
+            scent, across, along = scent + broth, across + to_x, along + to_y
+        smell_side = (math.degrees(math.atan2(along, across)) - c.facing + 180) % 360 - 180 if sided and (across or along) else 0.0
 
         def near_and_side(found):
             gap, direction, other = found
@@ -768,10 +826,10 @@ class World:
             return heard[0], ((heard[1] - c.facing + 180) % 360 - 180) / 180 if heard[0] else 0.0
 
         smell = scent / (abs(scent) + SMELL_HALF)
+        # Compared with a few ticks ago, for by the tick it is mostly others milling about.
         smell_change = max(-1.0, min(1.0, (smell - c.last_smell) * 20))
-        c.last_smell = smell
-        pain = max(0.0, c.last_health - c.health) / vitals['health'] / ticks
-        c.last_health = c.health
+        if c.age % TWITCH_EVERY < ticks:
+            c.last_smell = smell
         heading = math.radians(c.facing)
         ahead = self.terrain.tile(c.x + math.cos(heading) * LOOK_AHEAD, c.y + math.sin(heading) * LOOK_AHEAD)
         depth_ahead, rock_ahead = self.terrain.depth[ahead], self.terrain.rock[ahead]
@@ -780,11 +838,46 @@ class World:
             theirs = moving[2].vitals['mass']
             size = (theirs - vitals['mass']) / (theirs + vitals['mass'])
         senses = [1.0, self.rng.gauss(0, 1), max(0.0, 1 - c.energy / (c.build_cost * c.breed_at)),
-                  min(1.0, pain * 10), 1.0 if touched else 0.0, taste, bitter,
+                  self._pain(c, ticks), 1.0 if touched else 0.0, taste, bitter,
                   *near_and_side(still), *near_and_side(moving), size, *near_and_side(family),
-                  *self._sense_kin(c), smell, smell_change, *side(sound), alarm, *side(echo),
-                  self.daylight, c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead), rock_ahead, self._gaining(c, ticks)]
+                  *danger, *self._sense_kin(c), smell, smell_change, smell_side / 180, *side(sound), alarm, *side(echo),
+                  self.daylight, c.choking, depth, max(0.0, depth_ahead - depth), max(0.0, depth - depth_ahead),
+                  *self._feel_current(c), rock_ahead, self._gaining(c, ticks)]
         return senses, touched, touched_family
+
+    def _feel_current(self, c):
+        """(how fast the water flows, where it comes from), as whiskers feel it."""
+        if not c.vitals['feels_current']:
+            return 0.0, 0.0
+        across, down = self.terrain.current(c.x, c.y)
+        if not (across or down):
+            return 0.0, 0.0
+        side = (math.degrees(math.atan2(-down, -across)) - c.facing + 180) % 360 - 180
+        return min(1.0, math.hypot(across, down) / CURRENT) * c.vitals['feels_current'], side / 180
+
+    def _smell_broth(self, c):
+        """How strongly what lives on broth smells it around, and where from, as (strength, across, down)."""
+        ground, reach = self.terrain, c.vitals['smell_range'] / 2
+        keen = (c.vitals['smell_leaf'] + c.vitals['smell_flesh']) * BROTH_SMELLS / 4
+        east, west, south, north = (keen * ground.broth[ground.tile(c.x + dx, c.y + dy)]
+                                    for dx, dy in ((reach, 0), (-reach, 0), (0, reach), (0, -reach)))
+        return east + west + south + north, east - west, south - north
+
+    def _sense_blooms(self, c):
+        """((closeness, direction) of the nearest poison bloom it can see, and how foul they smell to it)."""
+        near, side, foul = 0.0, 0.0, 0.0
+        far, smells = c.vitals['vision_range'] * self.sight, c.vitals['smell_range']
+        for bloom in self.terrain.blooms:
+            distance, direction = self._offset(c, bloom)
+            edge, strength = max(0.0, distance - bloom[2]), self.terrain.bloom_strength(bloom)
+            side_on = (direction - c.facing + 180) % 360 - 180
+            # So big a thing is seen whatever its color, by any eye that is turned its way.
+            if edge < far and 1 - edge / far > near and (edge == 0 or any(row[int(side_on) % 360] for row in c.sight)):
+                near, side = 1 - edge / far, side_on / 180
+            if edge < smells:
+                # It goes on getting worse toward the middle, so that a nose can tell the way out.
+                foul += BLOOM_STINKS * strength * (1 - edge / smells) * (1 + max(0.0, 1 - distance / bloom[2])) / 2
+        return (near, side), foul
 
     def _dazzle(self, c, target, grid):
         """How far `c` misjudges the direction of a striped creature on the move, in degrees.
@@ -844,6 +937,8 @@ class World:
         rooted = parent.lives_on_light
         throw = parent.seed_range if rooted else SCATTER
         angle, distance = rng.uniform(0, math.tau), rng.uniform(parent.radius, throw)
+        if not parent.vitals['light']:
+            distance = parent.radius    # only leaves make seeds. Anything else has its young at its side, and they have to move by themselves
         x, y = self._place(parent.x + math.cos(angle) * distance, parent.y + math.sin(angle) * distance)
         if rooted and (self._crowded(x, y, parent.spacing, grid)
                        or not self.terrain.seed_can_reach(self.terrain.tile(parent.x, parent.y), self.terrain.tile(x, y))):
@@ -860,7 +955,8 @@ class World:
         rng = self.rng
         dna = mix(parent.dna, mate.dna, rng) if mate else parent.dna
         strain = (parent.strain + mate.strain) / 2 if mate else parent.strain
-        dna = inherit(dna, rng, MUTATION_RATE * self.settings.mutation * (1 + (STRESS_MUTATES - 1) * strain))
+        dna = inherit(dna, rng, MUTATION_RATE * self.settings.mutation * (1 + (STRESS_MUTATES - 1) * strain),
+                      max(p.ordeal for p in ((parent, mate) if mate else (parent,))) > STRESSED)
         # A leafy child costs more than a bare parent usually has, so the lucky one saves up for it.
         parent.first_leaf = self.origins and not self.lit and (parent.first_leaf or rng.random() < FIND_LIGHT / self.terrain.area)
         if parent.first_leaf:
@@ -881,6 +977,7 @@ class World:
         for p in parents:
             p.energy -= share
             p.children += 1
+            p.ordeal = p.strain
             p.next_breeding = p.age + BREED_WAIT
             if p.children == 2 and p.role != 'scavenger':
                 self.niches[self._niche(p)] = p.dna, p.line
@@ -889,10 +986,10 @@ class World:
         child.leafy_line = any(p.leafy_line for p in parents)
         for kin in (*parents, parent):
             child.habit = kin.role
-            if museum.name(child) == kin.line.species.name:
+            if museum.name(child) == museum.body_of(kin.line.species.name):
                 break
         child.line = Line(child.id, kin.line, self.tick, None)
-        child.line.species = museum.classify(child, self.tick, kin.line, kin.dna)
+        child.line.species = self.museum.classify(child, self.tick, kin.line, kin.dna)
         child.parentage = [p.id for p in parents]
         for p in parents:
             if child.can_act and p.can_act:

@@ -34,8 +34,8 @@ aside { position:relative; height:var(--room); max-width:420px }
 .species img { width:24px; height:24px } .species i { flex:1; overflow-wrap:anywhere } .species b { font-weight:400; font-variant-numeric:tabular-nums }
 #popup { position:absolute; inset:0; display:flex; flex-direction:column; padding:0; box-shadow:0 6px 24px #0004 }
 #popup[hidden] { display:none }
-#popup header { gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
-#popup header h2 { flex:1; font-style:italic; font-size:16px } #popup header div { display:flex; gap:6px; width:100% }
+#popup header { align-items:flex-start; gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
+#popup header h2 { flex:1; min-width:0; overflow-wrap:anywhere; font-style:italic; font-size:16px } #popup header div { display:flex; gap:6px; width:100% }
 #picked { flex:1; overflow:auto; padding:10px; scrollbar-width:thin }
 #compare { flex:1; overflow:auto; padding:10px; scrollbar-width:thin } #compare[hidden], #picked[hidden] { display:none }
 #compare select { width:100% } #compare p { margin:8px 0 }
@@ -74,7 +74,7 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup</span>World</h1></div>
   <button id="pause" title="Space">Pause</button>
   <label>Speed <select id="speed"><option value="1">1×</option><option value="3" selected>3×</option><option value="10">10×</option><option value="30">30×</option></select></label>
-  <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="broth">Broth (dissolved food)</option><option value="rainfall">Rainfall</option></select></label>
+  <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="currents">Currents</option><option value="broth">Broth (dissolved food)</option><option value="rainfall">Rainfall</option></select></label>
   <button id="new">New world…</button>
   <button id="save" title="Keep the world as it is now, to come back to">Save</button>
   <button id="open">Load…</button>
@@ -144,7 +144,9 @@ let epoch = '', daylight = 1, newest = 0, creatures = [], paused = false, picked
 // Drawing an SVG every frame is slow, so each body is painted to a small canvas, and again only
 // when the view is close enough to need it sharper.
 function addSprite({id, svg, side}) {
-  const sprite = {side, image: null, source: null, sharp: 0}
+  // One that is sent again, as it was grazed or grew back, shows its old look until the new one is ready.
+  const {image: old = null, source = null, sharp = 0} = sprites.get(id) ?? {}
+  const sprite = {side, image: old, source, sharp}
   sprites.set(id, sprite)
   const image = new Image()
   image.onload = () => { sprite.source = image; paintSprite(sprite) }
@@ -163,7 +165,7 @@ function paintSprite(sprite) {
 // The simulation's tiles are coarse. Here heights and soil are blended between their centers, FINE
 // pixels to a tile, so that shores and rocks have smooth, sharp edges.
 let FINE = 10
-let ground = null, sea = null, wet = '', rich = '', broth = '', storms = [], fetching = false, blend = null
+let ground = null, sea = null, wet = '', rich = '', broth = '', storms = [], blooms = [], fetching = false, blend = null
 const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
 
 function prepareBlend() {
@@ -210,23 +212,25 @@ function prepareBlend() {
   let seed = 1
   for (let i = 0; i < grain.length; i++) { seed = seed * 16807 % 2147483647; grain[i] = (seed / 2147483647 - .5) * 9 }
   soil.width = wide; soil.height = high
-  blend = {spread, grain, image: soilPen.createImageData(wide, high), wide,
+  const fastest = Math.max(1e-9, ...ground.paces)
+  blend = {spread, grain, paces: field(ground.paces.map(v => v / fastest)), image: soilPen.createImageData(wide, high), wide,
            heights: curved(ground.heights, through), rock: curved(ground.rock, rounded),
            rainfall: field(ground.rainfall), wet: field([...wet].map(Number)), rich: field([...rich].map(Number)), broth: field([...broth].map(Number))}
 }
 
 const COLORS = {sand: [196, 178, 128], loam: [92, 116, 62], mud: [48, 62, 40], stone: [140, 136, 130], wetStone: [104, 104, 106],
-  shallow: [92, 158, 178], deep: [28, 66, 112], algae: [40, 120, 84], low: [226, 214, 180], high: [38, 92, 150],
+  shallow: [92, 158, 178], deep: [28, 66, 112], algae: [40, 120, 84], low: [226, 214, 180], high: [38, 92, 150], still: [20, 34, 60], swift: [64, 178, 190],
   poorWater: [176, 206, 226], richWater: [16, 98, 92], richLand: [66, 92, 38],
   thin: [30, 52, 84], thick: [240, 168, 72]}
 
 // The color of a bit of ground into `out`. Rich water is greener. Poor soil is sandy and rich soil is dark green;
 // rain darkens both.
-function groundColor(out, view, wetPart, stony, depth, fertile, damp, rain, grain, broth) {
+function groundColor(out, view, wetPart, stony, depth, fertile, damp, rain, grain, broth, pace) {
   const C = COLORS
   let from, to, t, over = null, much = 0, rough = 0
   if (view === 'fertility') { from = wetPart ? C.poorWater : C.low; to = wetPart ? C.richWater : C.richLand; t = fertile }
   else if (view === 'broth') { from = wetPart ? C.thin : C.low; to = wetPart ? C.thick : C.low; t = Math.sqrt(broth) }
+  else if (view === 'currents') { from = wetPart ? C.still : C.low; to = wetPart ? C.swift : C.low; t = pace }
   else if (wetPart) { from = C.shallow; to = C.deep; t = depth; over = C.algae; much = fertile * .4 }
   else if (view !== 'land') { from = C.low; to = C.high; t = view === 'moisture' ? damp : rain }
   else if (stony) { from = C.stone; to = C.wetStone; t = damp; rough = grain * 1.6 }
@@ -254,10 +258,10 @@ function paintGround() {
     const depth = h < sea ? Math.min(1, 1.6 * (sea - h) / ground.water) : 0
     const land = Math.abs(h - sea) > .06 ? +(h > sea) : past(heights, i, sea)
     const stone = land && rock[i] > .1 ? past(rock, i, .5) : 0
-    groundColor(color, view, land < .5, stone >= .5, depth, fertile, damp, rainfall[i], grain[i], blend.broth[i] / 9)
+    groundColor(color, view, land < .5, stone >= .5, depth, fertile, damp, rainfall[i], grain[i], blend.broth[i] / 9, blend.paces[i])
     if (land > 0 && land < 1 || stone > 0 && stone < 1) {
       const shore = land < 1, share = shore ? Math.min(land, 1 - land) : Math.min(stone, 1 - stone)
-      groundColor(other, view, shore && land >= .5, shore ? stone >= .5 : stone < .5, depth, fertile, damp, rainfall[i], grain[i], blend.broth[i] / 9)
+      groundColor(other, view, shore && land >= .5, shore ? stone >= .5 : stone < .5, depth, fertile, damp, rainfall[i], grain[i], blend.broth[i] / 9, blend.paces[i])
       for (let k = 0; k < 3; k++) color[k] += (other[k] - color[k]) * share
     }
     data[p] = color[0]; data[p + 1] = color[1]; data[p + 2] = color[2]; data[p + 3] = 255
@@ -289,6 +293,43 @@ function placePen(x = 0, y = 0) {
   pen.setTransform(k, 0, 0, k, (x - eye.x) * k, (y - eye.y) * k)
 }
 
+// Faint streaks that move with the currents. Each goes a little way, fading in and out.
+const STREAK = 36
+let tick = 0
+function drawCurrents() {
+  if (!ground?.currents) return
+  placePen()
+  const plain = el('view').value === 'currents'      // on their own map they stand out
+  pen.lineWidth = plain ? 1.8 : 1.2; pen.lineCap = 'round'
+  // In a few groups that take turns, so that they don't all blink at once.
+  for (let group = 0; group < 4; group++) {
+    const along = (tick / STREAK / 4 + group / 4) % 1
+    pen.strokeStyle = `rgba(215,235,255,${((plain ? .85 : .25) * Math.sin(Math.PI * along)).toFixed(3)})`
+    pen.beginPath()
+    ground.currents.forEach(([x, y, dx, dy], i) => {
+      if (i * 7 % 4 !== group) return
+      const at = (along - .5) * STREAK * 4
+      pen.moveTo(x + dx * at, y + dy * at); pen.lineTo(x + dx * (at + 36), y + dy * (at + 36))
+    })
+    pen.stroke()
+  }
+}
+
+// Poison blooms, once more on each side they reach across the edge to.
+function drawBlooms() {
+  placePen()
+  const shifts = ground?.wraps === false ? [0] : [-1, 0, 1]
+  for (const [x, y, radius, strength] of blooms) for (const across of shifts) for (const down of shifts) {
+    const at = x + across * WIDTH, on = y + down * HEIGHT
+    if (at + radius < 0 || at - radius > WIDTH || on + radius < 0 || on - radius > HEIGHT) continue
+    const cloud = pen.createRadialGradient(at, on, 0, at, on, radius)
+    cloud.addColorStop(0, `rgba(150,40,150,${.55 * strength})`); cloud.addColorStop(.7, `rgba(150,40,150,${.3 * strength})`)
+    cloud.addColorStop(1, 'rgba(150,40,150,0)')
+    pen.fillStyle = cloud
+    pen.fillRect(at - radius, on - radius, radius * 2, radius * 2)
+  }
+}
+
 function drawStorms() {
   placePen()
   for (const [x, y, radius] of storms) {
@@ -303,7 +344,7 @@ function drawStorms() {
 // it holds up the next update.
 let shown = []
 function changed() {
-  const now = [creatures, remains, storms, species, ground, pointed, picked, following, painted, daylight, el('speed').value,
+  const now = [creatures, remains, storms, blooms, species, ground, pointed, picked, following, painted, daylight, el('speed').value,
                eye.x, eye.y, eye.zoom, canvas.width, canvas.height]
   const same = !flight && now.every((value, i) => value === shown[i])
   shown = now
@@ -318,6 +359,7 @@ function draw() {
   pen.clearRect(0, 0, canvas.width, canvas.height)
   placePen()
   if (ground) pen.drawImage(soil, 0, 0, WIDTH, HEIGHT)
+  drawCurrents()
   const right = eye.x + WIDTH / eye.zoom, bottom = eye.y + HEIGHT / eye.zoom
   const hidden = (x, y, r) => x + r < eye.x || x - r > right || y + r < eye.y || y - r > bottom
   pen.fillStyle = 'rgba(150,112,78,.55)'
@@ -360,6 +402,7 @@ function draw() {
     pen.fillStyle = `rgba(8,14,44,${.42 * (1 - daylight)})`
     pen.fillRect(0, 0, canvas.width, canvas.height)
   }
+  drawBlooms()
   drawStorms()
 }
 
@@ -494,7 +537,7 @@ async function advance(ticks) {
   if (busy) return
   busy = true
   try {
-    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&epoch=${epoch}`, 'POST').finally(() => { busy = false })
+    const s = await ask(`/world/step?ticks=${ticks}&since=${newest}&seen=${tick}&epoch=${epoch}`, 'POST').finally(() => { busy = false })
     if (epoch !== s.epoch) {    // another world, where the same ids are other creatures
       if (epoch) dismiss()
       epoch = s.epoch
@@ -506,7 +549,7 @@ async function advance(ticks) {
     creatures = s.creatures
     history = s.history
     if (!charts.length) makeCharts([...(s.ways ?? ['Plants', 'Mixed feeders', 'Grazers', 'Hunters', 'Scavengers']), 'Living in water'])
-    storms = s.storms
+    storms = s.storms; blooms = s.blooms ?? []
     remains = s.remains
     el('museum').textContent = `Museum (${s.fossils} fossil${s.fossils === 1 ? '' : 's'})`
     s.broth ??= '0'.repeat(s.moisture.length)     // a viewer started before there was broth
@@ -525,6 +568,7 @@ async function advance(ticks) {
       `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')
     const alive = new Set(creatures.map(c => c[0]))
     for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
+    tick = s.tick
     el('clock').textContent = `Tick ${s.tick.toLocaleString()} · ${creatures.length} alive${s.seasons ? ` · ${['spring', 'summer', 'autumn', 'winter'][Math.floor((s.year * 4 + .5) % 4)]}` : ''}${s.origins ? '' : ' · test world'}`
     el('problem').textContent = ''
     drawCharts()
