@@ -35,7 +35,7 @@ aside { position:relative; height:var(--room); max-width:420px }
 #popup { position:absolute; inset:0; display:flex; flex-direction:column; padding:0; box-shadow:0 6px 24px #0004 }
 #popup[hidden] { display:none }
 #popup header { align-items:flex-start; gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
-#popup header h2 { flex:1; min-width:0; overflow-wrap:anywhere; font-style:italic; font-size:16px } #popup header div { display:flex; gap:6px; width:100% }
+#popup header h2 { flex:1; min-width:0; overflow-wrap:anywhere; font-style:italic; font-size:16px } #popup header div { display:flex; flex-wrap:wrap; gap:6px; width:100% }
 #picked { flex:1; overflow:auto; padding:10px; scrollbar-width:thin }
 #compare { flex:1; overflow:auto; padding:10px; scrollbar-width:thin } #compare[hidden], #picked[hidden] { display:none }
 #compare select { width:100% } #compare p { margin:8px 0 }
@@ -79,6 +79,7 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <button id="save" title="Keep the world as it is now, to come back to">Save</button>
   <button id="open">Load…</button>
   <a href="/">Breeder</a>
+  <a href="/zoo">Zoo</a>
   <a href="/museum" target="_blank" id="museum">Museum</a>
   <span class="dim" id="clock"></span><span class="dim" id="saying" role="status"></span><span id="problem" role="alert"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
@@ -91,12 +92,13 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <aside>
     <div id="counts">
       <div class="dim">Click a creature on the map to inspect it, or pick a species below to visit one.</div>
+      <div class="card" id="empty" hidden>Nothing lives here. Release something from your <a href="/zoo">zoo</a> or the <a href="/">breeder</a>.</div>
       <div class="card" id="charts"></div>
       <div class="dim" id="news"></div>
     </div>
     <section class="card" id="popup" aria-label="The creature you picked" hidden>
       <header><h2 id="name"></h2><button id="close" aria-label="Close" title="Close (Esc)">✕</button>
-        <div><button id="versus" aria-pressed="false">What changed?</button><button id="another">Another like it</button></div></header>
+        <div><button id="versus" aria-pressed="false">What changed?</button><button id="another">Another like it</button><button id="keep" title="Keep it, to breed from or release into any world">Add to zoo</button></div></header>
       <div id="fate" role="status" hidden>This creature has died.</div>
       <div id="picked"></div>
       <div id="compare" hidden>
@@ -111,7 +113,7 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
     <h2 id="setup-title">New world</h2>
     <p class="dim">The world you are in is kept, and you can load it again. The same seed and settings always give the same world.</p>
     <div class="setting"><label for="seed">Seed</label><div class="wide"><input type="text" id="seed" inputmode="numeric" pattern="[0-9]*" maxlength="16" placeholder="Random"><button type="button" id="same" title="Fill in the seed and settings of the world you are in">Use this world’s</button></div></div>
-    <div class="setting"><label for="start">Starts from</label><div class="wide"><select id="start"><option value="origins">The first cells</option><option value="classic">Ready-made plants and animals (for testing)</option></select></div></div>
+    <div class="setting"><label for="start">Starts from</label><div class="wide"><select id="start"><option value="origins">The first cells</option><option value="blank">Nothing: you add the life</option><option value="classic">Ready-made plants and animals (for testing)</option></select></div></div>
     <div class="setting"><label for="size">Map size</label><div class="wide"><select id="size"></select></div>
       <div class="sides" id="sides" hidden><label>Width <input type="number" id="width" required></label> <label>Height <input type="number" id="height" required></label></div>
       <span class="dim" id="about-size"></span></div>
@@ -564,8 +566,9 @@ async function advance(ticks) {
     }
     if (ground?.ground !== s.epoch) loadGround()
     daylight = s.daylight
-    el('news').textContent = `Seed ${s.seed}. ` + (s.creatures.length ? '' : 'Everything has died. Start a new world to try again. ') + (s.light_found ? `Tick ${s.light_found.toLocaleString()}: a cell grew the first leaf, and found it could live on light. ` : '') + s.arrivals.map(([tick, role, water]) =>
+    el('news').textContent = `Seed ${s.seed}. ` + (s.creatures.length || s.start === 'blank' ? '' : 'Everything has died. Start a new world to try again. ') + (s.light_found ? `Tick ${s.light_found.toLocaleString()}: a cell grew the first leaf, and found it could live on light. ` : '') + s.arrivals.map(([tick, role, water]) =>
       `Tick ${tick.toLocaleString()}: ${water ? 'water' : 'land'} ${role}s died out, so a few wandered in.`).join(' ')
+    el('empty').hidden = s.start !== 'blank' || s.creatures.length > 0
     const alive = new Set(creatures.map(c => c[0]))
     for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
     tick = s.tick
@@ -598,9 +601,11 @@ async function inspect(id) {
     const landing = flight
     follow(false)
     flight = landing
-    el('follow').disabled = true
+    el('follow').disabled = el('keep').disabled = true
     return
   }
+  el('keep').disabled = c.kept
+  el('keep').textContent = c.kept ? 'In your zoo' : 'Add to zoo'
   if (!fresh && el('picked').matches(':active')) return    // don't replace a link while it's being clicked
   el('name').textContent = c.name ?? 'Creature'
   el('another').hidden = el('versus').hidden = !c.name
@@ -656,6 +661,14 @@ async function compare() {
 }
 el('versus').onclick = () => showComparison(!comparing)
 el('rival').onchange = () => compare().catch(() => {})
+el('keep').onclick = async () => {
+  const id = picked
+  el('keep').disabled = true
+  try {
+    await ask(`/world/keep?id=${id}`, 'POST')
+    if (id === picked) el('keep').textContent = 'In your zoo'
+  } catch (error) { troubled(error); if (id === picked) el('keep').disabled = dead }
+}
 el('another').onclick = () => visit(el('name').textContent)
 
 let following = false
@@ -844,7 +857,7 @@ el('open').onclick = async () => {
     button.append(`Tick ${tick.toLocaleString()}, ${alive.toLocaleString()} alive`)
     const note = document.createElement('div')
     note.className = 'dim'
-    note.textContent = `Seed ${settings.seed}, begun ${begun.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}${name.includes('-t') ? ', saved by hand' : ''}${settings.width && (settings.width !== 1400 || settings.height !== 1000) ? `, ${settings.width} × ${settings.height}` : ''}${settings.start === 'classic' ? ', test world' : ''}`
+    note.textContent = `Seed ${settings.seed}, begun ${begun.toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}${name.includes('-t') ? ', saved by hand' : ''}${settings.width && (settings.width !== 1400 || settings.height !== 1000) ? `, ${settings.width} × ${settings.height}` : ''}${{classic: ', test world', blank: ', started empty'}[settings.start] ?? ''}`
     button.append(note)
     button.onclick = async () => {
       try { await ask(`/world/load?name=${name}`, 'POST') } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.`; return }

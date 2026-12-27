@@ -149,15 +149,18 @@ class World:
         mouths feed without nerves to work them.
         Without it a world starts with ready-made plants and animals, which is handy for tests.
         `settings` says all this and more, and replaces `seed` and `origins`. Only origins worlds have seasons and nights.
+        A `blank` one is an origins world that nothing lives in until something is released into it.
         """
         if settings is None:
             settings = Settings.make({'seed': seed, 'start': 'origins' if origins else 'classic'})
-        seed, origins = settings.seed, settings.start == 'origins'
+        seed, origins = settings.seed, settings.start != 'classic'
         if plain or not origins:
             settings = replace(settings, seasons=0.0, nights=0.0)
         self.settings = settings
         self.prepare()
         first = founders is None and origins
+        if founders is None and settings.start == 'blank':
+            founders = ()
         if founders is None:
             area = settings.width * settings.height / (SIZES['medium'][0] * SIZES['medium'][1])
             founders = [(dna, max(1, round(count * area)), varied) for dna, count, varied in (ORIGINS if origins else FOUNDERS)]
@@ -197,6 +200,8 @@ class World:
                 break
         creature.line = Line(creature.id, parent_line, self.tick, 'arrivals from the breeder')
         creature.line.species = self.museum.classify(creature, self.tick, parent_line, creature.dna)
+        if parent_line is None and creature.vitals['light']:
+            self.lit = True     # it was put here, so nothing alive found out how to live on light
         self._welcome(creature)
         return creature
 
@@ -252,7 +257,7 @@ class World:
 
     def prepare(self):
         """Set what follows from the settings alone, for a new world or a loaded one."""
-        self.origins = self.settings.start == 'origins'
+        self.origins = self.settings.start != 'classic'
         self.width, self.height, self.wraps = self.settings.width, self.settings.height, self.settings.wrap
         self.most = round(MAX_POPULATION * self.width * self.height / (SIZES['medium'][0] * SIZES['medium'][1]))
         # Distances and grid squares are worked out the short way round. With walls, they are worked out

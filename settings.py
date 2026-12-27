@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, fields
 from terrain import HEIGHT, WIDTH
 
 MAX_SEED = 2 ** 53 - 1      # the largest whole number a web page can hold exactly
-STARTS = ('origins', 'classic')
+STARTS = ('origins', 'blank', 'classic')     # the first cells, nothing at all, or ready-made life
 SIZES = {'small': (1000, 700), 'medium': (WIDTH, HEIGHT), 'large': (2000, 1400)}    # half and twice the area of medium
 LENGTHS = (600, 3000, 50)       # least and most a side can be, and the step between
 YES, NO = ('1', 'true', 'yes', 'on'), ('0', 'false', 'no', 'off')
@@ -49,7 +49,7 @@ class Settings:
             raise ValueError(f'unknown settings: {", ".join(sorted(unknown))}')
         start = values.pop('start', 'origins')
         if start not in STARTS:
-            raise ValueError(f'a world starts from {" or ".join(STARTS)}')
+            raise ValueError(f'a world starts from {", ".join(STARTS[:-1])} or {STARTS[-1]}')
         wrap = str(values.pop('wrap', True)).lower()
         if wrap not in YES + NO:
             raise ValueError('wrap has to be true or false')

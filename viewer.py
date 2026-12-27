@@ -4,9 +4,10 @@
     uv run viewer.py --port N   use another port
     uv run viewer.py --load latest  go on with the last world
     uv run viewer.py --seed N   start the same world every time
+    uv run viewer.py --blank    start with nothing alive
     uv run viewer.py --classic  start with ready-made plants and animals
 
-The world is at /world, its fossils at /museum and the breeder at /. The world only runs while a page
+The world is at /world, its fossils at /museum, the breeder at / and the creatures you keep at /zoo. The world only runs while a page
 is open on it.
 
 In the breeder, click an offspring to make it the next parent. The DNA is in the page address, so
@@ -31,18 +32,21 @@ from urllib.parse import parse_qs, urlparse
 import chronicle
 import museum
 import saves
+import zoo
 from body import KINDS, body_plan, grow
-from nerves import ACTIONS, FEELS, MOVERS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
+from nerves import ACTIONS, FEELS, MOVERS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, first_wires, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, grazed, looks, svg
 from genome import mutability, random_dna, split
 from metabolism import TRAITS as METABOLIC
 from settings import LENGTHS, SIZES, Settings, form
 from terrain import CURRENT, MOST_BROTH, TILE, YEAR_EVERY
-from world import World
+from world import FIRST_WIRES, World
 
 LITTER = 15
-RELEASED = 12       # copies added when a bred creature is released
+RELEASED = 12       # copies added when a creature is released, unless another number is asked for
+MOST_RELEASED = 200
+MAX_FORM = 10_000   # most bytes a form may send
 MAX_TICKS = 100     # most ticks one request may run
 PATIENCE = 0.05     # seconds after which it answers with those it has run, so that a busy world still moves smoothly
 DRIFT_STEPS = 24
@@ -69,6 +73,11 @@ main { display:grid; grid-template-columns:minmax(240px,320px) 1fr; gap:20px; al
 a.card:hover, a.card:focus-visible { color:inherit; border-color:var(--go); outline:1px solid var(--go) }
 .card svg { display:block; width:100%; height:auto; aspect-ratio:1 }
 form button { margin-top:10px }
+.fields { display:flex; flex-wrap:wrap; gap:0 6px; align-items:end } .fields label { flex:1 }
+form input { display:block; width:100%; font:14px/1.45 var(--body); padding:4px 10px; border:1px solid var(--edge); border-radius:6px; background:var(--bg); color:var(--ink) }
+.wide { max-width:480px }
+h2 { font:400 18px/1.2 var(--display); margin:24px 0 8px } h2:first-of-type { margin-top:0 } h2, .card strong { overflow-wrap:anywhere }
+details { margin-top:10px }
 .new { color:var(--go); font-weight:600 }
 h3 { font-size:14px; margin:10px 0 2px }
 table { width:100%; border-collapse:collapse; margin-top:8px }
@@ -170,13 +179,13 @@ def card(dna, previous_plan, title=''):
             f'<div>{title}{change}</div><div class="note">{describe(plan)}</div></a>')
 
 
-def page(heading, links, content):
+def page(heading, links, content, title='Creature breeder'):
     nav = ' '.join(f'<a href="{href}">{label}</a>' for label, href in links)
     return f'''<!DOCTYPE html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Creature breeder · Aornos Soup</title>
+<title>{title} · Aornos Soup</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/aornos.css">
@@ -192,19 +201,24 @@ def page(heading, links, content):
 
 def _links(code):
     return [('New litter', f'/?dna={code}'), ('Drift from here', f'/drift?dna={code}'),
-            ('Random creature', '/random'), ('Start over', '/'), ('World', '/world'), ('Museum', '/museum')]
+            ('Random creature', '/random'), ('Start over', '/'), ('World', '/world'), ('Zoo', '/zoo'), ('Museum', '/museum')]
+
+
+def abilities(dna):
+    rows = ''.join(f'<tr><td>{k.replace("_", " ")}</td><td>{v:.1f}</td></tr>' for k, v in Creature(dna).vitals.items())
+    return f'<table>{rows}</table>'
 
 
 def breed_page(dna, rng=random):
     parts = grow(dna)
     plan = body_plan(parts)
-    rows = ''.join(f'<tr><td>{k.replace("_", " ")}</td><td>{v:.1f}</td></tr>' for k, v in Creature(dna).vitals.items())
     litter = ''.join(card(inherit(dna, rng), plan) for _ in range(LITTER))
     return page('Pick the next parent', _links(encode(dna)),
                 f'<main><div class="card">{svg(parts)}<strong>Parent</strong>'
-                f'<div class="note">{len(split(dna))} genes: {describe(plan)}</div><table>{rows}</table>{wiring(dna)}'
+                f'<div class="note">{len(split(dna))} genes: {describe(plan)}</div>{abilities(dna)}{wiring(dna)}'
                 f'<form method="post" action="/world/release?dna={encode(dna)}">'
-                f'<button>Release {RELEASED} into the world</button></form></div>'
+                f'<button>Release {RELEASED} into the world</button></form>'
+                f'<form method="post" action="/zoo/keep?dna={encode(dna)}"><button>Add to zoo</button></form></div>'
                 f'<div class="grid">{litter}</div></main>')
 
 
@@ -220,6 +234,48 @@ def drift_page(dna, rng=random):
         plan = body_plan(grow(dna))
     links = [('Drift again', f'/drift?dna={code}'), ('Back to breeding', f'/?dna={code}')]
     return page(f'{DRIFT_STEPS - 1} generations of random drift', links, f'<div class="grid">{"".join(cards)}</div>')
+
+
+ZOO_LINKS = [('World', '/world'), ('Breeder', '/'), ('Museum', '/museum')]
+
+
+def zoo_page():
+    """Every creature that was kept, then those that are always there."""
+    def exhibit(found):
+        parts = grow(found['dna'])
+        about = f'<i>{escape(found["species"])}</i>' if found['name'] != found['species'] else ''
+        note = describe(body_plan(parts)) if found['kept'] else escape(found['origin'])
+        return (f'<a class="card" href="/zoo?id={found["key"]}">{svg(parts)}<strong>{escape(found["name"])}</strong>'
+                f'<div class="note">{about}</div><div class="note">{note}</div></a>')
+
+    kept = ''.join(exhibit(found) for found in zoo.kept())
+    kept = f'<div class="grid">{kept}</div>' if kept else (
+        '<p>Nothing yet. Click a creature in the <a href="/world">world</a> and choose <b>Add to zoo</b>, or breed one in the <a href="/">breeder</a>.</p>')
+    starters = ''.join(exhibit(zoo.read(key)) for key in zoo.STARTERS)
+    return page('Zoo', ZOO_LINKS, f'<h2>Kept by you</h2>{kept}<h2>Always here</h2><div class="grid">{starters}</div>', 'Zoo')
+
+
+def exhibit_page(key):
+    """One creature of the zoo, and what can be done with it."""
+    found = zoo.read(key)
+    dna, parts = found['dna'], grow(found['dna'])
+    own = ''
+    if found['kept']:
+        own = (f'<form method="post" action="/zoo/rename?id={key}"><div class="fields"><label class="note">Name'
+               f'<input name="name" maxlength="{zoo.LONGEST}" value="{escape(found["name"])}"></label><button>Rename</button></div></form>'
+               f'<details><summary>Remove from zoo</summary><form method="post" action="/zoo/remove?id={key}">'
+               f'<div class="note">This can’t be undone. Those already released stay in their world.</div><button>Remove it</button></form></details>')
+    since = time.strftime('Kept %Y-%m-%d. ', time.localtime(found['kept'])) if found['kept'] else ''
+    species = f'<div><i>{escape(found["species"])}</i></div>' if found['species'] not in ('', found['name']) else ''
+    return page(escape(found['name']), [('Whole zoo', '/zoo'), *ZOO_LINKS],
+                f'<main><div class="card">{svg(parts)}{species}'
+                f'<div class="note">{since}{escape(found["origin"])}</div>'
+                f'<div class="note">{len(split(dna))} genes: {describe(body_plan(parts))}</div>'
+                f'<form method="post" action="/zoo/release?id={key}"><div class="fields"><label class="note">How many'
+                f'<input type="number" name="count" min="1" max="{MOST_RELEASED}" value="{RELEASED}" required></label>'
+                f'<button>Release into the world</button></div></form>'
+                f'<p><a href="/?dna={encode(dna)}">Open in breeder</a></p>{own}</div>'
+                f'<div class="card wide">{wiring(dna)}<h3>Abilities</h3>{abilities(dna)}</div></main>', escape(found['name']))
 
 
 def makeup(c):
@@ -368,11 +424,22 @@ class Simulation:
             name, record = (self.run, museum.record(self.world)) if now else (run, museum.load(run))
         return name, chronicle.report(name, record, truth)
 
-    def release(self, dna):
-        dna = with_instinct(dna)
+    def release(self, dna, count=RELEASED, varied=False):
+        """Add copies of a creature. If `varied`, each has a few weak wires of its own, as the first cells of a world do."""
+        if not 1 <= count <= MOST_RELEASED:
+            raise ValueError(f'from 1 to {MOST_RELEASED} can be released at once')
         with self.lock:
-            for _ in range(RELEASED):
-                self.world.add(dna)
+            for _ in range(count):
+                self.world.add(first_wires(dna, self.world.rng, FIRST_WIRES) if varied else dna)
+
+    def keep(self, creature_id):
+        """Put a living creature's DNA in the zoo."""
+        with self.lock:
+            c = next((c for c in self.world.creatures if c.id == creature_id), None)
+            if c is None:
+                raise ValueError('that creature has died')
+            seed, tick = self.world.settings.seed, self.world.tick
+            return zoo.keep(c.dna, museum.called(c), f'From the world with seed {seed} at tick {tick:,}, generation {c.generation:,}.')
 
     def step(self, ticks, since, epoch=None, patience=math.inf, seen=math.inf):
         """Run some ticks, or as many of them as fit in `patience` seconds, but at least one.
@@ -420,6 +487,7 @@ class Simulation:
                            for b in self.world.terrain.blooms],
                 'fossils': len(self.world.museum.fossils),
                 'origins': self.world.origins,
+                'start': self.world.settings.start,
                 'arrivals': self.world.arrivals[-3:],
                 'light_found': self.world.light_found,
                 'sea': round(self.world.terrain.sea, 3),
@@ -516,7 +584,7 @@ class Simulation:
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
                       for name in TRAITS if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
-            return {'alive': True, 'name': museum.called(c),
+            return {'alive': True, 'kept': zoo.has(c.dna), 'name': museum.called(c),
                     'html': f'{svg(c.parts, grazed(c))}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
                             f'<table>{rows}</table>{wiring(c.dna, self.world.origins)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}
@@ -535,6 +603,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, drift_page(dna))
             elif url.path == '/random':
                 self._redirect(f'/?dna={encode(random_dna())}')
+            elif url.path == '/zoo':
+                self._send(200, exhibit_page(query['id']) if 'id' in query else zoo_page())
             elif url.path == '/world':
                 self._send_file('world.html')
             elif url.path == '/museum':
@@ -584,8 +654,23 @@ class Handler(BaseHTTPRequestHandler):
                 self.simulation.load(query.get('name', ''))
                 self._send_json({})
             elif url.path == '/world/release':
-                self.simulation.release(decode(query.get('dna', '')))
+                self.simulation.release(with_instinct(decode(query.get('dna', ''))))
                 self._redirect('/world', 303)
+            elif url.path == '/world/keep':
+                self._send_json({'key': self.simulation.keep(int(query.get('id', 0)))})
+            elif url.path == '/zoo/keep':
+                dna = decode(query.get('dna', ''))
+                self._redirect(f'/zoo?id={zoo.keep(dna, museum.name(Creature(dna)), "From the breeder.")}', 303)
+            elif url.path == '/zoo/release':
+                key = query.get('id', '')
+                self.simulation.release(zoo.read(key)['dna'], int(self._form().get('count', RELEASED)), key == 'first-cell')
+                self._redirect('/world', 303)
+            elif url.path == '/zoo/rename':
+                zoo.rename(query.get('id', ''), self._form().get('name', ''))
+                self._redirect(f'/zoo?id={query["id"]}', 303)
+            elif url.path == '/zoo/remove':
+                zoo.remove(query.get('id', ''))
+                self._redirect('/zoo', 303)
             else:
                 self._send(404, 'Not found')
         except ValueError as error:
@@ -594,6 +679,14 @@ class Handler(BaseHTTPRequestHandler):
     def _parse(self):
         url = urlparse(self.path)
         return url, {key: values[0] for key, values in parse_qs(url.query, keep_blank_values=True).items()}
+
+    def _form(self):
+        """The fields of a form that was sent."""
+        length = int(self.headers.get('Content-Length') or 0)
+        if not 0 <= length <= MAX_FORM:
+            raise ValueError('that is too much to read')
+        text = self.rfile.read(length).decode('utf-8', 'replace')
+        return {key: values[0] for key, values in parse_qs(text, keep_blank_values=True).items()}
 
     def _bad_request(self, error):
         self._send(400, page('Can’t read that request', [('Start over', '/')], escape(str(error))))
@@ -644,19 +737,22 @@ def main():
     parser.add_argument('--port', type=int, default=8017, help='the next free one is used if this is taken')
     parser.add_argument('--seed', type=int, help='the same seed always gives the same world')
     parser.add_argument('--load', metavar='WORLD', help="go on with a saved world: a name from the worlds folder, or 'latest'")
+    parser.add_argument('--blank', action='store_true', help='start with nothing alive, to release creatures into')
     parser.add_argument('--classic', action='store_true', help='start with ready-made plants and animals')
     parser.add_argument('--no-open', action='store_true', help="don't open a browser")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error('a port is a number from 0 to 65535')
-    if args.load and (args.classic or args.seed is not None):
+    if args.blank and args.classic:
+        parser.error('a world is either blank or classic')
+    if args.load and (args.blank or args.classic or args.seed is not None):
         parser.error('a loaded world keeps its own seed and settings')
     server = listen(args.port)
     try:
         name = (saves.saved() or [''])[0] if args.load == 'latest' else args.load
         if args.load and not name:
             parser.error('no worlds have been saved yet')
-        Handler.simulation = Simulation(Settings.make({'seed': args.seed, 'start': 'classic' if args.classic else 'origins'}), name)
+        Handler.simulation = Simulation(Settings.make({'seed': args.seed, 'start': 'blank' if args.blank else 'classic' if args.classic else 'origins'}), name)
     except ValueError as error:
         parser.error(str(error))
     if server.server_port != args.port and args.port:
