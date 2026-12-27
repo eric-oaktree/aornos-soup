@@ -653,6 +653,16 @@ class SensesWarTest(unittest.TestCase):
         far = 140
         self.assertGreater(self.smell(self.FLESH_NOSE, stinker, far), self.smell(self.FLESH_NOSE, plain, far))
 
+    def test_a_grazed_plant_smells_of_the_leaves_it_has_left(self):
+        plant = Creature(PLANT)
+        whole = plant.scent(0.5)[0]
+        plant.lost = plant.vitals['leafage'] / 2
+        half = plant.scent(0.5)[0]
+        plant.lost = plant.vitals['leafage']
+        bare = plant.scent(0.5)[0]
+        self.assertTrue(whole > half > bare > 0)
+        self.assertLess(bare, whole / 3)
+
     def test_the_wounded_smell_stronger(self):
         prey = Creature(self.body())
         whole = self.smell(self.FLESH_NOSE, prey, 60)

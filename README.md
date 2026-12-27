@@ -185,7 +185,7 @@ Each sense has ways to beat it, and each of those has a price.
 | | Calling | Warns family that have ears | Heard by everyone else |
 | | Clicking | Echoes find animals that hide or keep still | Heard by everyone else |
 
-Wounded animals also smell stronger. A gland's color says what it makes: pink lure, gray mask, white antidote,
+Wounded animals also smell stronger, and grazed plants fainter. A gland's color says what it makes: pink lure, gray mask, white antidote,
 green poison, orange bitters, brown stink. Calling and clicking cost energy, and take a wire in the nervous system.
 
 ### Metabolism

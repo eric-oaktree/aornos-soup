@@ -392,12 +392,13 @@ class Creature:
         """(leafy scent, flesh scent) that reaches a nose, for `near` from 0 at its limit to 1 up close.
 
         A foul smell counts against the rest. It carries far, but only drives off noses that are close.
+        A plant smells of the leaves it has left, or noses would lead grazers back to those already stripped.
         """
         v = self.vitals
         strength = v['mass'] * near * (1 - v['masked']) * (1 + SCENT_LURE * v['lure'] + SCENT_STINK * v['stink'])
         strength *= 1 - FOUL * v['stink'] * near
         if self.is_plant:
-            return strength, 0.0
+            return strength * (self.foliage if self.lost and v['leafage'] else 1.0), 0.0
         strength *= 1 + SCENT_BLOOD * min(1.0, self.lost)
         return strength * v['lure'], strength * (1 - v['lure'])
 
