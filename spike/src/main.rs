@@ -7,11 +7,13 @@ mod pool;
 mod world;
 use rayon::prelude::*;
 use std::time::Instant;
-use world::World;
+use world::{Mode, World};
 
-fn load(path: &str, repeat: usize) -> World {
+const MODES: [(&str, Mode); 4] = [("table", Mode::Table), ("arcs", Mode::Arcs), ("reject", Mode::Reject), ("needed", Mode::Needed)];
+
+fn load(path: &str, repeat: usize, mode: Mode) -> World {
     let text = std::fs::read(path).expect("a world written by export.py");
-    World::new(world::repeat(serde_json::from_slice(&text).expect("a world written by export.py"), repeat))
+    World::new(world::repeat(serde_json::from_slice(&text).expect("a world written by export.py"), repeat), mode)
 }
 
 fn main() {
@@ -20,20 +22,23 @@ fn main() {
         Some("check") => {
             let mut failed = false;
             for path in &args[1..] {
-                let mut w = load(path, 1);
+                for (name, mode) in MODES {
+                let mut w = load(path, 1, mode);
                 let (compared, wrong, worst, notes) = w.check();
-                println!("{}: {compared} values compared, {wrong} wrong, largest gap among the rest {worst:.1e}", w.saved.name);
+                println!("{} {name}: {compared} values compared, {wrong} wrong, largest gap among the rest {worst:.1e}", w.saved.name);
                 notes.iter().for_each(|n| println!("  {n}"));
                 failed |= wrong > 0;
+                }
             }
             std::process::exit(failed as i32);
         }
         Some("time") => {
             let rayon = args.last().unwrap() == "rayon";
             if rayon { args.pop(); }
+            let mode = std::env::var("SENSES").map_or(Mode::Needed, |m| MODES.iter().find(|(n, _)| *n == m).expect("table, arcs, reject or needed").1);
             let (ticks, repeat): (usize, usize) = (args[2].parse().unwrap(), args[3].parse().unwrap());
             for threads in args[4..].iter().map(|t| t.parse::<usize>().unwrap()) {
-                let mut w = load(&args[1], repeat);
+                let mut w = load(&args[1], repeat, mode);
                 let chunk = 32;
                 let spin = pool::Pool::new(if rayon { 1 } else { threads });
                 let crew = rayon::ThreadPoolBuilder::new().num_threads(if rayon { threads } else { 1 }).build().unwrap();

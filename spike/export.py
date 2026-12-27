@@ -3,6 +3,7 @@
     uv run spike/export.py SAVE.json.gz OUT.json
 """
 import json
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import saves
 import world as W
+from body import HUE_BINS, color_match, eye_reach, scaled
 
 VITALS = ('mass health leafiness woody leafage buried digest_leaf digest_flesh flesh_jaws bite attack bitter fussy tolerant_gut masked lure '
           'stink light roots soak sealed tank speed swim grip breathe_air breathe_water metabolic_pace muscle_power energy_store hearing '
@@ -17,6 +19,16 @@ VITALS = ('mass health leafiness woody leafage buried digest_leaf digest_flesh f
 BODY = ('radius hue color tiny upkeep leaf_upkeep build_cost adult_cost breed_at appetite thirst is_plant camouflaged dazzles simple can_act').split()
 LIVE = ('id x y facing age health last_health ache energy lost water fed earned income usual_income last_moved last_smell pace calling clicking '
         'clinging held dormant activity bitten_at seized lifespan bleeding venom parentage choking').split()
+
+
+def eyes(c):
+    """[the first degree each eye sees, how many it sees, how far it sees each color], leaving out copies that see no more."""
+    found = []
+    for eye in (p for p in (c.parts if c.size == 1 else scaled(c.parts, c.scale)) if p.kind == 'eye'):
+        reach, half = eye_reach(eye)
+        found.append([(round(math.degrees(eye.angle)) - round(half)) % 360, 2 * round(half),
+                      [reach * (0.3 + 0.7 * color_match(eye.hue, (color + 0.5) / HUE_BINS)) for color in range(HUE_BINS)]])
+    return [eye for i, eye in enumerate(found) if eye not in found[:i]]
 
 
 def main(source, target):
@@ -38,7 +50,7 @@ def main(source, target):
             'young': [slot(y) for y in c.young], 'parents': [slot(p) for p in c.parents],
             'plan': [[s, bias, kinds[s], inputs] for s, bias, _, inputs in n._plan], 'outputs': n._outputs, 'state': n.state,
             'touches': bool(n.touches), 'bites': bool(n.bites),
-            'sight': c.sight,
+            'eyes': eyes(c),
         })
     remains = [{'x': r.x, 'y': r.y, 'radius': r.radius, 'hue': r.hue, 'color': r.color, 'is_plant': bool(r.is_plant), 'v_health': r.vitals['health'],
                 'health': r.health, 'mass': r.vitals['mass'], 'leafiness': r.vitals['leafiness'], 'woody': r.vitals['woody']} for r in w.remains]

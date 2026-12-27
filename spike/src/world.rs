@@ -32,7 +32,7 @@ pub struct Creature {
     appetite: f64, thirst: f64, is_plant: bool, camouflaged: bool, dazzles: bool, simple: bool, can_act: bool,
     // nerves
     plan: Vec<(usize, f64, usize, Vec<(usize, f64)>)>, outputs: Vec<(usize, usize, f64)>, state: Vec<f64>, touches: bool, bites: bool,
-    sight: Option<Vec<Vec<f64>>>,
+    eyes: Vec<(i64, i64, [f64; 12])>,
     // life
     id: u64, x: f64, y: f64, facing: f64, age: i64, health: f64, last_health: f64, ache: f64, energy: f64, lost: f64, water: f64, fed: f64,
     earned: f64, income: f64, usual_income: f64, last_moved: i64, last_smell: f64, pace: f64, calling: bool, clicking: bool, clinging: bool,
@@ -66,14 +66,51 @@ struct Seen {
 #[derive(Clone, Copy, Default)]
 struct Spot { x: f64, y: f64, radius: f64 }
 
+/// Which ways of speeding up the senses are in use. None changes what anyone does.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub enum Mode { Table, Arcs, Reject, Needed }
+
+/// What a creature's eyes see, and which of its senses its nerves listen to.
+struct Sight {
+    table: Vec<f64>, arcs: Vec<Arc>, farthest: [f64; 12],
+    still: bool, moving: bool, family: bool, hears: bool, smells: bool, danger: bool, eyed: bool, used: [bool; SENSES],
+}
+struct Arc { from: i64, wide: i64, reach: [f64; 12] }
+
+impl Sight {
+    fn new(c: &Creature, mode: Mode) -> Self {
+        let arcs: Vec<Arc> = c.eyes.iter().map(|&(from, wide, reach)| Arc { from, wide, reach }).collect();
+        let mut farthest = [0.0f64; 12];
+        for a in &arcs { for k in 0..12 { farthest[k] = farthest[k].max(a.reach[k]) } }
+        let mut used = [false; SENSES];
+        for &(s, _) in c.plan.iter().flat_map(|p| &p.3) { if s < SENSES { used[s] = true } }
+        for &(s, _, _) in &c.outputs { if s < SENSES { used[s] = true } }
+        let any = |from: usize, to: usize| mode < Mode::Needed || used[from..=to].contains(&true);
+        let mut s = Sight {
+            table: vec![], farthest, still: any(7, 8), moving: any(9, 11), family: any(12, 13), hears: any(26, 30), smells: any(23, 25), danger: any(14, 15),
+            eyed: !arcs.is_empty(), arcs, used,
+        };
+        if mode == Mode::Table && s.eyed {
+            s.table = (0..12 * 360).map(|i| s.farther(i / 360, (i % 360) as i64)).collect();
+        }
+        s
+    }
+    /// How far it sees this color, in this whole degree from straight ahead.
+    #[inline(always)]
+    fn farther(&self, color: usize, degree: i64) -> f64 {
+        self.arcs.iter().filter(|a| (degree - a.from).rem_euclid(360) < a.wide).fold(0.0, |far, a| far.max(a.reach[color]))
+    }
+}
+
 #[derive(Default)]
 struct Out { senses: Option<Vec<f64>>, actions: [f64; ACTIONS], touched: i64, family: i64 }
 
 pub struct World {
     pub saved: Saved,
-    bodies: Vec<Creature>, sights: Vec<Vec<f64>>, families: Vec<([u32; 8], [u32; 2])>,
+    bodies: Vec<Creature>, sights: Vec<Sight>, families: Vec<([u32; 8], [u32; 2])>,
     pub lives: Vec<Life>,
     columns: i64, rows: i64, pub tick: u64, seed: u64,
+    mode: Mode,
     // made afresh each tick
     starts: Vec<u32>, order: Vec<u32>, place: Vec<u32>, spots: Vec<Spot>, seen: Vec<Seen>, caught: Vec<f64>, cells: Vec<u32>,
     broth_left: Vec<f64>, broth_shares: Vec<f64>,
@@ -86,9 +123,9 @@ unsafe impl Sync for Raw {}
 impl Raw { unsafe fn at(&self, i: usize) -> &mut Life { &mut *self.0.add(i) } }
 
 impl World {
-    pub fn new(saved: Saved) -> Self {
+    pub fn new(saved: Saved, mode: Mode) -> Self {
         let bodies = saved.creatures.clone();
-        let sights = bodies.iter().map(|c| c.sight.iter().flatten().flatten().copied().collect()).collect();
+        let sights = bodies.iter().map(|c| Sight::new(c, mode)).collect();
         let slot = |i: &i64| if *i < 0 { NONE } else { *i as u32 };
         let families = bodies.iter().map(|c| {
             let (mut young, mut parents) = ([NONE; 8], [NONE; 2]);
@@ -107,7 +144,7 @@ impl World {
         let tiles = saved.depth.len();
         World {
             columns: (saved.width / CELL) as i64, rows: (saved.height / CELL) as i64, tick: saved.tick, seed: 1, bodies, sights, families, lives,
-            starts: vec![], order: vec![], place: vec![], spots: vec![], seen: vec![], caught: vec![], cells: vec![],
+            mode, starts: vec![], order: vec![], place: vec![], spots: vec![], seen: vec![], caught: vec![], cells: vec![],
             broth_left: vec![1.0; tiles], broth_shares: vec![0.0; tiles], spent: [0.0; 3], looked: 0.into(), count_looks: false, still: false, saved,
         }
     }
@@ -515,7 +552,9 @@ impl World {
         let (c, s) = (&self.bodies[i], &self.saved);
         let sight = &self.sights[i];
         let facing = l.facing;
-        let widest = c.vision_range.max(c.smell_range).max(c.radius * 2.0).max(c.hearing * 2.5);
+        let looks = sight.eyed && (sight.still || sight.moving || sight.family);
+        let (smells, hears) = (c.smell_range > 0.0 && sight.smells, c.hearing > 0.0 && sight.hears);
+        let widest = (if looks { c.vision_range } else { 0.0 }).max(if smells { c.smell_range } else { 0.0 }).max(c.radius * 2.0).max(if hears { c.hearing * 2.5 } else { 0.0 });
         let far = (f64::INFINITY, 0.0, NONE);
         let (mut still, mut moving, mut family) = (far, far, far);
         let (mut touched, mut touched_family, mut touched_gap) = (NONE, NONE, f64::INFINITY);
@@ -523,7 +562,7 @@ impl World {
         let (mut sound, mut echo, mut alarm) = ((0.0, 0.0), (0.0, 0.0), 0.0f64);
         let sided = c.smell_sides > 0.0;
         let widest2 = widest * widest;
-        if c.touches || !sight.is_empty() || c.smell_range > 0.0 || c.hearing > 0.0 {
+        if c.touches || looks || smells || hears {
             self.around(l.x, l.y, widest + 15.0, |at, dx, dy, gap, radius| {
                 let contact = c.radius + radius + 0.5;
                 if gap > widest2 && gap > contact * contact { return }
@@ -538,7 +577,7 @@ impl World {
                         if worth > taste { touched = at as u32; taste = worth; bitter = o.bitter }
                     }
                 }
-                if gap < c.smell_range * c.smell_range {
+                if smells && gap < c.smell_range * c.smell_range {
                     let away = gap.sqrt();
                     let near = 1.0 - away / c.smell_range;
                     let strength = o.scent * near * (1.0 - 2.5 * o.stink * near);
@@ -546,7 +585,7 @@ impl World {
                     scent += reeks;
                     if gap > 0.0 && sided { across += reeks * dx / away; along += reeks * dy / away }
                 }
-                if c.hearing > 0.0 {
+                if hears {
                     let away = gap.sqrt();
                     let carries = c.hearing * o.loudness;
                     if away < carries {
@@ -556,18 +595,21 @@ impl World {
                     }
                     if l.clicking && !kin && !o.is_plant && 1.0 - away / c.hearing > echo.0 { echo = (1.0 - away / c.hearing, degrees(dx, dy)) }
                 }
-                if sight.is_empty() { return }
-                let nearest = if kin { &mut family } else if o.moving { &mut moving } else { &mut still };
-                if gap >= nearest.0 || o.hidden { return }
+                if !looks { return }
+                let (nearest, needed) = if kin { (&mut family, sight.family) } else if o.moving { (&mut moving, sight.moving) } else { (&mut still, sight.still) };
+                if !needed || gap >= nearest.0 || o.hidden { return }
+                // The arctangent is the dear part, so first rule out what is too far for its color in any direction.
+                if self.mode >= Mode::Reject { let far = sight.farthest[o.color as usize] * (o.visible * s.sight); if gap > far * far * 1.000001 { return } }
                 let direction = degrees(dx, dy);
-                let row = o.color as usize * 360;
-                let limit = sight[row + ((direction - facing) as i64).rem_euclid(360) as usize] * (o.visible * s.sight);
+                let degree = ((direction - facing) as i64).rem_euclid(360);
+                let limit = if self.mode == Mode::Table { sight.table[o.color as usize * 360 + degree as usize] } else { sight.farther(o.color as usize, degree) };
+                let limit = limit * (o.visible * s.sight);
                 if gap.sqrt() > limit { return }
                 *nearest = (gap, direction, at as u32);
             });
         }
         let mut danger = (0.0, 0.0);
-        if !s.blooms.is_empty() && (!sight.is_empty() || c.smell_range > 0.0) {
+        if !s.blooms.is_empty() && (sight.eyed && sight.danger || smells) {
             let mut foul = 0.0;
             for b in &s.blooms {
                 let (dx, dy) = self.away(l.x, l.y, b[0], b[1]);
@@ -575,7 +617,7 @@ impl World {
                 let (edge, reach) = ((distance - b[2]).max(0.0), c.vision_range * s.sight);
                 if edge < reach && 1.0 - edge / reach > danger.0 {
                     let on = side(degrees(dx, dy) - facing);
-                    if edge == 0.0 || (0..12).any(|k| sight.get(k * 360 + (on as i64).rem_euclid(360) as usize).is_some_and(|v| *v > 0.0)) {
+                    if edge == 0.0 || sight.farther(0, (on as i64).rem_euclid(360)) > 0.0 {
                         danger = (1.0 - edge / reach, on / 180.0);
                     }
                 }
@@ -583,7 +625,7 @@ impl World {
             }
             scent -= foul;
         }
-        if c.smell_range > 0.0 && c.soak > 0.0 {
+        if smells && c.soak > 0.0 {
             let (reach, keen) = (c.smell_range / 2.0, (c.smell_leaf + c.smell_flesh) * 8.0 / 4.0);
             let at = |dx: f64, dy: f64| keen * s.broth[self.tile(l.x + dx, l.y + dy)];
             let (east, west, south, north) = (at(reach, 0.0), at(-reach, 0.0), at(0.0, reach), at(0.0, -reach));
@@ -673,12 +715,15 @@ impl World {
             let ticks = if l.held { 4 } else { 1 };
             let out = self.act(*i, &mut l, ticks, depth, Dice::new(0, 0, 0), true).2;
             let mine = out.senses.unwrap();
+            let used = &self.sights[*i].used;
             for (k, (a, b)) in mine.iter().zip(senses).chain(out.actions.iter().zip(actions)).enumerate() {
+                if self.mode == Mode::Needed && k < SENSES && !used[k] { continue }       // nothing listens to it, so it isn't worked out
                 compared += 1;
                 let gap = (a - b).abs() / b.abs().max(1.0);
                 if gap > 1e-9 { wrong += 1; if notes.len() < 12 { notes.push(format!("creature {i} value {k}: {a} here, {b} in Python")) } } else { worst = worst.max(gap) }
             }
-            if (out.touched, out.family) != (*touched, *family) {
+            // What touches it only matters to nerves that work the mouth or feel touch.
+            if (self.mode < Mode::Needed || self.bodies[*i].touches) && (out.touched, out.family) != (*touched, *family) {
                 wrong += 1;
                 notes.push(format!("creature {i} touches {} and {}, in Python {touched} and {family} ({n} creatures)", out.touched, out.family));
             }

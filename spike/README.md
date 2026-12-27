@@ -7,6 +7,8 @@ will be written afresh, with what was learned here.
 
 ## Results
 
+These are from before the work on vision below.
+
 Measured on 27 December 2026 on a Linux desktop (i5-12600KF, 10 cores), before other work started on it. Medium worlds, 1400×1000.
 
 | Saved world | Creatures | Can think | 1 thread | 4 threads | Best | With |
@@ -38,10 +40,31 @@ Light, upkeep, broth and movement are ported too, but were **not** checked again
 - **Results don't depend on threads or on the machine.** Every number of threads gave the same world, to the last bit. So did the Mac and the Linux desktop, with
   sines and the like computed in plain Rust (`--features same-everywhere`), which cost no speed worth mentioning.
 - **Threads help a medium world 2 to 3.7 times.** After that, sorting the world into squares is the limit, as it runs on one thread.
-- **A big world only gains twice.** 20,205 creatures went from 137 to 285 ticks/s. A third of the time on one thread is sorting. Each eye's table of what it sees is 34 kB,
-  which is too much to keep close at hand for thousands of creatures.
+- **A big world only gains twice.** 20,205 creatures went from 137 to 285 ticks/s. A third of the time on one thread is sorting. Each table of what a
+  creature sees is 34 kB, which is too much to keep close at hand for thousands of them. (See below for a way round it.)
 - **Threads suffer badly on a busy computer.** With ten other programs running on the Mac, four threads fell from 11,000 ticks/s to 230–420, while one thread still did 1,550.
   When the system pauses one thread, the rest wait for it. `rayon`, the usual library for this, was worse: 67–116, and about a third slower on a quiet Mac.
+
+## Making vision faster
+
+Four versions, each including the ones before. **All of them leave every creature doing exactly the same**, both in the check against Python and after 1,900 ticks. Ticks/s
+on one thread of the MacBook:
+
+| | 114822, 237 think | 210624, 239 think | 205044, 863 think |
+|---|---|---|---|
+| `table`: look up how far it sees in each of 360 degrees, for each of 12 colors | 6,299 | 3,578 | 2,154 |
+| `arcs`: keep only where each eye points, how wide it sees and how far | 6,295 | 3,200 | 2,088 |
+| `reject`: first rule out what is too far for its color in any direction, as the angle is the dear part | 6,288 | 5,023 | 2,268 |
+| `needed`: leave out what none of its nerves listen to | 6,368 | 4,962 | 2,551 |
+
+Together they gain 1%, 39% and 18%. An eye takes about 110 bytes instead of a table of 34 kB for each creature that sees. In the crowded world laid out 3 by 3, with 18,270 creatures, one thread
+went from 157 to 191 ticks/s and four from 396 to 467.
+
+Not tried yet:
+
+- **Look nearby first.** Eyes only care for the nearest of each sort, so search outward and stop once nothing nearer can turn up. The same results.
+- **Note what each square holds**, such as anything moving, so that whole squares can be skipped. The same results.
+- **Look every other tick**, and in between only follow what was seen. This halves the work of seeing, but changes the rules a little: everyone reacts a tick later at times.
 
 ## Running it
 
@@ -49,3 +72,4 @@ Light, upkeep, broth and movement are ported too, but were **not** checked again
     cd spike && cargo build --release
     ./target/release/spike check /tmp/world.json
     ./target/release/spike time /tmp/world.json 2000 1 1 4 8        # ticks, how many times to repeat the map each way, numbers of threads
+    SENSES=table ./target/release/spike time /tmp/world.json 2000 1 1   # or arcs, reject or needed, which is usual
