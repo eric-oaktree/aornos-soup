@@ -4,9 +4,10 @@ Height, rock and rainfall are fixed when the world is made. Moisture and fertili
 and where there are tides, so does depth: the shore is covered and laid bare by turns.
 Storms wet the ground, more often where rainfall is high, and it dries out in between.
 Plants use fertility up and the rotting dead give it back, on land and in water; water
-also spreads it around. Left alone, each place slowly returns to its natural level.
+also spreads it around, and currents carry it off. Left alone, each place slowly returns to its natural level.
 Poison blooms drift over land and water alike, each for a while.
-Water can also hold broth: food dissolved in it, which wells up from vents on the deep floor.
+A steady main current winds right round the world between its shores, with eddies beside it and still water elsewhere.
+Water can also hold broth: food dissolved in it, which wells up from vents on the deep floor and goes with the current.
 Everything wraps around at the edges, like the world itself, unless the world is made with walls.
 """
 import math
@@ -23,7 +24,7 @@ RENEWAL = 0.01          # share of the way back to its natural fertility a place
 MIXING = 0.2            # share of its fertility a water tile trades with its neighbors per update
 STORM_WETS = 0.12       # moisture a storm adds per update
 VENT_REACH = 70         # how far around a vent the broth wells up
-VENT_YIELD = 0.25       # energy it adds to each tile there per update
+VENT_YIELD = 0.5        # energy it adds to each tile there per update
 MOST_BROTH = 3.0        # the most energy a tile can hold as broth
 BROTH_LASTS = 0.995      # share of it kept per update
 SHORE = 0.02            # how far above and below the usual waterline counts as shore, where the tides don't reach further
@@ -31,6 +32,12 @@ BLOOM_SIZES = 50, 110   # least and most radius of a poison bloom
 BLOOM_SPEED = 0.12      # how far one drifts per tick, at most. Slow enough to leave behind, if you know which way to go
 BLOOM_LASTS = 800, 2400 # least and most ticks from when it appears until it is gone
 BLOOM_FADES = 200       # ticks it takes to come up, and to fade
+CURRENT = 0.25          # how far the main current carries things per tick. A speck can swim a little faster
+CHANNEL = 5.0           # how strongly it keeps to one bed. At 0 it would fill the sea
+STREAM = 0.25           # share of the open sea where it runs at full strength
+SETTLING = 2000         # most rounds of working it out
+CALM = 0.3              # share of the main current's pace below which water is calm enough for a vent
+EDDIES = 0.2            # share of the open sea that eddies reach
 TIDE_EVERY = 500        # ticks from one high tide to the next, about three in a lifetime
 
 
@@ -63,6 +70,12 @@ def _smooth_field(rng, waves, finest, columns, rows):
         for row in range(rows) for column in range(columns)])
 
 
+def _speed(flow):
+    """How fast water goes through a tile, by the flow over its left, right, top and bottom sides."""
+    left, right, top, bottom = flow
+    return math.hypot(left + right, top + bottom) / 2
+
+
 class Terrain:
     def __init__(self, rng, plain=False, water=WATER_SHARE, tide=0.0, vents=0, blooms=0,
                  width=WIDTH, height=HEIGHT, wraps=True):
@@ -84,6 +97,7 @@ class Terrain:
         columns, rows = self.columns, self.rows
         tiles = columns * rows
         self.broth, self.wells = [0.0] * tiles, []
+        self.currents, self.streams = [None] * tiles, []
         if plain:
             self.depth, self.rock = [0.0] * tiles, [0.0] * tiles
             self.fertility, self.rainfall = [1.0] * tiles, [0.5] * tiles
@@ -92,6 +106,7 @@ class Terrain:
             return
         self.height = height = _smooth_field(rng, 12, 4, columns, rows)
         self._flood()
+        self._set_currents()
         rough = _smooth_field(rng, 14, 5, columns, rows)
         self.rock = [1.0 if r > 1 - ROCK_SHARE and h >= water + tide else 0.0 for r, h in zip(rough, height)]
         soil = _smooth_field(rng, 8, 2, columns, rows)
@@ -105,12 +120,115 @@ class Terrain:
         self.seep = [1.0 if d else max(0.0, 0.6 - (h - water) * 6) for d, h in zip(self.depth, height)]
         self.moisture = [max(s, r * 0.7) for s, r in zip(self.seep, self.rainfall)]
 
+        # Vents are in calm water, or the current would sweep the first cells off before they could learn to swim.
         deep = [i for i, d in enumerate(self.depth) if d > 0.7]
+        pace = {i: _speed(self.currents[i]) if self.currents[i] else 0.0 for i in deep}
+        deep = [i for i in deep if pace[i] < CALM * CURRENT] or deep
         for index in rng.sample(deep, min(max(1, round(vents * self.area)) if vents else 0, len(deep))):
             row, column = divmod(index, columns)
             self.wells += [i for i in self._tiles_near((column + 0.5) * TILE, (row + 0.5) * TILE, VENT_REACH) if self.depth[i]]
         for index in self.wells:
             self.broth[index] = MOST_BROTH      # it has been welling up since long before there was life
+
+    def _set_currents(self):
+        """Work out how fast water flows across each side of each tile, for good.
+
+        What flows into a tile flows out of it again, so nothing that drifts piles up. No current reaches where the tide
+        lays the ground bare.
+        """
+        columns, rows = self.columns, self.rows
+        open_sea = [h < self.water - self.tide for h in self.height]
+        main = self._main_current(open_sea) if self.wraps else None
+        whirl = _smooth_field(self.rng, 10, 4, columns, rows)
+        def corner(column, row):
+            """The height of an unseen hill at the top left corner of a tile. Water circles such hills."""
+            if not self.wraps and (column in (0, columns) or row in (0, rows)):
+                return 0.0
+            around = [(row - down) % rows * columns + (column - across) % columns for down in (0, 1) for across in (0, 1)]
+            if not all(open_sea[i] for i in around):
+                return 0.0
+            hill = sum(max(0.0, whirl[i] - 1 + EDDIES) / EDDIES for i in around) / 4
+            if not main:        # with walls, or land in the way, the main current goes round the edge of the sea instead
+                hill += sum(min(1.0, 4 * (1 - self.height[i] / self.water)) for i in around) / 4
+            return hill
+
+        flows = []
+        for row in range(rows):
+            for column in range(columns):
+                a, b, c, d = (corner(column + across, row + down) for down in (0, 1) for across in (0, 1))
+                flows.append([c - a, d - b, a - b, c - d])
+        if main:
+            # Eddies are to be about as fast as the main current.
+            fastest = max(map(_speed, flows)) or 1.0
+            flows = [[m + e / fastest for m, e in zip(ours, eddy)] for ours, eddy in zip(main, flows)]
+        speeds = sorted(_speed(f) for f, wet in zip(flows, open_sea) if wet)
+        full = speeds[int(len(speeds) * (1 - STREAM))] if speeds else 0.0
+        self.currents = []
+        for flow in flows:
+            # Where it would go faster than that, it goes the same way at that pace.
+            pace = CURRENT / max(full, _speed(flow)) if full else 0.0
+            self.currents.append([round(side * pace, 4) for side in flow] if pace and any(flow) else None)
+        self._set_streams()
+
+    def _set_streams(self):
+        """What share of what is dissolved in each tile goes to the ones beside it per update, as [from, to, share]."""
+        self.streams = []
+        for i, flow in enumerate(self.currents):
+            if flow:
+                left, right, top, bottom = flow
+                row, column = divmod(i, self.columns)
+                for out, across, down in ((right, 1, 0), (-left, -1, 0), (bottom, 0, 1), (-top, 0, -1)):
+                    to = (row + down) % self.rows * self.columns + (column + across) % self.columns
+                    if out > 0 and self.currents[to]:
+                        self.streams.append([i, to, out * WEATHER_EVERY / TILE])
+
+    def _main_current(self, open_sea):
+        """The flow over each side of each tile of a current right round the world, or None if land is in the way.
+
+        It is worked out as for water that seeps through a bed, easily here and hardly there, to somewhere always lower.
+        """
+        columns, rows = self.columns, self.rows
+        bed = [math.exp(CHANNEL * v) if wet else 0.0
+               for v, wet in zip(_smooth_field(self.rng, 8, 3, columns, rows), open_sea)]
+        # Each side between two tiles of open sea: how easily water crosses it, and how much lower it is beyond the map's edge.
+        fall_x, fall_y = 1.0, self.rng.uniform(-0.5, 0.5)
+        sides = []
+        for i in range(columns * rows):
+            row, column = divmod(i, columns)
+            mine = []
+            for across, down in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                to_row, to_column = row + down, column + across
+                other = to_row % rows * columns + to_column % columns
+                ease = 2 * bed[i] * bed[other] / (bed[i] + bed[other]) if bed[i] and bed[other] else 0.0
+                fall = fall_x * (to_column // columns) + fall_y * (to_row // rows)
+                mine.append((other, ease, fall))
+            sides.append((mine, sum(ease for _, ease, _ in mine)))
+        level = [0.0] * (columns * rows)
+        order = [i for i, (_, ease) in enumerate(sides) if ease]
+        for _ in range(SETTLING):
+            most = 0.0
+            for i in order:
+                mine, total = sides[i]
+                (a, ea, fa), (b, eb, fb), (c, ec, fc), (d, ed, fd) = mine
+                change = (ea * (level[a] - fa) + eb * (level[b] - fb) + ec * (level[c] - fc) + ed * (level[d] - fd)) / total - level[i]
+                level[i] += 1.9 * change
+                most = max(most, abs(change))
+            if most < 1e-7:
+                break
+        flows = []
+        for i, (mine, _) in enumerate(sides):
+            left, right, top, bottom = (ease * (level[i] - level[other] + fall) for other, ease, fall in mine)
+            flows.append([-left, right, -top, bottom])
+        fastest = max(map(_speed, flows))
+        return [[side / fastest for side in flow] for flow in flows] if fastest > 1e-3 else None
+
+    def current(self, x, y):
+        """How far the water at a place moves things per tick, across and down."""
+        flows = self.currents[self.tile(x, y)]
+        if not flows:
+            return 0.0, 0.0
+        left, right, top, bottom = flows
+        return left + (right - left) * (x % TILE) / TILE, top + (bottom - top) * (y % TILE) / TILE
 
     def lay_out(self, width, height, wraps):
         self.wide, self.high, self.wraps = width, height, wraps
@@ -161,14 +279,22 @@ class Terrain:
             self.broth[tile] = min(MOST_BROTH, self.broth[tile] + energy)
 
     def _simmer(self):
-        """Well up, spread and go stale."""
+        """Well up, spread, go with the current and go stale."""
         old = self.broth
         new = [b * BROTH_LASTS for b in old]
         for tile, near in self.waters:
             new[tile] += MIXING / 4 * sum(old[n] - old[tile] for n in near)
+        self._flow(old, new)
         for tile in self.wells:
             new[tile] += VENT_YIELD
         self.broth = [min(MOST_BROTH, max(0.0, b)) for b in new]
+
+    def _flow(self, old, new):
+        """Send what is dissolved in the water along with the current, from `old` into `new`."""
+        for tile, to, share in self.streams:
+            gone = old[tile] * share
+            new[tile] -= gone
+            new[to] += gone
 
     def _renew(self):
         old = self.fertility
@@ -176,7 +302,8 @@ class Terrain:
         for tile, near in self.waters:
             # Trading a quarter share across each edge keeps the total the same.
             new[tile] += MIXING / 4 * sum(old[n] - old[tile] for n in near)
-        self.fertility = new
+        self._flow(old, new)
+        self.fertility = [min(1.0, max(0.0, f)) for f in new]
 
     def weather(self):
         """Move storms along, wet the ground under them, dry it elsewhere, and renew fertility."""

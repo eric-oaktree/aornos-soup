@@ -27,7 +27,7 @@ HUE = FIELDS.index('hue')
 MIN_AGE = 60            # newborns that starve at once would fill the museum
 
 STATS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite', 'digest_leaf',
-         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing', 'vision_range', 'vision_angle', 'smell_range',
+         'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing', 'vision_range', 'vision_angle', 'smell_range', 'smell_sides', 'feels_current',
          *METABOLIC)
 # Names once ended in a color, and runs saved then still do.
 COLORS = ('ruber', 'aurantius', 'flavus', 'viridis', 'cyaneus', 'caeruleus', 'violaceus', 'roseus')
@@ -87,10 +87,10 @@ SUFFIXES = {
 # The middle of a name lists its parts, as in 'flagellobranchiatus': part -> (stem, what it means).
 ORGANS = {
     'flagellum': ('flagell', 'a flagellum'), 'fin': ('pinn', 'fins'), 'limb': ('ped', 'limbs'), 'claw': ('ungul', 'claws'),
-    'gill': ('branchi', 'gills'), 'mouth': ('stom', 'a mouth'), 'spike': ('spin', 'spikes'), 'eye': ('ocul', 'eyes'),
+    'gill': ('branchi', 'gills'), 'mouth': ('stom', 'a mouth'), 'filter': ('ethm', 'a filter'), 'spike': ('spin', 'spikes'), 'eye': ('ocul', 'eyes'),
     'antenna': ('antenn', 'antennae'), 'leaf': ('foli', 'leaves'), 'root': ('radic', 'roots'), 'wood': ('lign', 'wood'),
     'scales': ('squam', 'scales'), 'gland': ('glandul', 'glands'), 'armor': ('loric', 'armor'),
-    'ear': ('aur', 'ears'),
+    'ear': ('aur', 'ears'), 'whisker': ('vibriss', 'whiskers'),
 }
 LEAFLESS = 'aphyll', 'no leaves of its own'
 BARE = 'simplex', 'no other parts'

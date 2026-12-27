@@ -49,13 +49,16 @@ A save only opens in a version of the simulation that can go on with it exactly,
 **The world** is the live map. Its edges wrap around, unless you start it with walls.
 
 - Scroll to zoom, and drag to move. **Space** pauses.
-- Click a creature to see its body, what it eats, its abilities and its nervous system. **F** follows it.
+- Click a creature to see its body, what it eats, its abilities and its nervous system, where whatever it lacks the parts for
+  is faded. **F** follows it.
 - **What changed?** compares it with the species it came from, or with any other living species.
 - Under each chart, open the species list and click a name to visit one.
 - **Map** switches the view to soil moisture, fertility, rainfall or broth, the dissolved food that rises from vents on
   the sea floor.
 - Small creatures may be young. Click one to see how far it has grown.
 - At 1× speed you can watch night fall. Faster than that it would flicker, so only the season is shown, beside the clock.
+- Faint streaks in the water show the currents, which never change. The *Currents* map shows them best: a main current winds
+  right round the world, with eddies beside it and still water in between.
 - Purple patches are poison blooms. They drift about for a while, and hurt any animal inside.
 - Brown circles are remains. They feed scavengers, then rot into the soil and the broth.
 
@@ -120,7 +123,8 @@ A species here is simply every creature with the same name. Colors and markings 
 
 - **DNA** is a list of numbers. Each gene adds a body part, a nerve or a wire, or sets the metabolism. Any list makes
   a valid creature, so mutation can try anything. Mutation rates evolve too, and the children of parents that have lately
-  been starving, parched, stifled or wounded mutate up to three times as much.
+  been starving, parched, stifled or wounded mutate up to three times as much. After a hard enough time, the
+  next child is also sure to have at least one change to its nerves.
 - **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water,
   a flagellum pushes a speck along but a bunch of them gets tangled, and a mouth's shape decides what it digests.
 - **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
@@ -128,7 +132,11 @@ A species here is simply every creature with the same name. Colors and markings 
 - **One parent or two.** There are no sexes. A creature ready to breed first tries with whoever nearby is most like it,
   and the child gets a mix of both parents' genes. The less their genes have in common, the less often it works. If
   it doesn't, or nobody is near, it copies itself instead. That costs a quarter more than two parents pay between them.
-- **Living on broth** takes a small body, as food only soaks so far in, and a mouth gets in its way. The smallest cells
+- **Drifting or swimming.** A steady current carries everything in the water, broth as well, and whatever drifts stays among the same neighbors.
+  Only what can move by itself gets to meet others, or can hold on to its food. A first flagellum just beats the current.
+  Leaves send seeds far off, but everything else has its young at its side. The vents that life starts at are in calm water.
+- **Living on broth** takes a filter, which the first cells have, and a small body, as what it catches only soaks so far in. A
+  small mutation turns a filter into jaws, but nothing has the use of both, so whatever does that has to live by biting. The smallest cells
   also breed cheaply and fast, so there is nearly always something at the bottom of the food chain.
 - **Leaves or a mouth.** A plant with a mouth loses light to neighbors without one, and only holds prey much smaller than
   itself. Rooted ones eat like a sundew, mostly for fertilizer, so it pays best on poor soil.
@@ -157,11 +165,13 @@ Each sense has ways to beat it, and each of those has a price.
 | | Stripes, bands | Hard to aim at among other striped creatures on the move | 4% more upkeep, and seen from further off |
 | Smell | Mask gland | Fainter scent | Family lose track of it too |
 | | Lure gland | Smells of leaves, which draws grazers | A stronger smell |
+| | Antennae on both sides | Tell which way a smell comes from | Twice the upkeep of one |
 | | Stink gland | Drives off noses that are close | Smelled from further off |
 | Taste | Poison gland | Hurts whatever bites it, and tastes bitter | The dearest gland |
 | | Bitters gland | Tastes of poison without having any | Useless against eaters that don't mind bitterness |
 | | Fussy mouth | Lets go of bitter food | Wastes meals on bluffs |
 | | Antidote gland | Can eat poison, and stand poison blooms | Digests everything less well |
+| Current | Whiskers | Feel how fast the water flows and where from, so their owner can hold its place where food drifts by | Upkeep, for nothing on land or in still water |
 | Hearing | Ears | Hear what moves, all round | Dear, and deaf to what keeps still |
 | | Moving slowly | Hard to hear | Slow |
 | | Calling | Warns family that have ears | Heard by everyone else |

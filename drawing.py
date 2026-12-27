@@ -6,7 +6,7 @@ from creatures import bounds
 from genome import GENE_SIZE, MAX_GENES
 
 DRAW_ORDER = ('flagellum', 'root', 'wood', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'scales', 'gland', 'gill', 'armor',
-              'antenna', 'ear', 'mouth', 'eye')
+              'antenna', 'whisker', 'ear', 'filter', 'mouth', 'eye')
 
 
 GLANDS = {'lure': '#e58fb0', 'mask': '#9aa3ad', 'antidote': '#f2f2ea', 'poison': '#b8d432', 'bitters': '#e0a53a', 'stink': '#7a5a3a'}
@@ -76,6 +76,10 @@ def _shape(part):
             f'<path d="M{x:.1f} {y:.1f}L{x + s * nx * 1.6:.1f} {y + s * ny * 1.6:.1f}'
             f'L{tx + s * nx * .7:.1f} {ty + s * ny * .7:.1f}Z" fill="#c4473a" stroke="#6e1f18" stroke-width=".6"/>'
             for s in (1, -1))
+    if part.kind == 'filter':
+        # A comb of fine bristles, spread like a fan.
+        return ''.join(f'<line x1="{x + s * nx * .5:.1f}" y1="{y + s * ny * .5:.1f}" x2="{tx + s * nx * 1.6:.1f}" y2="{ty + s * ny * 1.6:.1f}" '
+                       f'stroke="#e8c06a" stroke-width=".9" stroke-linecap="round"/>' for s in (-1, -.5, 0, .5, 1))
     if part.kind == 'eye':
         # Drawn in its real shape, with the iris in the color it sees best.
         r, turn = part.width / 2, math.degrees(part.angle)
@@ -129,6 +133,10 @@ def _shape(part):
                 f'transform="rotate({math.degrees(part.angle):.0f} {cx:.1f} {cy:.1f})"/>'
                 f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{part.length * .35:.1f}" ry="{part.width * .25:.1f}" fill="#f3c6bd" '
                 f'transform="rotate({math.degrees(part.angle):.0f} {cx:.1f} {cy:.1f})"/>')
+    if part.kind == 'whisker':
+        # A fine hair, bent by the flow.
+        return (f'<path d="M{x:.1f} {y:.1f}Q{(x + tx) / 2 - ny * 4:.1f} {(y + ty) / 2 + nx * 4:.1f} {tx:.1f} {ty:.1f}" fill="none" '
+                f'stroke="#d9d2c0" stroke-width=".7" stroke-linecap="round"/>')
     if part.kind == 'antenna':
         return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
                 f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')

@@ -30,19 +30,23 @@ KINDS = (
     "gland",
     "flagellum",
     "ear",
+    "filter",
+    "whisker",
 )
 STRUCTURAL = ("trunk", "limb")  # the kinds other parts can grow from
 MAX_PARTS = 200
 # Which part a gene's 'kind' value makes: the first whose limit is above the value.
-# Neighbours turn into each other by small mutations, so tails can become fins, roots
-# wood or leaves, leaves glands, and eyes ears.
+# Neighbours turn into each other by small mutations, so tails can become fins or whiskers, roots
+# wood or leaves, leaves glands, eyes ears, and filters mouths.
 KIND_LIMITS = (
     (1 / 6, "trunk"),
     (0.265, "limb"),
     (0.285, "flagellum"),
+    (0.297, "whisker"),
     (1 / 3, "fin"),
     (0.38, "claw"),
     (0.5, "spike"),
+    (0.53, "filter"),
     (0.62, "mouth"),
     (2 / 3, "gill"),
     (0.75, "eye"),
@@ -63,6 +67,7 @@ EYE_POWER = 150  # scales how far every eye sees
 BREATH = (
     1.9  # above 1, so a body can breathe fully with only part of its lungs or gills
 )
+WHISKER_HALF = 5.0  # length of whisker that feels a current half as well as any could
 GILL_HALF = 0.15  # gill area, per unit of mass, that leaves half the room for lungs
 SKIN = (
     3.0  # how well a body of mass 1 breathes through its skin; falls with mass squared
@@ -71,7 +76,7 @@ LEAF_DRAG = 1.0  # how much a unit of leaf area slows a body, where a unit of ma
 WATER_STORE = 6.0  # water held per unit of trunk mass
 MAX_STEPS_BACK = 4
 WOOD_HALF = 4.0  # wood that takes a plant half as high as any can grow
-LASH = 2.0  # thrust of a flagellum per unit of length, on a weightless body
+LASH = 0.5              # thrust of a flagellum per unit of length, on a weightless body. A speck can only just beat the current with it
 LASH_MASS = 3.0  # mass at which that has halved. Bigger bodies need fins
 TANGLE = 40  # length of flagella, all told, that gives half the thrust any number could. They get in each other's way,
 # and without that a speck with a bunch of them outswims every fish, and finds food by sheer speed
@@ -103,6 +108,7 @@ SIZES = {
     "limb": (10, 45, 2, 9),
     "spike": (6, 26, 2, 7),
     "mouth": (4, 14, 4, 14),
+    "filter": (2, 14, 2, 14),
     "eye": (
         1.5,
         9,
@@ -121,6 +127,7 @@ SIZES = {
     "gland": (4, 14, 4, 12),
     "flagellum": (10, 40, 1, 2),
     "ear": (4, 14, 4, 10),
+    "whisker": (3, 16, 0.5, 1.5),
 }
 DENSITY = {
     "trunk": 1.0,
@@ -130,7 +137,7 @@ DENSITY = {
     "eye": 1.0,
     "armor": 2.5,
     "leaf": 0.2,
-    "antenna": 1.0,
+    "antenna": 0.4,
     "fin": 0.5,
     "claw": 1.2,
     "gill": 0.4,
@@ -140,6 +147,8 @@ DENSITY = {
     "gland": 0.8,
     "flagellum": 0.2,
     "ear": 0.6,
+    "filter": 0.5,
+    "whisker": 0.5,
 }
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {
@@ -160,6 +169,8 @@ UPKEEP = {
     "gland": 6.0,
     "flagellum": 4.0,
     "ear": 3.0,
+    "filter": 3.0,
+    "whisker": 4.0,
 }
 # What a gland makes goes by its color, in equal shares around the circle starting from red:
 # a lure smells of leaves, a mask hides scent, an antidote is proof against poison, bitters
@@ -379,10 +390,10 @@ def _push(pushers):
     return total - abs(left - right)
 
 
-# A gut takes the place of feeding through the skin. This is the most of that it can cost, and the mouth, compared
-# with the body's mass, that costs half as much. Any more, and the first mouths would starve their owners.
-GUT_FOR_SKIN, GUT_HALF = 0.75, 0.3
-# Food can't soak far into a body. Specks live on it, but past this mass it soon runs out: at twice it, about 1/17 is left.
+# Broth takes a filter to feed on, and jaws leave no room for one: whatever turns its filter into a mouth has to live by biting.
+# This is the filter, compared with the body's mass, that gets half as much as any could, and how much the largest gets.
+FILTER_HALF, FILTERED = 0.2, 2.0
+# What a filter catches can't soak far into a body. Specks live on it, but past this mass it soon runs out: at twice it, about 1/17 is left.
 # That keeps a place for the simplest life, which everything else feeds on in the end.
 SOAK_DEPTH, SOAK_CLIFF = 4.0, 4
 # Leaves that share a body with a mouth do worse at being leaves, as a flytrap's do. This is the most of its share of
@@ -453,13 +464,13 @@ def stats(parts):
         "digest_flesh": 0.1 + 0.8 * flesh_eater,
         "armor": area("armor"),
         "light": leaves,
-        # What a body can soak up from water. Food only seeps toward it so fast, which goes by its
+        # What a body can take in from broth, if it has a filter and no jaws. Food only seeps toward it so fast, which goes by its
         # width and not its bulk, and it only reaches so deep, so this suits the small. The stiff walls of leaves let little in.
         "soak": mass ** (1 / 3)
         / (1 + (mass / SOAK_DEPTH) ** SOAK_CLIFF)
         * (1 - sealed)
         * (mass / (leaves + mass)) ** 3
-        * (1 - GUT_FOR_SKIN * area("mouth") / (area("mouth") + GUT_HALF * mass)),
+        * (0 if mouths else FILTERED * area("filter") / (area("filter") + FILTER_HALF * mass)),
         # How well its leaves compete for light with those of plants that have no mouth.
         "leaf_focus": (
             1 - TRAP_SHADE * area("mouth") / (area("mouth") + TRAP_HALF * leaves)
@@ -498,6 +509,15 @@ def stats(parts):
         # An antenna's length sets how far it smells and its width how strongly. Its
         # color sets what it smells: green for leaves, purple for flesh.
         "smell_range": max((a.length * 6 for a in by_kind["antenna"]), default=0),
+        # Only antennae on both sides can tell where a smell comes from.
+        "smell_sides": float(
+            any(math.sin(a.angle) > 0.01 for a in by_kind["antenna"])
+            and any(math.sin(a.angle) < -0.01 for a in by_kind["antenna"])
+        ),
+        "feels_current": (
+            longest := max((w.length for w in by_kind["whisker"]), default=0)
+        )
+        / (longest + WHISKER_HALF),
         "smell_leaf": sum(
             a.width * color_match(a.hue, LEAF_SCENT) for a in by_kind["antenna"]
         ),

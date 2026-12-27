@@ -46,6 +46,8 @@ ABILITIES = {
     'a scent lure': lambda c: c.vitals['lure'] > 0,
     'a stink': lambda c: c.vitals['stink'] > 0,
     'ears': lambda c: c.vitals['hearing'] > 0,
+    'whiskers': lambda c: c.vitals['feels_current'] > 0,
+    'a nose for direction': lambda c: c.vitals['smell_sides'] > 0,
     'an alarm call': lambda c: c.calling,
     'echolocation': lambda c: c.clicking and c.vitals['hearing'] > 0,
     'a fast metabolism': lambda c: c.vitals['metabolic_pace'] >= 1.4,
@@ -283,7 +285,7 @@ of how they came about, and cite ids and ticks. {'Compare what the fossils sugge
 Say when something is a guess. Names are invented. The second word lists the parts, as in flagellobranchiatus (a flagellum and gills),
 or is simplex when there are none beyond what the way of life needs. The first word ends with the way of life: -phycus water plant, -phyton rooted
 plant, -monas mixed feeder (lives mainly on light, but gets over {100 * MIXED:.0f}% of its energy by eating), -therium or -ichthys grazer, -raptor or -pristis hunter, -saprus scavenger,
--bacter broth feeder (soaks up food dissolved in the water, with no need of a mouth). In a world that
+-bacter broth feeder (lives on food dissolved in the water, caught with a filter. Jaws leave no room for one). In a world that
 begins from specks, all life descends from cells that lived on broth, until one of them grew the first leaf.""",
            '\n# Part 1: the fossil record', f"""
 What a paleontologist could know. Only a small share of the dead fossilize: wet ground keeps more, animals are

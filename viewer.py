@@ -32,13 +32,13 @@ import chronicle
 import museum
 import saves
 from body import KINDS, body_plan, grow
-from nerves import ACTIONS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
+from nerves import ACTIONS, FEELS, MOVERS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, looks, svg
 from genome import mutability, random_dna, split
 from metabolism import TRAITS as METABOLIC
 from settings import LENGTHS, SIZES, Settings, form
-from terrain import MOST_BROTH, YEAR_EVERY
+from terrain import CURRENT, MOST_BROTH, TILE, YEAR_EVERY
 from world import World
 
 LITTER = 15
@@ -52,7 +52,7 @@ WORTH_KEEPING = 200 # ticks a world has to have run to be kept when it's left
 PORTS = 20          # how many ports to try before giving up
 TRAITS = ('mass', 'speed', 'swim', 'grip', 'breathe_air', 'breathe_water', 'attack', 'bite',
           'digest_leaf', 'digest_flesh', 'armor', 'light', 'roots', 'buried', 'height', 'scales', 'poison', 'antidote', 'bitter', 'fussy', 'masked', 'lure', 'stink', 'hearing',
-          'vision_range', 'vision_angle', 'smell_range', *METABOLIC)
+          'vision_range', 'vision_angle', 'smell_range', 'smell_sides', 'feels_current', *METABOLIC)
 
 TYPES = {'.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2'}
 STATIC = {f'/static/{file.name}': file for file in (Path(__file__).parent / 'static').iterdir() if file.suffix in TYPES}
@@ -80,8 +80,23 @@ def describe(plan):
     return ', '.join(f'{n} {kind}' for n, kind in zip(plan, KINDS) if n) or 'nothing'
 
 
-def network(nerves):
-    """Draw the nervous system: senses in use on the left, neurons in the middle, actions on the right."""
+def idle(dna):
+    """The (senses, actions) that a body lacks the parts for, as indexes. Wires to them do nothing."""
+    parts = {part.kind for part in grow(dna)}
+    lacking = {sense for organ, senses in FEELS.items() if organ not in parts for sense in senses}
+    unable = set() if parts & MOVERS else {'turn', 'go', 'tumble'}
+    if 'mouth' not in parts:
+        unable |= {'bite', 'bite family'}
+    return {SENSES.index(sense) for sense in lacking}, {ACTIONS.index(action) for action in unable}
+
+
+def network(nerves, dna):
+    """Draw the nervous system: senses in use on the left, neurons in the middle, actions on the right.
+
+    What it lacks the parts for is faded.
+    """
+    numb, unable = idle(dna)
+    faint = ' opacity=".4"'
     used = sorted({s for s, _, _ in nerves.wires if s < len(SENSES)})
     slots = sorted(nerves.neurons)
     rows = max(len(used), len(ACTIONS), len(slots))
@@ -100,15 +115,16 @@ def network(nerves):
     shapes = []
     for s, t, w in nerves.wires:
         (x1, y1), (x2, y2) = start[s], end[t]
-        look = f'class="{"plus" if w > 0 else "minus"}" stroke-width="{0.5 + abs(w) * 0.6:.1f}"'
+        faded = ' opacity=".2"' if s in numb or t in unable else ''
+        look = f'class="{"plus" if w > 0 else "minus"}"{faded} stroke-width="{0.5 + abs(w) * 0.6:.1f}"'
         if s >= len(SENSES) and t - len(ACTIONS) == s - len(SENSES):
             shapes.append(f'<circle cx="{x1:.0f}" cy="{y1 - 8:.0f}" r="6" fill="none" {look}/>')
         else:
             shapes.append(f'<line x1="{x1:.0f}" y1="{y1:.0f}" x2="{x2:.0f}" y2="{y2:.0f}" {look}/>')
     for s in used:
-        shapes.append(f'<text x="80" y="{start[s][1] + 3:.0f}" text-anchor="end">{SENSES[s]}</text>')
+        shapes.append(f'<text x="80" y="{start[s][1] + 3:.0f}" text-anchor="end"{faint if s in numb else ""}>{SENSES[s]}</text>')
     for t, name in enumerate(ACTIONS):
-        shapes.append(f'<text x="226" y="{end[t][1] + 3:.0f}">{name}</text>')
+        shapes.append(f'<text x="226" y="{end[t][1] + 3:.0f}"{faint if t in unable else ""}>{name}</text>')
     for slot in slots:
         x, y = start[len(SENSES) + slot]
         bias, activation = nerves.neurons[slot]
@@ -126,9 +142,9 @@ def wiring(dna):
     lines += [f'{SOURCES[s]} → {TARGETS[t]} {w:+.1f}'
               for s, t, w in sorted(nerves.wires, key=lambda wire: -abs(wire[2]))]
     neurons = f'{len(nerves.neurons)} neuron{"" if len(nerves.neurons) == 1 else "s"}'
-    return (f'<h3>Nervous system: {neurons}, {len(nerves.wires)} wires</h3>{network(nerves)}'
+    return (f'<h3>Nervous system: {neurons}, {len(nerves.wires)} wires</h3>{network(nerves, dna)}'
             f'<div class="note"><span class="key plus"></span> encourages '
-            f'<span class="key minus"></span> discourages</div>'
+            f'<span class="key minus"></span> discourages. Faded: it lacks the part for it</div>'
             f'<details><summary>Every number</summary><div class="note">{"<br>".join(lines)}</div></details>')
 
 
@@ -390,9 +406,15 @@ class Simulation:
     def ground(self):
         with self.lock:
             t = self.world.terrain
+            middles = [((i % t.columns + 0.5) * TILE, (i // t.columns + 0.5) * TILE) for i in range(t.columns * t.rows)]
+            flows = [(x, y, t.current(x, y)) for x, y in middles]
             return {'ground': self.epoch, 'water': t.water, 'heights': [round(v, 3) for v in t.height],
                     'width': t.wide, 'height': t.high, 'columns': t.columns, 'rows': t.rows, 'wraps': t.wraps,
                     'rock': [int(v) for v in t.rock],
+                    # How fast the water goes in each tile, and streaks to show it: where one is, and which way that goes.
+                    'paces': [round(math.hypot(*flow), 3) for _, _, flow in flows],
+                    'currents': [[round(x), round(y), *(round(v, 2) for v in flow)] for i, (x, y, flow) in enumerate(flows)
+                                 if (i % t.columns + i // t.columns) % 2 == 0 and math.hypot(*flow) > CURRENT / 10],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
 
     def species(self):
