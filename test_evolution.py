@@ -148,6 +148,14 @@ class EvolutionTest(unittest.TestCase):
         self.assertEqual(faded(SOAKER + wire('current', 'go', 1)), {'current', 'smell change', 'bite', 'bite family'})
         self.assertEqual(faded(SOAKER + whisker + wire('current', 'go', 1)), {'smell change', 'bite', 'bite family'})
 
+    def test_the_panel_says_when_a_filter_is_idle(self):
+        simulation = viewer.Simulation()
+        jaws = gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1)
+        for dna, idle in ((SOAKER, False), (SOAKER + jaws, True)):
+            c = simulation.world.add(dna)
+            self.assertEqual(not c.vitals['soak'], idle)
+            self.assertEqual('Its filter' in simulation.inspect(c.id)['html'], idle)
+
     def test_the_wiring_says_when_a_mouth_works_by_itself(self):
         jaws, note = SOAKER + gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1), 'No wire works its mouth'
         self.assertIn(note, viewer.wiring(jaws, True))

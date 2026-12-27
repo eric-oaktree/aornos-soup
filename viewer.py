@@ -487,6 +487,8 @@ class Simulation:
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
+            if {'filter', 'mouth'} <= {part.kind for part in c.parts}:
+                facts.append(('Its filter', "idle: it can't eat broth while it has another mouth"))
             if not c.grown:
                 facts.append(('Growing', f'{100 * c.size:.0f}% of its full weight'))
             if c.parentage:

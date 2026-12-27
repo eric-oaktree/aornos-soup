@@ -34,8 +34,8 @@ aside { position:relative; height:var(--room); max-width:420px }
 .species img { width:24px; height:24px } .species i { flex:1; overflow-wrap:anywhere } .species b { font-weight:400; font-variant-numeric:tabular-nums }
 #popup { position:absolute; inset:0; display:flex; flex-direction:column; padding:0; box-shadow:0 6px 24px #0004 }
 #popup[hidden] { display:none }
-#popup header { gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
-#popup header h2 { flex:1; font-style:italic; font-size:16px } #popup header div { display:flex; gap:6px; width:100% }
+#popup header { align-items:flex-start; gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
+#popup header h2 { flex:1; min-width:0; overflow-wrap:anywhere; font-style:italic; font-size:16px } #popup header div { display:flex; gap:6px; width:100% }
 #picked { flex:1; overflow:auto; padding:10px; scrollbar-width:thin }
 #compare { flex:1; overflow:auto; padding:10px; scrollbar-width:thin } #compare[hidden], #picked[hidden] { display:none }
 #compare select { width:100% } #compare p { margin:8px 0 }
