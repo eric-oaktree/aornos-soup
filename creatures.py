@@ -18,7 +18,7 @@ FAT_WEIGHT = 0.1        # how much heavier each multiple of its build cost makes
 BASE_UPKEEP = 0.06      # energy per tick just for existing, for the largest bodies
 BASE_MASS = 4.0         # mass at which it is half that. A flat price would starve every small eater
 UPKEEP_RATE = 0.045
-NERVE_UPKEEP = 0.002    # per nerve gene, so useless wiring has a small price
+NERVE_UPKEEP = 0.0005   # per nerve gene, so useless wiring has a small price. A speck pays about 0.02 in all
 MOVE_COST = 0.004       # energy per unit of mass per unit moved, with ordinary muscles
 KIN_DIET = 0.25         # and whose ability to digest flesh is this close
 BITE_STRENGTH = 0.05
@@ -245,6 +245,7 @@ class Creature:
         self.pace = 0.0         # how fast it is moving under its own power, which others can hear
         self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
         self.choking = 0.0
+        self.ache = 0.0         # pain it still feels, 0 to 1
         self.parentage = []     # the ids of its parents: none for the first of a kind, one if cloned, or two
         self.parents = []       # one or two, only kept while young
         self.young = []         # children still young enough to care for

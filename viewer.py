@@ -378,6 +378,8 @@ class Simulation:
                 'broth': digits(b / MOST_BROTH for b in self.world.terrain.broth),
                 'ways': [title.capitalize() + 's' for title in WAYS.values()],
                 'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
+                'blooms': [[round(b[0]), round(b[1]), round(b[2]), round(self.world.terrain.bloom_strength(b), 2)]
+                           for b in self.world.terrain.blooms],
                 'fossils': len(self.world.museum.fossils),
                 'origins': self.world.origins,
                 'arrivals': self.world.arrivals[-3:],

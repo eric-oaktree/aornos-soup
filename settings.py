@@ -15,6 +15,7 @@ RANGES = {
     'water': (0.3, 0.95, 0.05, 'Water', 'Share of the world under the sea.'),
     'tide': (0.0, 0.1, 0.01, 'Tides', 'How much more or less is under water at high and low tide.'),
     'vents': (1, 20, 1, 'Broth vents', 'Places where food wells up in a medium world. Bigger ones have more.'),
+    'blooms': (0, 20, 1, 'Poison blooms', 'Toxic patches that drift over land and sea in a medium world. They hurt animals, but can be seen and smelled.'),
     'light': (0.5, 2.0, 0.1, 'Light', 'Compared with usual. More feeds more plants, and all that eats them.'),
     'seasons': (0.0, 0.9, 0.1, 'Seasons', 'How much brighter summer is than average, and winter darker.'),
     'nights': (0.0, 1.0, 0.1, 'Nights', 'How dark they get. At 0 it is always day.'),
@@ -29,6 +30,7 @@ class Settings:
     water: float = 0.8
     tide: float = 0.04
     vents: int = 8
+    blooms: int = 6
     light: float = 1.0
     seasons: float = 0.4
     nights: float = 1.0
@@ -54,7 +56,7 @@ class Settings:
         try:
             seed = int(values.pop('seed', random.randrange(1, 10 ** 6)))
             sides = {name: float(values.pop(name)) for name in ('width', 'height') if name in values}
-            numbers = {name: int(value) if name == 'vents' else float(value) for name, value in values.items()}
+            numbers = {name: int(value) if name in ('vents', 'blooms') else float(value) for name, value in values.items()}
         except (TypeError, ValueError, OverflowError):
             raise ValueError('settings have to be numbers, and the seed a whole one') from None
         if not 0 <= seed <= MAX_SEED:

@@ -5,6 +5,7 @@ and where there are tides, so does depth: the shore is covered and laid bare by 
 Storms wet the ground, more often where rainfall is high, and it dries out in between.
 Plants use fertility up and the rotting dead give it back, on land and in water; water
 also spreads it around. Left alone, each place slowly returns to its natural level.
+Poison blooms drift over land and water alike, each for a while.
 Water can also hold broth: food dissolved in it, which wells up from vents on the deep floor.
 Everything wraps around at the edges, like the world itself, unless the world is made with walls.
 """
@@ -26,6 +27,10 @@ VENT_YIELD = 0.25       # energy it adds to each tile there per update
 MOST_BROTH = 3.0        # the most energy a tile can hold as broth
 BROTH_LASTS = 0.995      # share of it kept per update
 SHORE = 0.02            # how far above and below the usual waterline counts as shore, where the tides don't reach further
+BLOOM_SIZES = 50, 110   # least and most radius of a poison bloom
+BLOOM_SPEED = 0.12      # how far one drifts per tick, at most. Slow enough to leave behind, if you know which way to go
+BLOOM_LASTS = 800, 2400 # least and most ticks from when it appears until it is gone
+BLOOM_FADES = 200       # ticks it takes to come up, and to fade
 TIDE_EVERY = 500        # ticks from one high tide to the next, about three in a lifetime
 
 
@@ -59,10 +64,11 @@ def _smooth_field(rng, waves, finest, columns, rows):
 
 
 class Terrain:
-    def __init__(self, rng, plain=False, water=WATER_SHARE, tide=0.0, vents=0,
+    def __init__(self, rng, plain=False, water=WATER_SHARE, tide=0.0, vents=0, blooms=0,
                  width=WIDTH, height=HEIGHT, wraps=True):
         """`water` is the share under water, and `tide` how much more or less at high and low tide.
-        `vents` is how many places broth wells up in a medium world. Bigger ones have more.
+        `vents` is how many places broth wells up in a medium world, and `blooms` how many poison blooms there usually are.
+        Bigger ones have more.
 
         `plain` makes flat, damp, fertile land, for tests.
         """
@@ -73,6 +79,8 @@ class Terrain:
         self.sea = water    # height the water comes up to now
         self.plain = plain
         self.storms = []    # [x, y, radius, updates left]
+        self.most_blooms = 0 if plain else round(blooms * self.area)
+        self.blooms = []    # [x, y, radius, drift across, drift along, age, ticks it lasts]
         columns, rows = self.columns, self.rows
         tiles = columns * rows
         self.broth, self.wells = [0.0] * tiles, []
@@ -177,6 +185,7 @@ class Terrain:
         self._renew()
         if self.wells:
             self._simmer()
+        self._bloom()
         self.updates += 1
         if self.tide:
             self.sea = self.water + self.tide * math.sin(math.tau * self.updates * WEATHER_EVERY / TIDE_EVERY)
@@ -199,6 +208,25 @@ class Terrain:
             storm[0] = (x + 6) % self.wide if self.wraps else x + 6
             storm[3] -= 1
         self.storms = [s for s in self.storms if s[3] > 0]
+
+    def _bloom(self):
+        """Move the poison blooms along, and start new ones as the old ones fade."""
+        rng = self.rng
+        for bloom in self.blooms:
+            x, y = bloom[0] + bloom[3] * WEATHER_EVERY, bloom[1] + bloom[4] * WEATHER_EVERY
+            bloom[0], bloom[1] = (x % self.wide, y % self.high) if self.wraps else (x, y)
+            bloom[5] += WEATHER_EVERY
+        self.blooms = [b for b in self.blooms if b[5] < b[6]]
+        # One at a time, so that they come and go by turns.
+        if len(self.blooms) < self.most_blooms and rng.random() < 0.1:
+            way, speed = rng.uniform(0, math.tau), rng.uniform(0, BLOOM_SPEED)
+            self.blooms.append([rng.uniform(0, self.wide), rng.uniform(0, self.high), rng.uniform(*BLOOM_SIZES),
+                                math.cos(way) * speed, math.sin(way) * speed, 0, rng.uniform(*BLOOM_LASTS)])
+
+    @staticmethod
+    def bloom_strength(bloom):
+        """How poisonous a bloom is by now, 0 to 1."""
+        return min(1.0, bloom[5] / BLOOM_FADES, (bloom[6] - bloom[5]) / BLOOM_FADES)
 
     def _tiles_near(self, x, y, radius):
         reach = int(radius // TILE) + 1

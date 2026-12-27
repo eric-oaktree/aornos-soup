@@ -56,6 +56,7 @@ A save only opens in a version of the simulation that can go on with it exactly,
   the sea floor.
 - Small creatures may be young. Click one to see how far it has grown.
 - At 1× speed you can watch night fall. Faster than that it would flicker, so only the season is shown, beside the clock.
+- Purple patches are poison blooms. They drift about for a while, and hurt any animal inside.
 - Brown circles are remains. They feed scavengers, then rot into the soil and the broth.
 
 ![A close-up of a grazer among its neighbors, with a panel of facts about it](docs/creature.png)
@@ -120,7 +121,8 @@ A species here is simply every creature with the same name. Colors and markings 
 - **DNA** is a list of numbers. Each gene adds a body part, a nerve or a wire, or sets the metabolism. Any list makes
   a valid creature, so mutation can try anything. Mutation rates evolve too, and the children of parents that have lately
   been starving, parched, stifled or wounded mutate up to three times as much.
-- **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water, and a mouth's shape decides what it digests.
+- **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water,
+  a flagellum pushes a speck along but a bunch of them gets tangled, and a mouth's shape decides what it digests.
 - **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
   until they are full-grown.
 - **One parent or two.** There are no sexes. A creature ready to breed first tries with whoever nearby is most like it,
@@ -132,6 +134,10 @@ A species here is simply every creature with the same name. Colors and markings 
   itself. Rooted ones eat like a sundew, mostly for fertilizer, so it pays best on poor soil.
 - **Taking the land.** Seeds only sprout on the surface they came from, land or water, except on the shore, which counts as
   both. Plants without roots die when they dry out, so the way inland is through the tides.
+- **Senses start small.** The least eye is a mere spot that costs next to nothing and sees about 25 units. A big one sees six
+  times as far, for a price. Nothing looks at a plant that has been eaten to a stump.
+- **Poison blooms** drift over land and sea, so there is no place that is always safe. Eyes see them coming, noses find them
+  foul, and an antidote gland makes them harmless. Plants don't mind them.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
 - **The world pushes back.** Plants shade each other and use up the soil, the dead feed it, and storms and tides move
   the water around. Days last 200 ticks and years 3,000. Leaves earn nothing at midnight and less in winter, and eyes
@@ -155,7 +161,7 @@ Each sense has ways to beat it, and each of those has a price.
 | Taste | Poison gland | Hurts whatever bites it, and tastes bitter | The dearest gland |
 | | Bitters gland | Tastes of poison without having any | Useless against eaters that don't mind bitterness |
 | | Fussy mouth | Lets go of bitter food | Wastes meals on bluffs |
-| | Antidote gland | Can eat poison | Digests everything less well |
+| | Antidote gland | Can eat poison, and stand poison blooms | Digests everything less well |
 | Hearing | Ears | Hear what moves, all round | Dear, and deaf to what keeps still |
 | | Moving slowly | Hard to hear | Slow |
 | | Calling | Warns family that have ears | Heard by everyone else |

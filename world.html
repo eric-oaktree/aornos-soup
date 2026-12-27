@@ -163,7 +163,7 @@ function paintSprite(sprite) {
 // The simulation's tiles are coarse. Here heights and soil are blended between their centers, FINE
 // pixels to a tile, so that shores and rocks have smooth, sharp edges.
 let FINE = 10
-let ground = null, sea = null, wet = '', rich = '', broth = '', storms = [], fetching = false, blend = null
+let ground = null, sea = null, wet = '', rich = '', broth = '', storms = [], blooms = [], fetching = false, blend = null
 const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
 
 function prepareBlend() {
@@ -289,6 +289,21 @@ function placePen(x = 0, y = 0) {
   pen.setTransform(k, 0, 0, k, (x - eye.x) * k, (y - eye.y) * k)
 }
 
+// Poison blooms, once more on each side they reach across the edge to.
+function drawBlooms() {
+  placePen()
+  const shifts = ground?.wraps === false ? [0] : [-1, 0, 1]
+  for (const [x, y, radius, strength] of blooms) for (const across of shifts) for (const down of shifts) {
+    const at = x + across * WIDTH, on = y + down * HEIGHT
+    if (at + radius < 0 || at - radius > WIDTH || on + radius < 0 || on - radius > HEIGHT) continue
+    const cloud = pen.createRadialGradient(at, on, 0, at, on, radius)
+    cloud.addColorStop(0, `rgba(150,40,150,${.55 * strength})`); cloud.addColorStop(.7, `rgba(150,40,150,${.3 * strength})`)
+    cloud.addColorStop(1, 'rgba(150,40,150,0)')
+    pen.fillStyle = cloud
+    pen.fillRect(at - radius, on - radius, radius * 2, radius * 2)
+  }
+}
+
 function drawStorms() {
   placePen()
   for (const [x, y, radius] of storms) {
@@ -303,7 +318,7 @@ function drawStorms() {
 // it holds up the next update.
 let shown = []
 function changed() {
-  const now = [creatures, remains, storms, species, ground, pointed, picked, following, painted, daylight, el('speed').value,
+  const now = [creatures, remains, storms, blooms, species, ground, pointed, picked, following, painted, daylight, el('speed').value,
                eye.x, eye.y, eye.zoom, canvas.width, canvas.height]
   const same = !flight && now.every((value, i) => value === shown[i])
   shown = now
@@ -360,6 +375,7 @@ function draw() {
     pen.fillStyle = `rgba(8,14,44,${.42 * (1 - daylight)})`
     pen.fillRect(0, 0, canvas.width, canvas.height)
   }
+  drawBlooms()
   drawStorms()
 }
 
@@ -506,7 +522,7 @@ async function advance(ticks) {
     creatures = s.creatures
     history = s.history
     if (!charts.length) makeCharts([...(s.ways ?? ['Plants', 'Mixed feeders', 'Grazers', 'Hunters', 'Scavengers']), 'Living in water'])
-    storms = s.storms
+    storms = s.storms; blooms = s.blooms ?? []
     remains = s.remains
     el('museum').textContent = `Museum (${s.fossils} fossil${s.fossils === 1 ? '' : 's'})`
     s.broth ??= '0'.repeat(s.moisture.length)     // a viewer started before there was broth

@@ -40,6 +40,8 @@ SENSES = (
     'moving size',      # -1 much smaller than me, 1 much bigger
     'family near',      # nearest creature of my own color
     'family side',
+    'danger near',      # nearest poison bloom: closeness of its edge, 0 to 1, and 1 inside
+    'danger side',      # and the direction of its middle
     'young near',       # my nearest young child: closeness, 0 to 1
     'young side',
     'young hungry',     # how hungry it is, 0 to 1
@@ -83,7 +85,8 @@ MAX_WEIGHT = 4.0
 MAX_BIAS = 2.0
 # What each sense organ feels. The other senses need no organ.
 FEELS = {
-    'eye': ('still near', 'still side', 'moving near', 'moving side', 'moving size', 'family near', 'family side'),
+    'eye': ('still near', 'still side', 'moving near', 'moving side', 'moving size', 'family near', 'family side',
+            'danger near', 'danger side'),
     'antenna': ('smell', 'smell change'),
     'ear': ('sound near', 'sound side', 'alarm', 'echo near', 'echo side'),
     'mouth': ('touch', 'taste', 'bitter'),
@@ -95,7 +98,7 @@ FIRST_HEARING = (('sound side', 'turn'), ('sound near', 'go'), ('sound near', 't
 # How often a first eye is wired to turn its owner, toward what it sees or away, as the first light-sensing cells steered
 # simple swimmers. With all left to chance hardly any did anything of use, and eyes were lost before they could.
 EYE_STEERS = 0.5
-FIRST_STEERING = ('still side', 'moving side')
+FIRST_STEERING = ('still side', 'moving side', 'danger side')
 FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
 SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
 SPROUT_RATE = 0.06      # chance per offspring of a weak new wire between things the body has
@@ -109,10 +112,11 @@ NEURON_BELOW = 1 / 36   # the bottom third of the nerve range makes neurons, the
 INNATE_GO = 0.2         # how hard limbs work with nothing else wired to them, in a neutral mood
 REST = 0.6              # how much a good mood slows it down, and a bad one speeds it up
 FROM_GAIN, FROM_HARM = 3.0, 2.0     # how much doing better lifts mood, and pain lowers it
+FROM_SMELL = 3.0        # and how much a smell getting stronger lifts it
 RESTLESS = 0.1          # tumbling when mood is neither good nor bad
 INNATE = tuple((SOURCES.index(source), TARGETS.index(target), weight) for source, target, weight in (
     ('gaining', 'mood', FROM_GAIN),
-    ('smell change', 'mood', 3.0),
+    ('smell change', 'mood', FROM_SMELL),
     ('pain', 'mood', -FROM_HARM),
     ('choking', 'mood', -FROM_HARM),
     ('always', 'go', INNATE_GO),
@@ -172,7 +176,7 @@ def wiring_token(g):
     return _ends(g) if g[_KIND] >= NEURON_BELOW else _choose(g[_POSITION], NEURONS)
 
 
-def _is_wire(g):
+def is_wire(g):
     return is_nerve(g) and g[_KIND] >= NEURON_BELOW
 
 
@@ -210,7 +214,7 @@ def _plug_in(before, genes, rng):
     for organ in SENSE_ORGANS:
         feels = [SOURCES.index(sense) for sense in FEELS[organ]]
         if (organ in had or organ not in _organs(genes) or len(genes) >= MAX_GENES
-                or any(_is_wire(g) and _ends(g)[0] in feels for g in genes[1:])):
+                or any(is_wire(g) and _ends(g)[0] in feels for g in genes[1:])):
             continue
         target = rng.choice([*_MOVES, len(ACTIONS)] if _organs(genes) & MOVERS else [len(ACTIONS)])
         ends = SOURCES[rng.choice(feels)], TARGETS[target]
@@ -242,8 +246,8 @@ def _sprout(genes, rng):
 
 def _make_sense(before, genes, rng):
     """Replug most new wires that would join up with nothing in this body."""
-    old = {_ends(g) for g in before[1:] if _is_wire(g)}
-    fresh = [g for g in genes[1:] if _is_wire(g) and _ends(g) not in old]
+    old = {_ends(g) for g in before[1:] if is_wire(g)}
+    fresh = [g for g in genes[1:] if is_wire(g) and _ends(g) not in old]
     if not fresh:
         return
     organs = _organs(genes)
@@ -266,7 +270,7 @@ def _split_wire(genes, rng):
     """Put a new neuron in the middle of a wire. It passes on nearly what the wire did, so little changes at first."""
     neurons = _slots(genes)
     free = [slot for slot in range(SLOTS) if slot not in neurons]
-    wires = [i for i, g in enumerate(genes) if i and _is_wire(g)
+    wires = [i for i, g in enumerate(genes) if i and is_wire(g)
              and all(end < 0 or end in neurons
                      for end in (_ends(g)[0] - len(SENSES), _ends(g)[1] - len(ACTIONS)))]
     if not free or not wires or len(genes) + 2 > MAX_GENES:

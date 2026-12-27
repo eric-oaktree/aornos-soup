@@ -27,7 +27,7 @@ import saves
 import viewer
 import world as world_module
 from drawing import DRAW_ORDER, looks, svg
-from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna
+from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, join, mutability, mutate, random_dna, split
 from metabolism import TRAITS, metabolic_traits, metabolism
 from settings import RANGES, SIZES, Settings, form
 from terrain import DAY_EVERY, YEAR_EVERY, Terrain
@@ -90,7 +90,7 @@ class EvolutionTest(unittest.TestCase):
                 self.assertIn(TARGETS[target], ('turn', 'go', 'tumble', 'mood'))
                 self.assertLessEqual(abs(weight), 1)
                 ways.add((source, target, weight > 0))
-            self.assertEqual(len(ways), 7 * 4 * 2)
+            self.assertEqual(len(ways), 9 * 4 * 2)
             self.assertEqual(inherit(eyed, random.Random(1), 0), eyed)      # only the first
             wired = eyed + wire('still side', 'turn', 2)
         with mock.patch('nerves.mutate', lambda dna, rng, rate: wired):
@@ -394,8 +394,106 @@ class MindTest(unittest.TestCase):
         plant = world.add(PLANT)
         sniffer.x, sniffer.y, sniffer.facing = 300, 300, 0
         plant.x, plant.y = 260, 300
-        world.step()
+        for _ in range(world_module.TWITCH_EVERY):      # it only notes what it smells this often
+            world.step()
         self.assertGreater(sniffer.last_smell, 0)
+
+
+class FairNervesTest(unittest.TestCase):
+    """A first wire must be no handicap in itself, or nothing evolves nerves whatever they are worth."""
+    def test_a_wire_that_does_nothing_changes_nothing(self):
+        moved = []
+        for extra in ([], wire('hunger', 'go', 0)):
+            total = 0
+            for seed in range(6):
+                world = World(seed=seed, founders=[(SOAKER + extra, 40, False)])
+                world._breed = lambda *_: None
+                for _ in range(100):
+                    world.step()
+                    total += sum(c.pace for c in world.creatures)
+            moved.append(total)
+        self.assertAlmostEqual(moved[1] / moved[0], 1, delta=0.08)
+
+    def test_creatures_without_wires_move_every_tick(self):
+        world = World(seed=1, founders=[(SOAKER, 20, False)])
+        moved = Counter()
+        for _ in range(40):
+            before = {c: (c.x, c.y) for c in world.creatures}
+            with mock.patch.object(World, '_drift'):
+                world.step()
+            moved.update(c.age % world_module.TWITCH_EVERY for c in world.creatures if c in before and before[c] != (c.x, c.y))
+        self.assertGreater(min(moved[turn] for turn in range(world_module.TWITCH_EVERY)), max(moved.values()) / 2)
+
+    def test_pain_adds_up_and_then_fades(self):
+        c = Creature(list(SOAKER))
+        c.health -= c.vitals['health'] * 0.02
+        c.age = 1
+        self.assertAlmostEqual(World._pain(c, 1), 0.2)
+        c.health -= c.vitals['health'] * 0.02
+        c.age = 2
+        self.assertAlmostEqual(World._pain(c, 1), 0.4)
+        c.age = 4
+        World._pain(c, 1)
+        c.age = 8
+        self.assertLess(World._pain(c, 1), 0.2)
+
+
+class BloomTest(unittest.TestCase):
+    EYE = gene(kind=0.7, attach=0, angle=0.5, length=0.5, width=0.5, mirror=0, repeat=0)
+    NOSE = gene(kind=0.8, attach=0, mirror=0, length=0.9)
+
+    def world(self, *parts, x=300):
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        c = world.add(gene(repeat=0) + [v for part in parts for v in part])
+        c.x, c.y, c.facing = x, 300, 0
+        world.terrain.blooms = [[300, 300, 80, 0, 0, 500, 1000]]
+        return world, c
+
+    def feel(self, world, c):
+        senses = world._sense(c, {}, 0)[0]
+        return [senses[SENSES.index(name)] for name in ('danger near', 'danger side', 'smell')]
+
+    def test_they_hurt_animals_but_not_plants_or_those_with_an_antidote(self):
+        def harm(*parts, x=300):
+            world, c = self.world(*parts, x=x)
+            world._sicken(c)
+            return 1 - c.health / c.vitals['health']
+        self.assertAlmostEqual(harm(), world_module.BLOOM_HARM * world_module.SICKEN_EVERY)
+        self.assertLess(harm(x=360), harm())
+        self.assertEqual(harm(x=400), 0)
+        self.assertLess(harm(SensesWarTest.gland('antidote')), harm() / 2)
+
+    def test_eyes_see_them_and_noses_find_them_foul(self):
+        near, side, smell = self.feel(*self.world(self.EYE, x=200))
+        self.assertGreater(near, 0)
+        self.assertEqual((side, smell), (0, 0))
+        world, c = self.world(self.EYE, x=200)
+        c.facing = 180
+        self.assertEqual(self.feel(world, c)[0], 0)     # behind it
+        near, _, outside = self.feel(*self.world(self.NOSE, x=200))
+        self.assertEqual(near, 0)
+        self.assertLess(outside, 0)
+        self.assertLess(self.feel(*self.world(self.NOSE))[2], outside)     # worse in the middle
+        self.assertEqual(self.feel(*self.world()), [0, 0, 0])
+
+    def test_they_come_and_go_and_can_be_left_out(self):
+        for number in (6, 0):
+            world = World(settings=Settings(seed=1, blooms=number))
+            most = 0
+            for _ in range(600):
+                world.terrain.weather()
+                most = max(most, len(world.terrain.blooms))
+            self.assertEqual(most, number)
+
+    def test_a_stump_is_not_worth_looking_at(self):
+        world, c = self.world(self.EYE)
+        plant = world.add(PLANT)
+        plant.x, plant.y, plant.held = 330, 300, True
+        near = lambda: world._sense(c, {(int(plant.x // world_module.CELL), int(plant.y // world_module.CELL)): [plant]}, 0)[0][SENSES.index('still near')]
+        plant.last_moved = -1000
+        self.assertGreater(near(), 0)
+        plant.health = plant.vitals['health'] * plant.vitals['buried']
+        self.assertEqual(near(), 0)
 
 
 class SensesWarTest(unittest.TestCase):
@@ -1183,6 +1281,27 @@ class SaveTest(unittest.TestCase):
         now = simulation.step(5, seen['newest'] + 10 ** 6, seen['epoch'])
         self.assertEqual((now['tick'], len(now['bodies'])), (0, len(now['creatures'])))
         self.assertEqual(simulation.step(5, now['newest'], now['epoch'])['tick'], 5)
+
+    def test_wires_in_older_saves_stay_plugged_in(self):
+        world = World(seed=1, founders=[(ANCESTOR, 3, True)])
+        data = json.loads(json.dumps(saves.freeze(world)))
+        names = [[(SOURCES[a], TARGETS[b]) for a, b, _ in c.nerves.grown] for c in world.creatures]
+        # Address its wires as format 1 did, before there were blooms to sense.
+        before, attach = [n for n in SOURCES if n not in saves.NEW_SENSES], FIELDS.index('attach')
+        for body in data['creatures']:
+            genes = split(body['dna'])
+            for g in genes[1:]:
+                if nerves.is_wire(g):
+                    g[attach] = (before.index(SOURCES[int(g[attach] * len(SOURCES))]) + 0.5) / len(before)
+            body['dna'] = join(genes)
+        data['format'] = 1
+        del data['settings']['blooms'], data['terrain']['blooms'], data['terrain']['most_blooms']
+        for body in data['creatures']:
+            del body['ache']
+        again = saves.thaw(data)
+        self.assertEqual([[(SOURCES[a], TARGETS[b]) for a, b, _ in c.nerves.grown] for c in again.creatures], names)
+        self.assertEqual(again.terrain.most_blooms, 6)
+        again.step()
 
     def test_bad_saves_are_turned_away(self):
         saves.FOLDER.mkdir()

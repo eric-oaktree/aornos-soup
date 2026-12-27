@@ -15,21 +15,22 @@ from pathlib import Path
 import creatures
 import museum
 from creatures import Creature, Remains
+from genome import FIELDS, GENE_SIZE, join, split
 from museum import Line, Museum, Species
-from nerves import SLOTS
+from nerves import SLOTS, SOURCES, is_wire
 from settings import Settings
-from terrain import Terrain
+from terrain import HEIGHT, WIDTH, Terrain
 from world import World
 
 FOLDER = Path(__file__).with_name('worlds')
 ENDING = '.json.gz'
-FORMAT = 1      # raise this when a change to the simulation means that older saves can't go on
+FORMAT = 2      # raise this when a change to the simulation means that older saves can't go on without help from `_update`
 
 # What a creature has that isn't worked out from its DNA and size.
 LIVED = ('id', 'x', 'y', 'facing', 'generation', 'age', 'children', 'dead', 'eaten', 'lost', 'leafy_line', 'first_leaf', 'held',
          'clinging', 'habit', 'grows_at', 'dormant', 'activity', 'rest_until', 'energy_then', 'flow', 'earned', 'income',
          'usual_income', 'last_moved', 'water', 'last_smell', 'fed', 'strain', 'pace', 'calling', 'clicking', 'choking', 'parentage',
-         'bitten_at', 'health', 'last_health', 'energy', 'lifespan', 'next_breeding')
+         'bitten_at', 'health', 'last_health', 'ache', 'energy', 'lifespan', 'next_breeding')
 WORLD = ('tick', 'lit', 'light_found', 'arrivals', 'history', 'births', 'paired')
 
 
@@ -82,12 +83,43 @@ def freeze(world):
 
 def thaw(data):
     """The world that `freeze` was given."""
-    if not isinstance(data, dict) or data.get('format') != FORMAT:
+    if not isinstance(data, dict) or data.get('format') not in (1, FORMAT):
         raise ValueError('that world was saved by another version, so it can’t go on in this one')
     try:
+        if data['format'] == 1:
+            _update(data)
         return _thaw(data)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError('that saved world is damaged') from error
+
+
+NEW_SENSES = ('danger near', 'danger side')     # which came in with format 2
+
+
+def _update(data):
+    """Bring a save from format 1 up to date. A wire's source is read as a share of the way down the list of them,
+    which has since grown, so each is pointed at what it was plugged into before."""
+    before = [source for source in SOURCES if source not in NEW_SENSES]
+    attach = FIELDS.index('attach')
+
+    def replug(dna):
+        genes = split(dna)
+        for g in genes[1:]:
+            if is_wire(g):
+                place = g[attach] * len(before)
+                g[attach] = (SOURCES.index(before[int(place)]) + place % 1) / len(SOURCES)
+        return join(genes) + dna[len(genes) * GENE_SIZE:]
+
+    for body in data['creatures']:
+        body['dna'] = replug(body['dna'])
+    for niche in data['niches']:
+        niche[2] = replug(niche[2])
+    for kind in data['species']:
+        kind[4] = kind[4] and replug(kind[4])
+    # It was at peace before, and blooms come up by and by.
+    data['terrain'].update(blooms=[], most_blooms=round(Settings.make(data['settings']).blooms * data['settings'].get('width', WIDTH)
+                                                       * data['settings'].get('height', HEIGHT) / (WIDTH * HEIGHT))
+                           if data['settings']['start'] == 'origins' else 0)
 
 
 def _thaw(data):
@@ -115,7 +147,7 @@ def _thaw(data):
     for body in data['creatures']:
         c = Creature(body['dna'], size=body['size'])
         for name in LIVED:
-            if name in body or name not in ('fed', 'strain'):       # which the first saves leave out
+            if name in body or name not in ('fed', 'strain', 'ache'):       # which the first saves leave out
                 setattr(c, name, body[name])
         if len(body['nerves']) != SLOTS:
             raise ValueError('that saved world is damaged')
