@@ -75,7 +75,7 @@ def freeze(world):
         'niches': niches,
         'species': [[s.name, s.born, s.generation, species.get(s.parent), s.before] for s in species],
         'lines': [[line.id, lines.get(line.parent), line.born, line.origin, species.get(line.species)] for line in lines],
-        'fossils': fossils, 'museum dice': _dice(world.museum.rng),
+        'fossils': fossils, 'names': museum.NAMES, 'types': world.museum.types, 'museum dice': _dice(world.museum.rng),
         'chronicle': vars(record),
     }
 
@@ -103,8 +103,11 @@ def _thaw(data):
     world.turn()
 
     species = []
+    renew = (lambda name: name) if data.get('names') == museum.NAMES else museum.modern
     for name, born, generation, parent, before in data['species']:
-        species.append(Species(name, born, generation, None if parent is None else species[parent], before))
+        above, name = None if parent is None else species[parent], renew(name)
+        # Names once told of diet. Those that differed in nothing else are one species now.
+        species.append(above if above and above.name == name else Species(name, born, generation, above, before))
     lines = []
     for key, parent, born, origin, kind in data['lines']:
         line = Line(key, None if parent is None else lines[parent], born, origin)
@@ -135,8 +138,12 @@ def _thaw(data):
         world.remains.append(r)
     world.niches = {(role, water): (dna, lines[line]) for role, water, dna, line in data['niches']}
     world.museum = Museum(_set_dice(data['museum dice']))
-    world.museum.fossils = {lines[line]: fossil for line, fossil in data['fossils']}
+    world.museum.fossils = {lines[line]: {**fossil, 'name': renew(fossil['name'])} for line, fossil in data['fossils']}
+    world.museum.types = data.get('types', {})
     vars(world.museum.chronicle).update(data['chronicle'])
+    for holders in world.museum.chronicle.champions.values():
+        for holder in holders:
+            holder['name'] = renew(holder['name'])
     return world
 
 

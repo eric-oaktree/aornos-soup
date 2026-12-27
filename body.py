@@ -158,7 +158,7 @@ UPKEEP = {
     "mouth": 5.0,
     "eye": 4.0,
     "armor": 0.4,
-    "leaf": 4.0,
+    "leaf": 3.0,
     "antenna": 3.0,
     "fin": 1.5,
     "claw": 0.8,
@@ -401,6 +401,12 @@ SOAK_DEPTH, SOAK_CLIFF = 4.0, 4
 TRAP_SHADE, TRAP_HALF = 0.7, 0.02
 
 
+def on_both_sides(parts):
+    """Whether some of these parts point left and some right."""
+    sides = [math.sin(p.angle) for p in parts]
+    return max(sides, default=0) > 0.01 and min(sides, default=0) < -0.01
+
+
 def stats(parts):
     """What this body can do. Nothing here is stored in the DNA directly."""
     by_kind = {kind: [p for p in parts if p.kind == kind] for kind in KINDS}
@@ -464,12 +470,14 @@ def stats(parts):
         "digest_flesh": 0.1 + 0.8 * flesh_eater,
         "armor": area("armor"),
         "light": leaves,
+        "leafage": sum(p.mass for p in by_kind["leaf"]) / mass,     # the share of the body that is leaf
         # What a body can take in from broth, if it has a filter and no jaws. Food only seeps toward it so fast, which goes by its
-        # width and not its bulk, and it only reaches so deep, so this suits the small. The stiff walls of leaves let little in.
+        # width and not its bulk, and it only reaches so deep, so this suits the small. Leaves take up the
+        # surface it would come in by, so a body can live on both light and broth, but on neither as well as one that sticks to it.
         "soak": mass ** (1 / 3)
         / (1 + (mass / SOAK_DEPTH) ** SOAK_CLIFF)
         * (1 - sealed)
-        * (mass / (leaves + mass)) ** 3
+        * (mass / (leaves + mass))
         * (0 if mouths else FILTERED * area("filter") / (area("filter") + FILTER_HALF * mass)),
         # How well its leaves compete for light with those of plants that have no mouth.
         "leaf_focus": (
@@ -510,10 +518,7 @@ def stats(parts):
         # color sets what it smells: green for leaves, purple for flesh.
         "smell_range": max((a.length * 6 for a in by_kind["antenna"]), default=0),
         # Only antennae on both sides can tell where a smell comes from.
-        "smell_sides": float(
-            any(math.sin(a.angle) > 0.01 for a in by_kind["antenna"])
-            and any(math.sin(a.angle) < -0.01 for a in by_kind["antenna"])
-        ),
+        "smell_sides": float(on_both_sides(by_kind["antenna"])),
         "feels_current": (
             longest := max((w.length for w in by_kind["whisker"]), default=0)
         )

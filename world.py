@@ -196,7 +196,7 @@ class World:
             if self._suits(creature):
                 break
         creature.line = Line(creature.id, parent_line, self.tick, 'arrivals from the breeder')
-        creature.line.species = museum.classify(creature, self.tick, parent_line, creature.dna)
+        creature.line.species = self.museum.classify(creature, self.tick, parent_line, creature.dna)
         self._welcome(creature)
         return creature
 
@@ -324,6 +324,7 @@ class World:
             self._sample()
         if self.tick % EVERY == 0:
             self.museum.chronicle.look(self)
+            self.museum.forget(self.creatures)
 
     def _live(self, c, grid, ticks):
         """Everything a creature does in a tick but breed, or in several `ticks` at once if it is rooted."""
@@ -331,8 +332,12 @@ class World:
             c.held = self._anchored(c)
         if c.vitals['dormancy']:
             self._rest(c, ticks)
-        # A stump has less to keep alive than a whole plant.
-        c.energy -= c.upkeep * c.activity * (c.health / c.vitals['health'] if c.held else 1) * ticks
+        # A stump has less to keep alive than a whole plant, and lost leaves need no upkeep.
+        need = c.health / c.vitals['health'] if c.held else 1.0
+        if c.lost and c.vitals['light']:
+            leaves = c.leaf_upkeep
+            need = need * (1 - leaves) + c.foliage * leaves
+        c.energy -= c.upkeep * c.activity * need * ticks
         self._breathe(c, ticks)
         if self.origins and not c.is_plant:
             self._dry(c, ticks)
@@ -393,7 +398,8 @@ class World:
                     # Nothing holds it up or feeds it water here. With roots it would only stop growing until the rain.
                     c.health -= PARCH * c.vitals['health'] * c.activity
                 growth = drunk * (0.3 + 1.1 * self._richness(c, tile, depth))
-                share *= c.above if c.held else 1       # a plant eaten down has few leaves left
+                if c.lost:
+                    share *= c.foliage
                 bright = 1 - DEEP_SHADE * depth if depth or not self.origins else LAND_LIGHT
                 grown = share * growth * bright * (1 - TRAP_WASTE * (1 - c.vitals['leaf_focus']))
                 leaked = grown * LEAK if depth and self.origins else 0.0
@@ -640,7 +646,8 @@ class World:
                             worth *= c.grip_on(other)
                         if worth > richest:
                             best, richest = other, worth
-        c.clinging = best is not None and bool(c.vitals['swim'] or c.vitals['speed'])
+        # It nibbles at a stripped plant in passing, but doesn't stay for it.
+        c.clinging = best is not None and not best.stripped and bool(c.vitals['swim'] or c.vitals['speed'])
         if best:
             self._eat(c, best, ABSORB * SIP_EVERY)
 
@@ -784,7 +791,7 @@ class World:
                     if c.sight is None:
                         continue
                     nearest = family if kin else moving if other.moving else still
-                    if gap >= nearest[0] or other.above < STUMP:
+                    if gap >= nearest[0] or other.above < STUMP or other.stripped:
                         continue
                     direction = math.degrees(math.atan2(dy, dx))
                     if not c.can_see(other.color, direction, math.sqrt(gap) / (other.visible * self.sight)):
@@ -979,10 +986,10 @@ class World:
         child.leafy_line = any(p.leafy_line for p in parents)
         for kin in (*parents, parent):
             child.habit = kin.role
-            if museum.name(child) == kin.line.species.name:
+            if museum.name(child) == museum.body_of(kin.line.species.name):
                 break
         child.line = Line(child.id, kin.line, self.tick, None)
-        child.line.species = museum.classify(child, self.tick, kin.line, kin.dna)
+        child.line.species = self.museum.classify(child, self.tick, kin.line, kin.dna)
         child.parentage = [p.id for p in parents]
         for p in parents:
             if child.can_act and p.can_act:

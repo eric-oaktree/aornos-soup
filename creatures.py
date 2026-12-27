@@ -6,7 +6,7 @@ and no limbs. (The original 2022 version is in old/creatures_2022.py.)
 import itertools
 import math
 
-from body import CAMOUFLAGE, DAZZLE, HUE_BINS, body_plan, grow, marking_of, scaled, sight_table, stats
+from body import CAMOUFLAGE, DAZZLE, HUE_BINS, UPKEEP, body_plan, grow, marking_of, scaled, sight_table, stats
 from nerves import BITE_HABIT, INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
 from genome import FIELDS, gene
 from metabolism import (DEEPEST, DORMANT_UPKEEP, PACE_AGES, PACE_FEEDS, PACE_MOVES, PACE_THIRST, POWER_MOVES, STORE,
@@ -43,6 +43,9 @@ FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
 ABSORB = 1.0            # how fast a mouth feeds with no nerves to work it, compared with biting
+BUDS = 0.2              # share of its leaves that no grazer can get at. Without any, a stripped plant could never earn enough to grow back
+BARE = 0.1              # share of its leaves below which a plant counts as stripped
+STEM_FOOD = 0.3         # how well stems and roots feed a grazer, compared with leaves. A speck is so soft that it is all food
 LEAFY_GUT = 0.8         # share of digestion an all-leaf body loses. Otherwise a leaf with a mouth
                         # gets the best of both lives and nothing ever gives up its leaves
 MOUTHFUL = 0.5          # the biggest live animal a mouth can hold without a chase, compared with its owner
@@ -280,6 +283,8 @@ class Creature:
         self.build_cost = mass * BUILD_COST * (1 - SPECK_SAVES * self.tiny)
         self.upkeep = (BASE_UPKEEP * mass / (mass + BASE_MASS) + v['upkeep'] * UPKEEP_RATE
                        + self.nerves.cost * NERVE_UPKEEP)
+        # The share of that which goes to its leaves, and so is saved while they are gone.
+        self.leaf_upkeep = v['leafage'] * mass * UPKEEP['leaf'] / 10 * UPKEEP_RATE / self.upkeep
         if self.marking:
             self.upkeep *= 1 + PIGMENT
         spared = min(1, WOOD_LASTS * v['woody'] + ROOTS_LAST * v['buried']) if self.years > 1 else 0
@@ -356,6 +361,22 @@ class Creature:
         """The share of what grows above ground that is still there. Roots regrow the rest."""
         safe = self.vitals['buried'] if self.held else 0.0
         return max(0.0, self.health / self.vitals['health'] - safe) / (1 - safe)
+
+    @property
+    def foliage(self):
+        """The share of its leaves that is left, buds included. They are what gets eaten first, and what grows back last."""
+        return BUDS + (1 - BUDS) * self.edible_leaves if self.vitals['leafage'] else 0.0
+
+    @property
+    def edible_leaves(self):
+        """The share of the leaves in reach of grazers that is left."""
+        leafage = self.vitals['leafage']
+        return max(0.0, 1 - self.lost / leafage) if leafage else 0.0
+
+    @property
+    def stripped(self):
+        """Whether it is a plant that has too few leaves left to be worth staying at. Specks are eaten whole."""
+        return self.is_plant and self.tiny < 0.5 and self.edible_leaves < BARE
 
     @property
     def moving(self):
@@ -516,7 +537,11 @@ class Creature:
             return 0.0      # eaten to the ground
         # A plant's stem and roots are plant food too, not flesh.
         leafy = 1.0 if other.is_plant else other.vitals['leafiness']
-        gut = (1 - LEAFY_GUT * self.vitals['leafiness']) * (1 - other.vitals['woody'])     # nothing digests wood
+        gut = 1 - LEAFY_GUT * self.vitals['leafiness']
+        if not other.is_plant or isinstance(other, Remains):
+            gut *= 1 - other.vitals['woody']        # nothing digests wood
+        elif not other.edible_leaves:         # the leaves went first, and have no wood in them
+            gut *= (STEM_FOOD + (1 - STEM_FOOD) * other.tiny) * max(0.0, 1 - other.vitals['woody'] / (1 - other.vitals['leafage']))
         gut *= 1 - TOLERANT_GUT * self.vitals['tolerant_gut']
         return gut * (self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy))
 
@@ -569,6 +594,7 @@ class Remains:
     lives_on_light = held = False
     protection = 0.0
     above = 1.0
+    stripped = False
     visible = 1.0
     dazzles = False
     loudness = 0.0

@@ -159,7 +159,9 @@ function draw() {
   adapt()
 }
 
-const color = d => d.data.fossil ? `var(--${d.data.fossil.role})` : d.data.kind === 'inferred' ? '#8d8272' : 'var(--go)'
+// Those of a species may live in different ways. The most common stands for it.
+const roleOf = d => d.data.roles?.[0][0] ?? d.data.fossil.role
+const color = d => d.data.fossil ? `var(--${roleOf(d)})` : d.data.kind === 'inferred' ? '#8d8272' : 'var(--go)'
 
 // Far away fossils are dots. Closer in they become pictures, then gain names. Only
 // pictures on screen are loaded.
@@ -194,7 +196,7 @@ const tagText = d => {
 function drawTags(width, height) {
   const placed = [], shown = []
   ruler.font = '12px "IBM Plex Sans", system-ui, sans-serif'
-  const news = d3.select('#tags').property('checked') ? root.descendants().filter(d => d.data.tags?.length && !hiddenRoles.has(d.data.fossil.role)) : []
+  const news = d3.select('#tags').property('checked') ? root.descendants().filter(d => d.data.tags?.length && !hiddenRoles.has(roleOf(d))) : []
   for (const d of d3.sort(news, d => d.data.tags[0][0])) {
     const [x, y] = at.apply([d.x, d.y]), text = tagText(d), wide = ruler.measureText(text).width + 14
     if (x < 0 || x > width || y < 0 || y > height + 40) continue
@@ -223,7 +225,7 @@ function mark() {
   const path = new Set(picked ? picked.ancestors() : [])
   links.selectAll('.branch').classed('on-path', d => path.has(d.target))
   nodes.selectAll('.node').classed('picked', d => d === picked)
-    .classed('faded', d => d.data.fossil && hiddenRoles.has(d.data.fossil.role))
+    .classed('faded', d => d.data.fossil && hiddenRoles.has(roleOf(d)))
 }
 
 function whole(slowly = true) {
@@ -315,13 +317,14 @@ function meanings(name) {
     parts.push(words.organs[part])
     rest = rest.slice(part.length + 1)
   }
-  return {Body: [prefix, words.prefix[prefix]], Parts: [organs, parts.join(', ') || words.bare[1]], 'Way of life': [suffix, words.suffix[suffix]]}
+  return {Body: [prefix, words.prefix[prefix]], Parts: [organs, parts.join(', ') || words.bare[1]], Kind: [suffix, words.suffix[suffix]]}
 }
 
 function renamed(panel, before, after) {
   const was = meanings(before), now = meanings(after)
   panel.append('h3').text(`Why it isn’t ${before}`)
   const items = panel.append('ul').selectAll('li').data(Object.keys(now).filter(k => was[k][0] !== now[k][0])).join('li')
+  if (items.empty()) panel.append('p').text('They have the same parts, but have grown too different to have young together, or hardly ever do.')
   items.append('b').text(k => k)
   items.selectAll('div').data(k => [was[k], now[k]]).join('div').attr('class', 'dim').text(([word, meaning]) => `${word}: ${meaning}`)
 }
@@ -330,7 +333,8 @@ function describeSpecies(panel, say) {
   const node = picked.data, {fossil: first, latest: last, before} = node, tick = t => t.toLocaleString()
   const parent = before && picked.parent
   say('h2', node.label)
-  say('div', `${ROLES[first.role]} · ${node.finds} fossil${node.finds === 1 ? '' : 's'}`, 'dim')
+  say('div', `${node.finds} fossil${node.finds === 1 ? '' : 's'}: ` + node.roles.map(([role, n]) =>
+    node.roles.length > 1 ? `${n} ${ROLES[role].toLowerCase()}` : ROLES[role].toLowerCase()).join(', '), 'dim')
   if (node.tags.length) say('p', `Notable among them: ${node.tags.map(t => t[1].toLowerCase()).join(', ')}.`)
   const pair = panel.append('div').attr('class', 'pair')
   for (const [caption, f] of node.finds > 1 ? [['First found', first], ['Last found', last]] : [['The only one found', first]]) {
@@ -340,6 +344,7 @@ function describeSpecies(panel, say) {
   }
   say('p', `Found from tick ${tick(node.born)} to ${tick(node.last)}, a span of ${tick(node.last - node.born)}. `
     + (node.living ? `${tick(node.living)} alive ${data.run === data.current ? 'now' : 'at the end'}.` : data.species ? 'None alive.' : ''))
+  say('p', `${node.varieties.length > 1 ? 'Varieties' : 'Variety'}: ${node.varieties.map(([name, color]) => `${name} (${color})`).join(', ')}.`)
   if (node.finds > 1) {
     say('h3', 'Colors, oldest to newest')
     panel.append('div').attr('class', 'hues').selectAll('span').data(node.hues).join('span').style('background', hue => `hsl(${hue} 45% 55%)`)

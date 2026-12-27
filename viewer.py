@@ -248,11 +248,13 @@ def comparison(old, new, old_name, new_name, story, caption):
         return f'{value:.2f}'.rstrip('0').rstrip('.').replace('-', '−') if value else '–'
 
     was, now = museum.meanings(old_name), museum.meanings(new_name)
-    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Way of life'}
+    kinds = {'prefix': 'Body', 'organs': 'Parts', 'suffix': 'Kind'}
     named = ''.join(
         f'<li><b>{title}</b>: <i>{was[part][0]}</i> → <i>{now[part][0]}</i>'
         f'<div class="dim"><i>{was[part][0]}</i>: {was[part][1]}<br><i>{now[part][0]}</i>: {now[part][1]}</div></li>'
         for part, title in kinds.items() if was[part] != now[part])
+    if not named and old_name != new_name:
+        named = '<li><b>Breeding</b>: they have the same parts, but have grown too different to have young together, or hardly ever do</li>'
     before, after = makeup(old), makeup(new)
     rows = []
     for trait in dict.fromkeys([*before, *after]):
@@ -440,7 +442,7 @@ class Simulation:
             depth, tile = self.world.terrain.depth, self.world.terrain.tile
             groups = {way: defaultdict(list) for way in (*WAYS, 'in water')}
             for c in self.world.creatures:
-                name = museum.name(c)
+                name = museum.called(c)
                 groups[c.role][name].append(c.id)
                 if depth[tile(c.x, c.y)] > 0.3:     # as World counts them
                     groups['in water'][name].append(c.id)
@@ -453,18 +455,14 @@ class Simulation:
             c = next((c for c in self.world.creatures if c.id == creature_id), None)
             if c is None:
                 return {'html': '<p>That creature has died, so it can’t be compared.</p>'}
-            label, kind = museum.name(c), c.line.species
+            label, kind = museum.called(c), c.line.species
             if species:
-                others = [o for o in self.world.creatures if o is not c and museum.name(o) == species]
+                others = [o for o in self.world.creatures if o is not c and museum.called(o) == species]
                 if not others:
                     return {'html': '<p>None of that species are alive now.</p>'}
                 old, old_name = typical(others), species
                 story = f'Beside a typical living <i>{old_name}</i>.'
                 caption = 'typical'
-            elif label != kind.name:
-                old, old_name, caption = c, kind.name, 'when born'
-                story = (f'It was born a <i>{kind.name}</i>, and got its new name by taking up another way of life. '
-                         'Its body has not changed.')
             elif kind.parent:
                 old, old_name, caption = Creature(kind.before), kind.parent.name, 'its last ancestor'
                 since = c.generation - kind.generation
@@ -483,7 +481,7 @@ class Simulation:
                 return {'alive': False, 'html': '<span class="dim">That creature has died.</span>'}
             effect = ('hides it, best when still' if c.camouflaged else
                       'confuses hunters in a crowd, stands out alone' if c.dazzles else '')
-            facts = [('Looks', looks(c.parts)), *([('Its marking', effect)] if effect else []), ('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
+            facts = [('Variety', f'<i>{museum.variety(c.hue)[0]}</i>'), ('Looks', looks(c.parts)), *([('Its marking', effect)] if effect else []), ('Generation', c.generation), ('Age', f'{c.age} (can live about {c.longevity:.0f})'), ('Children', c.children),
                      ('Energy', f'{c.energy:.0f} (cost {c.build_cost:.0f} to grow)'),
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
@@ -510,7 +508,7 @@ class Simulation:
             facts += [(name.replace('_', ' ').capitalize(), f'{c.vitals[name]:.1f}')
                       for name in TRAITS if c.vitals[name]]
             rows = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in facts)
-            return {'alive': True, 'name': museum.name(c),
+            return {'alive': True, 'name': museum.called(c),
                     'html': f'{svg(c.parts)}<h2>{WAYS[c.role].capitalize()}</h2>'
                             f'<div class="dim">{len(split(c.dna))} genes: {describe(body_plan(c.parts))}</div>'
                             f'<table>{rows}</table>{wiring(c.dna, self.world.origins)}<a href="/?dna={encode(c.dna)}">Open in breeder</a>'}

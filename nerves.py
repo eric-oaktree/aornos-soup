@@ -14,14 +14,14 @@ Neurons sit in numbered slots and fire in order. A wire to a later slot acts at 
 which is how layers form; a wire to the same or an earlier slot arrives on the next
 tick, which is how memory forms.
 
-`inherit` makes a child's DNA. On top of the usual mutations it plugs a new sense organ
-in, keeps most new wires to things the body has, sprouts a weak wire now and then, and
+`inherit` makes a child's DNA. On top of the usual mutations it sees that every sense organ
+has some say in how its owner moves, keeps most new wires to things the body has, sprouts a weak wire now and then, and
 grows neurons inside wires.
 """
 import math
 import random
 
-from body import is_nerve, kind_of
+from body import grow, is_nerve, kind_of, on_both_sides
 from genome import FIELDS, MAX_GENES, join, mutability, mutate, split
 
 # Related senses sit side by side, because small mutations move to a neighbour.
@@ -97,16 +97,19 @@ FEELS = {
     'ear': ('sound near', 'sound side', 'alarm', 'echo near', 'echo side'),
     'mouth': ('touch', 'taste', 'bitter'),
 }
-SENSE_ORGANS = ('eye', 'antenna', 'ear', 'whisker')       # these arrive plugged in; a mouth has its own reflex
+SENSE_ORGANS = ('eye', 'antenna', 'ear', 'whisker')       # these are always plugged in; a mouth has its own reflex
 MOVERS = {'limb', 'fin', 'flagellum'}
 # An ear's first wire is one of these, as most of what it feels is silent until something calls or clicks.
 FIRST_HEARING = (('sound side', 'turn'), ('sound near', 'go'), ('sound near', 'tumble'), ('sound near', 'mood'))
 # A whisker's first wire turns its owner up or down the current, or has it push harder or less where that is strong.
 FIRST_FEELING = (('upstream side', 'turn'), ('current', 'go'))
-# How often a first eye is wired to turn its owner, toward what it sees or away, as the first light-sensing cells steered
-# simple swimmers. With all left to chance hardly any did anything of use, and eyes were lost before they could.
-EYE_STEERS = 0.5
-FIRST_STEERING = ('still side', 'moving side', 'danger side')
+# A nose on both sides turns its owner toward a smell or away. One antenna can't tell where a smell is, but it can have its owner
+# turn about when a smell fades or grows, circle where it is strong, or slow down there.
+FIRST_SCENTING = (('smell side', 'turn'),)
+FIRST_SNIFFING = (('smell change', 'tumble'), ('smell', 'turn'), ('smell', 'go'))
+# An eye turns its owner toward what it sees or away, as the first light-sensing cells steered simple swimmers.
+FIRST_STEERING = (('still side', 'turn'), ('moving side', 'turn'), ('danger side', 'turn'))
+FAINT = 0.25            # the weakest that wire can be. Anything weaker counts as no wire
 FIRST_WEIGHT = 1.0      # the strongest that first wire can be, either way
 SENSIBLE = 0.75         # share of useless new wires that are plugged into something the body has instead
 # How often a creature that has both an eye and jaws for the first time is wired to turn toward what it sees.
@@ -206,7 +209,6 @@ def inherit(dna, rng=random, rate=1.0, stressed=False):
     If its parents are `stressed`, at least one thing about its nerves is sure to be different.
     """
     before, genes = split(dna), split(mutate(dna, rng, rate))
-    _plug_in(before, genes, rng)
     _make_sense(before, genes, rng)
     rate *= mutability(dna)
     genes = [g for i, g in enumerate(genes) if not i or not is_nerve(g) or rng.random() >= WITHER_RATE * rate]
@@ -216,6 +218,7 @@ def inherit(dna, rng=random, rate=1.0, stressed=False):
         _split_wire(genes, rng)
     if stressed:
         _rewire(genes, rng)
+    _plug_in(before, genes, rng)     # last, so that nothing above can leave a sense without a wire
     return join(genes)
 
 
@@ -250,11 +253,11 @@ def _rewire(genes, rng):
 
 
 def _plug_in(before, genes, rng):
-    """Give the first eye, antenna, ear or whisker a weak wire to moving or mood, for better or worse.
+    """See that every eye, antenna, ear and whisker of what can move has some say in how it moves, for better or worse.
 
-    What it feels, what that does and which way are all chance, except that eyes are often wired
-    to steer. Even then nothing is born knowing whether to go toward what it sees or away. The mouth is left out,
-    as it has a reflex to go by.
+    An organ with no such wire gets a weak one, whether it is new or its last wire was lost. Which way it
+    pulls is left to chance, so nothing is born knowing whether to go toward what it feels or away. The
+    mouth is left out, as it has a reflex to go by.
     """
     had, has = _organs(before), _organs(genes)
     if {'eye', 'mouth'} <= has and not {'eye', 'mouth'} <= had and has & MOVERS and len(genes) < MAX_GENES and rng.random() < JAWS_STEER:
@@ -268,21 +271,50 @@ def _plug_in(before, genes, rng):
             at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == 'eye')
             genes.insert(at + 1, wire(SOURCES[rng.choice(toward)[0]], 'turn', rng.uniform(FIRST_WEIGHT, 2 * FIRST_WEIGHT)))
     for organ in SENSE_ORGANS:
-        feels = [SOURCES.index(sense) for sense in FEELS[organ]]
-        if (organ in had or organ not in _organs(genes) or len(genes) >= MAX_GENES
-                or any(_is_wire(g) and _ends(g)[0] in feels for g in genes[1:])):
+        if organ not in has or len(genes) >= MAX_GENES:
             continue
-        target = rng.choice([*_MOVES, len(ACTIONS)] if _organs(genes) & MOVERS else [len(ACTIONS)])
-        ends = SOURCES[rng.choice(feels)], TARGETS[target]
-        if organ == 'eye' and _organs(genes) & MOVERS and rng.random() < EYE_STEERS:
-            ends = rng.choice(FIRST_STEERING), 'turn'
-        if organ == 'ear':
-            ends = rng.choice(FIRST_HEARING) if _organs(genes) & MOVERS else FIRST_HEARING[-1]
-        if organ == 'whisker' and _organs(genes) & MOVERS:
-            ends = rng.choice(FIRST_FEELING)
-        new = wire(*ends, rng.uniform(-FIRST_WEIGHT, FIRST_WEIGHT))
+        if has & MOVERS:
+            if _heeds(genes, organ):
+                continue
+            ends = rng.choice(_first_uses(genes, organ))
+        elif organ in had or any(_is_wire(g) and SOURCES[_ends(g)[0]] in FEELS[organ] for g in genes[1:]):
+            continue
+        else:       # it can't act on what it feels, but its young might
+            ends = FIRST_HEARING[-1] if organ == 'ear' else (rng.choice(FEELS[organ]), 'mood')
+        new = wire(*ends, rng.choice((-1, 1)) * rng.uniform(FAINT, FIRST_WEIGHT))
         at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == organ)
         genes.insert(at + 1, new)       # next to the organ, so the two tend to be copied together
+
+
+def _has_two_sided_nose(genes):
+    return on_both_sides([p for p in grow(join(genes)) if p.kind == 'antenna'])
+
+
+def _first_uses(genes, organ):
+    """The wires that a sense organ may start with, as (sense, target)."""
+    if organ == 'antenna':
+        return FIRST_SCENTING if _has_two_sided_nose(genes) else FIRST_SNIFFING
+    return {'eye': FIRST_STEERING, 'ear': FIRST_HEARING, 'whisker': FIRST_FEELING}[organ]
+
+
+def _heeds(genes, organ):
+    """Whether wires from its genes lead from what the organ feels to how it moves, be it by way of neurons.
+
+    Wires too faint to matter don't count, nor does the innate one from smell to mood, which other wires often drown out.
+    """
+    reached = {SOURCES.index(sense) for sense in FEELS[organ]}
+    if organ == 'antenna' and not _has_two_sided_nose(genes):
+        reached.discard(SOURCES.index('smell side'))        # one antenna never feels this
+    slots = _slots(genes)
+    wires = [_ends(g) for g in genes[1:] if _is_wire(g) and abs(g[_LENGTH] - 0.5) * 2 * MAX_WEIGHT >= FAINT * 0.999]
+    onward = True
+    while onward:
+        ends = {target for source, target in wires if source in reached}
+        if ends & {*_MOVES, len(ACTIONS)}:      # mood moves it too
+            return True
+        onward = {len(SENSES) + t - len(ACTIONS) for t in ends if t - len(ACTIONS) in slots} - reached
+        reached |= onward
+    return False
 
 
 def _usable(genes):

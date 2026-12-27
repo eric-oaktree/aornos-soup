@@ -105,19 +105,23 @@ If there are still no plants after about 10,000 ticks, you can wait, or press **
 
 ### Reading the names
 
-Names are mock Latin that describes the creature. *Microtherium flagellostomatus* is a tiny (*Micro-*) grazer that breathes
-well in air (*-therium*), with a flagellum and a mouth (*flagello-stom-*). The end of the first word is its way of life:
+Names are mock Latin that describes the body. *Microtherium flagellostomatus* is a tiny (*Micro-*) animal with a mouth
+(*-therium*), and has a flagellum as well (*flagello-stom-*). The end of the first word is what it could live by:
 
-| Ending | Way of life |
+| Ending | Body |
 |---|---|
-| *-bacter* | Soaks up broth |
-| *-phycus*, *-phyton* | Plant without roots, plant with roots |
-| *-monas* | Lives mainly on light, but eats too |
-| *-ichthys*, *-therium* | Grazer that breathes best in water, or well in air |
-| *-pristis*, *-raptor* | Hunter that breathes best in water, or well in air |
-| *-saprus* | Scavenger |
+| *-bacter* | No leaves or mouth. Most live on broth |
+| *-phycus*, *-phyton* | Leaves without roots, leaves with roots |
+| *-monas* | Leaves and a mouth |
+| *-ichthys* | A mouth and fins, but no limbs |
+| *-therium* | Any other animal with a mouth |
 
-A species here is simply every creature with the same name. Colors and markings vary within one.
+What it really eats is not in its name, as the same animals change diet with what there is. Click one to see.
+
+A species here is a group with the same kinds of parts whose members can interbreed. When some have less than a 10% chance of
+young with the first of their kind, they become a species of their own, with a color as a third word: *Microphyton ethmatus
+viridis*. Neighboring species can often still interbreed, as losing a fin gives another name at once. Colors and markings vary
+within a species, and each color has a variety name, such as *viridis* for green.
 
 ## How it works
 
@@ -144,6 +148,8 @@ A species here is simply every creature with the same name. Colors and markings 
   both. Plants without roots die when they dry out, so the way inland is through the tides.
 - **Senses start small.** The least eye is a mere spot that costs next to nothing and sees about 25 units. A big one sees six
   times as far, for a price. Nothing looks at a plant that has been eaten to a stump.
+- **Grazers eat the leaves first.** A stripped plant has only its buds to catch light with, but needs little to live on while its leaves grow back.
+  Its stem is poor food and its wood is none, so grazers move on. Specks are so soft that they are eaten whole.
 - **Poison blooms** drift over land and sea, so there is no place that is always safe. Eyes see them coming, noses find them
   foul, and an antidote gland makes them harmless. Plants don't mind them.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
@@ -152,8 +158,9 @@ A species here is simply every creature with the same name. Colors and markings 
   see only a third as far in the dark.
 
 There is one nudge. While nothing lives on light, each birth has a small chance of bringing the first leaf. Mutation can find
-it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops. New sense organs also come with one weak
-wire. For half of first eyes it steers, toward what they see or away; whether that is any use is up to evolution.
+it unaided, but may take 40,000 ticks. Once anything has leaves, the help stops. Every eye, ear, antenna and
+whisker of a creature that can move also has at least one weak wire to how it moves, and gets a new one if the last is lost.
+Whether it goes toward what it feels or away is left to chance, and whether that is any use is up to evolution.
 
 ### Hiding, bluffing and listening in
 
