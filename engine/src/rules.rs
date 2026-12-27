@@ -12,7 +12,11 @@ pub struct Rules {
     pub mating: Mating,
     pub creatures: Creatures,
     pub museum: Museum,
+    pub terrain: Terrain,
+    pub world: World,
+    pub chronicle: Chronicle,
     pub starters: Starters,
+    pub usual: crate::settings::Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -359,12 +363,257 @@ pub struct Museum {
     pub min_age: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct Terrain {
+    /// Of a medium world
+    pub width: f64,
+    /// Of a medium world
+    pub height: f64,
+    pub tile: f64,
+    /// Share of the world under water
+    pub water_share: f64,
+    /// Share of the land that is rocky
+    pub rock_share: f64,
+    /// Ticks between weather updates
+    pub weather_every: f64,
+    /// Share of soil moisture kept per update
+    pub drying: f64,
+    /// Chance of a new storm per update, in a medium world
+    pub storm_chance: f64,
+    /// Share of the way back to its natural fertility a place goes per update
+    pub renewal: f64,
+    /// Share of its fertility a water tile trades with its neighbors per update
+    pub mixing: f64,
+    /// Moisture a storm adds per update
+    pub storm_wets: f64,
+    /// How far around a vent the broth wells up
+    pub vent_reach: f64,
+    /// Energy it adds to each tile there per update
+    pub vent_yield: f64,
+    /// The most energy a tile can hold as broth
+    pub most_broth: f64,
+    /// Share of it kept per update
+    pub broth_lasts: f64,
+    /// How far above and below the usual waterline counts as shore, where the tides don't reach further
+    pub shore: f64,
+    /// How far one drifts per tick, at most. Slow enough to leave behind, if you know which way to go
+    pub bloom_speed: f64,
+    /// Ticks it takes to come up, and to fade
+    pub bloom_fades: f64,
+    /// How far the main current carries things per tick. A speck can swim a little faster
+    pub current: f64,
+    /// How strongly it keeps to one bed. At 0 it would fill the sea
+    pub channel: f64,
+    /// Share of the open sea where it runs at full strength
+    pub stream: f64,
+    /// Most rounds of working it out
+    pub settling: f64,
+    /// Share of the main current's pace below which water is calm enough for a vent
+    pub calm: f64,
+    /// Share of the open sea that eddies reach
+    pub eddies: f64,
+    /// Ticks from one high tide to the next, about three in a lifetime
+    pub tide_every: f64,
+    /// Ticks from one midnight to the next
+    pub day_every: f64,
+    /// Ticks from one spring to the next, about two lifetimes of the first creatures
+    pub year_every: f64,
+    /// Least and most radius of a poison bloom.
+    pub bloom_sizes: [f64; 2],
+    /// Least and most ticks from when a bloom appears until it is gone.
+    pub bloom_lasts: [f64; 2],
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct World {
+    /// Size of a grid square; also the patch plants compete for light in
+    pub cell: f64,
+    /// Energy reaching each grid square per tick
+    pub light: f64,
+    /// How well a newborn's leaves compete for light with those already there
+    pub seedling: f64,
+    /// Age at which they compete as equals
+    pub established: f64,
+    /// Leaf area that catches half the light in a square
+    pub leaf_half: f64,
+    /// Share of light lost at full depth
+    pub deep_shade: f64,
+    /// Water lost per tick per unit of leaf area
+    pub thirst: f64,
+    /// Water gained per tick per unit of root area in wet soil
+    pub drink: f64,
+    /// Share of full health lost per tick with no breath at all
+    pub choke: f64,
+    /// Age when parent and child stop recognizing each other
+    pub young_until: f64,
+    /// How far apart they can sense each other
+    pub care_range: f64,
+    /// How far in front the ground is felt out
+    pub look_ahead: f64,
+    /// How many times as much the children of the most hard-pressed parents mutate. Some bacteria do this when starving: copying with care pays when life is good, and trying something new when it isn't
+    pub stress_mutates: f64,
+    /// How hard a parent's life has to have been since its last child, for its young to be sure of some change to their nerves
+    pub stressed: f64,
+    /// Weak wires that each of the first cells has, all different
+    pub first_wires: f64,
+    /// Ticks between checks on how life is going
+    pub strain_every: f64,
+    /// Ticks for a hard time to mostly tell, and to mostly get over one. It has to last, as nothing breeds until it has the energy, and by then the worst is over
+    pub strain_takes: f64,
+    /// Ticks for a hard time to mostly tell, and to mostly get over one. It has to last, as nothing breeds until it has the energy, and by then the worst is over
+    pub strain_lasts: f64,
+    /// Compared with the breeder; too high and good DNA decays faster than it spreads
+    pub mutation_rate: f64,
+    /// Share of its natural lifespan before a creature can breed
+    pub mature: f64,
+    /// How many times more light the tallest plants can claim, on top of their own share
+    pub tall: f64,
+    /// Water an animal loses per tick on land per unit of skin, less on damp ground
+    pub skin_thirst: f64,
+    /// Share of that saved on the wettest ground
+    pub damp_saves: f64,
+    /// Water in food, per unit of energy
+    pub food_water: f64,
+    /// Share of full health lost per tick with no water left
+    pub parch: f64,
+    /// In a medium world. Keeps the simulation responsive
+    pub max_population: f64,
+    /// Share of full health regained per tick
+    pub heal_rate: f64,
+    /// No healing with less energy than this multiple of the build cost
+    pub heal_reserve: f64,
+    /// With less energy than this multiple of its build cost, and falling, it goes dormant if it can,
+    pub dormant_at: f64,
+    /// Or with less than this share of its water,
+    pub parched: f64,
+    /// Or when it is this far from breathing at all
+    pub stifled: f64,
+    /// And this much energy wakes it early
+    pub wake_at: f64,
+    /// Ticks it stays dormant before looking about again
+    pub spell: f64,
+    /// Ticks it looks about for
+    pub watch: f64,
+    /// Ticks between attempts
+    pub breed_wait: f64,
+    /// How near two creatures have to be to breed together
+    pub mate_range: f64,
+    /// Energy each must have left afterwards, in multiples of its build cost
+    pub mate_reserve: f64,
+    /// Most of those near enough that one looks into
+    pub suitors: f64,
+    /// What a child costs a parent on its own, compared with what two would split
+    pub lone_cost: f64,
+    /// Extra energy to throw seeds the typical distance, as a share of the child's price
+    pub seed_cost: f64,
+    /// Degrees a full tumble turns, on average, per tick
+    pub tumble: f64,
+    /// Ticks between decisions of a creature with only innate nerves. The rest think every tick, but how life is going, and where a tumble leaves them, change at this pace for all, and all move every tick. Any difference here makes a first wire a handicap, however useful, and then nothing evolves nerves
+    pub twitch_every: f64,
+    /// Share of its pain that lasts from one such time to the next
+    pub ache: f64,
+    /// How quickly a creature's sense of its income, now and lately, is updated
+    pub recent: f64,
+    /// How quickly a creature's sense of its income, now and lately, is updated
+    pub usual: f64,
+    /// Ticks between feeds for a mouth with no nerves to work it
+    pub sip_every: f64,
+    /// Ticks between turns of anything rooted in the ground, which live through them all at once. It goes nowhere, so it has little to miss, and it saves a lot of work. The two above have to be multiples of this
+    pub rooted_every: f64,
+    /// Depth at which roots can no longer touch the bottom
+    pub root_reach: f64,
+    /// Root area that gets half of what the silt there offers
+    pub root_half: f64,
+    /// Fertility a tile gains per unit of energy that rots there
+    pub feeds_soil: f64,
+    /// Fertility a tile loses per unit of energy grown there. Less than comes back, since most of what a plant catches is burned to stay alive
+    pub uses_soil: f64,
+    /// Share of the usual energy that a rooted plant gets from its meals. Like a sundew,
+    pub trap_energy: f64,
+    /// And leaves with a mouth among them waste this much of the light that it costs them, even alone
+    pub trap_waste: f64,
+    /// It eats mostly for what its soil lacks: this share of a meal is fertilizer to it
+    pub trap_feeds: f64,
+    /// Fertilizer that it takes to grow one unit of energy
+    pub fed_used: f64,
+    /// How much of it, in multiples of its full build cost, makes up for half of what the soil lacks
+    pub fed_half: f64,
+    /// Share of the broth around it a creature soaks up per tick, for a body of mass 1
+    pub soak: f64,
+    /// Share of what plants grow in water that leaks out as broth
+    pub leak: f64,
+    /// Share of what rots or is wasted in water that turns to broth
+    pub crumbs: f64,
+    /// Share of a dead body that rots away per tick with nothing to eat it
+    pub rot: f64,
+    /// Ticks between piling up remains that lie on the same tile
+    pub heap_every: f64,
+    /// Light that remains block, as leaf area per unit of mass
+    pub smother: f64,
+    /// With less than this share of it left above ground, a plant is too low to see. Otherwise the nearest one keeps drawing the eye of whatever just ate it
+    pub stump: f64,
+    /// Creatures this close count as touching
+    pub reach: f64,
+    /// How close striped creatures must be to each other to confuse whoever is watching
+    pub dazzle_range: f64,
+    /// How many others it takes for the full effect
+    pub dazzle_crowd: f64,
+    /// Degrees they are misjudged by then, typically
+    pub dazzle_error: f64,
+    /// Degrees per tick
+    pub max_turn: f64,
+    /// Amount of scent that smells half as strong as possible
+    pub smell_half: f64,
+    /// How strongly each unit of energy dissolved in the water smells, to what lives on it
+    pub broth_smells: f64,
+    /// Share of full health an animal loses per tick in the thick of a poison bloom. Healing takes most of that back near the edge. Plants don't mind it
+    pub bloom_harm: f64,
+    /// Ticks between checks for whether one has. It has to be a multiple of ROOTED_EVERY
+    pub sicken_every: f64,
+    /// How foul one smells from up close, as an amount of scent
+    pub bloom_stinks: f64,
+    /// Ticks between population samples
+    pub sample_every: f64,
+    pub max_samples: f64,
+    /// Ticks between checks for a way of life that has died out
+    pub wander_every: f64,
+    /// How many arrive to restart it
+    pub wanderers: f64,
+    /// Chance per birth of the first leaf, while nothing in an origins world lives on light. That is in a medium world: small ones have fewer births, so each has a better chance. Plain mutation gets there too, but can take 40,000 ticks. Once the light is taken there are no more such gifts, so eaters are left to be eaters
+    pub find_light: f64,
+    /// How far eyes see at midnight, compared with noon
+    pub night_sight: f64,
+    /// How much brighter origins land is than its water, which dims light even near the top. Plants there still have to find water
+    pub land_light: f64,
+    /// Its light, compared with LIGHT. Specks need so little that in full light they fill the world, crowding costs nothing and eating gains nothing
+    pub origins_light: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct Chronicle {
+    /// Ticks between looks at the world
+    pub every: f64,
+    /// When there are more, every other one is dropped
+    pub max_samples: f64,
+    /// Record holders kept for each feat
+    pub champions: f64,
+    /// Most fossils drawn on a page or listed in a report
+    pub shown: f64,
+    /// How many make a population rather than a few oddities
+    pub group: f64,
+}
+
 /// DNA to begin a world with, as flat lists.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
 pub struct Starters {
     /// The simplest thing that can live, and the ancestor of everything: a speck with a filter, a gill and a flagellum.
     pub soaker: Vec<f64>,
+    /// The same, with a metabolism that is ordinary in every way, but free to change.
+    pub first_cells: Vec<f64>,
     /// The same speck with a leaf for its filter.
     pub germ: Vec<f64>,
     /// All it takes to turn one into the other.

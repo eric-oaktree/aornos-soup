@@ -1,9 +1,13 @@
 //! Everything must come out the same on every machine, to the last bit.
+#![cfg(not(feature = "system-maths"))]
 use engine::chance::{Chance, Dice};
 use engine::creature::{Design, Form};
 use engine::genome::{split, Dna};
+use engine::look::{fingerprint, look};
 use engine::nerves::{inherit, SENSES, SLOTS};
 use engine::rules::Rules;
+use engine::settings::{Settings, Start};
+use engine::world::World;
 
 #[test]
 fn every_machine_agrees() {
@@ -30,5 +34,18 @@ fn every_machine_agrees() {
         }
     }
     // This changes with the rules or the dice, and then the new one goes here. It must not differ between machines.
-    assert_eq!(format!("{hash:016x}"), "6cdc04593296e19a");
+    assert_eq!(format!("{hash:016x}"), "eb5a65ca20806ebf");
+}
+
+#[test]
+fn every_machine_agrees_on_worlds() {
+    let prints = [Start::Origins, Start::Classic].map(|start| {
+        let rules = Rules::usual();
+        let settings = Settings { seed: 7, start, ..rules.usual.clone() };
+        let mut w = World::new(settings, false, rules);
+        (0..400).for_each(|_| w.step());
+        let all: Vec<f64> = look(&w).into_iter().flat_map(|seen| seen.1).collect();
+        fingerprint(&all)
+    });
+    assert_eq!(prints, [3830946329, 2067554277]);
 }

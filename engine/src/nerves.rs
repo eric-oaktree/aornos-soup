@@ -529,3 +529,15 @@ impl Nerves {
         }
     }
 }
+
+/// How hard limbs work with only the innate wiring, in this mood.
+pub fn innate_go(mood: f64, rules: &Rules) -> f64 {
+    (rules.nerves.innate_go - rules.nerves.rest * mood).clamp(0.0, 1.0)
+}
+
+/// (go, tumble) as `think` would have them with only the innate wiring, and nothing smelled.
+pub fn reflex(gaining: f64, pain: f64, choking: f64, rules: &Rules) -> (f64, f64) {
+    let r = &rules.nerves;
+    let mood = tanh(r.from_gain * gaining - r.from_harm * (pain + choking));
+    (innate_go(mood, rules), (r.restless - mood).clamp(0.0, 1.0))
+}

@@ -16,15 +16,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import body
+import chronicle
 import creatures
 import genome
 import mating
 import metabolism
 import museum
 import nerves
+import settings
+import terrain
+import world
 from creatures import Creature
 
-MODULES = genome, body, metabolism, nerves, mating, creatures, museum
+MODULES = genome, body, metabolism, nerves, mating, creatures, museum, terrain, world, chronicle
 # Tables of numbers, each in the order of the Rust list that goes with it: (type, numbers, what they are).
 TABLES = {
     genome: {'STRUCTURAL_RATES': ('[f64; 4]', list(genome.STRUCTURAL_RATES.values()),
@@ -37,10 +41,15 @@ TABLES = {
         'SECRETIONS': ('[f64; 6]', list(body.SECRETIONS.values()), 'What each of `SECRETIONS` costs, compared with poison.'),
         'MARKINGS': ('[f64; 6]', [limit for limit, _ in body.MARKINGS], 'A root trunk has the first of `MARKINGS` whose limit is above its value.'),
     },
+    terrain: {
+        'BLOOM_SIZES': ('[f64; 2]', terrain.BLOOM_SIZES, 'Least and most radius of a poison bloom.'),
+        'BLOOM_LASTS': ('[f64; 2]', terrain.BLOOM_LASTS, 'Least and most ticks from when a bloom appears until it is gone.'),
+    },
 }
 
 STARTERS = {
     'SOAKER': 'The simplest thing that can live, and the ancestor of everything: a speck with a filter, a gill and a flagellum.',
+    'FIRST_CELLS': 'The same, with a metabolism that is ordinary in every way, but free to change.',
     'GERM': 'The same speck with a leaf for its filter.', 'FIRST_LEAF': 'All it takes to turn one into the other.',
     'PLANT': 'A plain land plant.', 'WATER_PLANT': 'It needs no roots.', 'ANCESTOR': 'A plain grazer on legs.',
     'FISH': 'The same animal for water.', 'HUNTER': 'It has long legs, far-seeing eyes, narrow jaws and spikes.',
@@ -82,7 +91,7 @@ def write_rules():
         'use serde::{Deserialize, Serialize};', '',
         '/// The rules. They can be changed for one world, so they are passed around instead of being built in.',
         '#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]', '#[serde(deny_unknown_fields)]', 'pub struct Rules {']
-    code += [f'    pub {m.__name__}: {m.__name__.title()},' for m in MODULES] + ['    pub starters: Starters,', '}']
+    code += [f'    pub {m.__name__}: {m.__name__.title()},' for m in MODULES] + ['    pub starters: Starters,', '    pub usual: crate::settings::Settings,', '}']
     for m in MODULES:
         plain = numbers(m)
         tables = TABLES.get(m, {})
@@ -93,7 +102,8 @@ def write_rules():
             code += [f'    /// {about[:1].upper()}{about[1:]}'] if about else []
             code.append(f'    pub {name.lower()}: {kind},')
         code.append('}')
-    values['starters'] = {name: getattr(creatures, name) for name in STARTERS}
+    values['starters'] = {name: world.ORIGINS[0][0] if name == 'FIRST_CELLS' else getattr(creatures, name) for name in STARTERS}
+    values['usual'] = settings.Settings(seed=0).as_dict()
     code += ['', '/// DNA to begin a world with, as flat lists.', '#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]',
              '#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]', 'pub struct Starters {']
     code += [line for name, about in STARTERS.items() for line in (f'    /// {about}', f'    pub {name.lower()}: Vec<f64>,')] + ['}']

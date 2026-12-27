@@ -40,10 +40,11 @@ impl Check {
             v => v.as_f64().unwrap_or(f64::NAN),
         };
         let gap = (mine - theirs).abs() / theirs.abs().max(1.0);
-        if gap < 1e-11 {
+        let near = if cfg!(feature = "system-maths") { gap == 0.0 } else { gap < 1e-11 };
+        if near {
             self.widest = self.widest.max(gap);
         }
-        self.is(gap < 1e-11, || format!("{}: {mine}, in Python {theirs}", what()));
+        self.is(near, || format!("{}: {mine}, in Python {theirs}", what()));
     }
     fn all(&mut self, mine: &[f64], python: &Value, what: impl Fn() -> String) {
         let theirs = python.as_array().unwrap();

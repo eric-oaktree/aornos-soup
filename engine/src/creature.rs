@@ -109,9 +109,9 @@ impl Form {
         let upkeep = basic
             * if design.marking.is_some() { 1.0 + r.pigment } else { 1.0 }
             * pow(design.years, r.repair * (1.0 - spared))
-            * v.traits.metabolic_pace
-            * (1.0 + m.store_upkeep * (v.traits.energy_store / m.store - 1.0))
-            * (1.0 + m.dormant_upkeep * v.traits.dormancy);
+            * (v.traits.metabolic_pace
+                * (1.0 + m.store_upkeep * (v.traits.energy_store / m.store - 1.0))
+                * (1.0 + m.dormant_upkeep * v.traits.dormancy));
         Form {
             size,
             scale,

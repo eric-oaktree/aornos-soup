@@ -1,14 +1,21 @@
-//! The engine of 0.2.0. So far it has everything that DNA decides: bodies, what they can do, nerves, children and names.
+//! The engine of 0.2.0. So far it does what 0.1 does, one creature at a time, to the last bit. What it runs on many threads comes next.
 pub mod body;
 pub mod chance;
 pub mod creature;
 pub mod genome;
+pub mod living;
+pub mod look;
 pub mod maths;
 pub mod mating;
+pub mod mersenne;
 pub mod metabolism;
 pub mod names;
 pub mod nerves;
 pub mod rules;
+pub mod saves;
+pub mod settings;
+pub mod terrain;
+pub mod world;
 
 impl rules::Rules {
     /// The rules as they are in Python.

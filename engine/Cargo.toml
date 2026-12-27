@@ -4,10 +4,14 @@ version = "0.2.0-dev"
 edition = "2021"
 publish = false
 
+[features]
+# Sines and powers from the system, as Python has them, to compare whole worlds with it to the last bit. Only for tests.
+system-maths = []
+
 [dependencies]
 libm = "0.2"            # sines and the like in plain Rust, so that every machine gets the same answer
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [profile.release]
 lto = "fat"

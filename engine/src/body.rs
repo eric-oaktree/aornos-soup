@@ -3,7 +3,7 @@
 //! The first gene is always the root trunk, which points forward along x. Each later one attaches to a trunk or limb made by
 //! an earlier gene, and grows on every copy of it.
 use crate::genome::{is_metabolism, is_nerve, Gene, ANGLE, ATTACH, HUE, KIND, LENGTH, MIRROR, POSITION, REPEAT, WIDTH};
-use crate::maths::{cos, pow, sin, TAU};
+use crate::maths::{cos, degrees, pow, sin, TAU};
 use crate::metabolism::Traits;
 use crate::rules::Rules;
 use serde::Serialize;
@@ -203,7 +203,7 @@ impl Eye {
     }
     fn new(p: &Part, rules: &Rules) -> Self {
         let (range, half) = Eye::shape(p, rules);
-        let (facing, half) = (p.angle.to_degrees().round_ties_even() as i32, half.round_ties_even() as i32);
+        let (facing, half) = (degrees(p.angle).round_ties_even() as i32, half.round_ties_even() as i32);
         let reach = std::array::from_fn(|color| range * (0.3 + 0.7 * color_match(p.hue, (color as f64 + 0.5) / COLORS as f64)));
         Eye { from: (facing - half).rem_euclid(360), wide: 2 * half, reach }
     }
@@ -238,9 +238,13 @@ impl Sight {
     pub fn reach(&self, color: usize, degree: i32) -> f64 {
         self.eyes.iter().filter(|e| e.sees(degree)).fold(0.0, |far, e| far.max(e.reach[color]))
     }
+    /// Whether any eye is turned this way.
+    pub fn sees(&self, degree: i32) -> bool {
+        self.eyes.iter().any(|e| e.sees(degree))
+    }
     /// How many degrees any eye sees.
     fn angle(&self) -> usize {
-        (0..360).filter(|d| self.eyes.iter().any(|e| e.sees(*d))).count()
+        (0..360).filter(|d| self.sees(*d)).count()
     }
 }
 
