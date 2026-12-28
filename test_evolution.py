@@ -16,14 +16,18 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from body import KINDS, MAX_PARTS, SECRETIONS, Part, body_plan, color_match, eye_reach, grow, kind_of, marking_of, sight_table, stats
+from body import FLESH_FOOD, GAPE, KINDS, LEAF_FOOD, MAX_PARTS, SECRETIONS, SIDES, SMALL_BITES, TORN, Part, body_plan, color_match, eye_reach, grow, kind_of, marking_of, sight_table, stats
 from nerves import ACTIONS, FEELS, FIRST_HEARING, INNATE, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, inherit, neuron, wire
 from creatures import ANCESTOR, BITE_STRENGTH, FILTER, FIRST_LEAF, FISH, GERM, HUNTER, PLANT, SOAKER, WATER_PLANT, Creature, Remains, with_instinct
 import chronicle
+import health
+from creatures import WAYS
 import creatures as creatures_module
+import genome
 import mating
 import museum
 import nerves
+import partmap
 import saves
 import viewer
 import world as world_module
@@ -32,7 +36,7 @@ from drawing import DRAW_ORDER, looks, svg
 from genome import FIELDS, GENE_SIZE, MAX_GENES, gene, mutability, mutate, random_dna, split
 from metabolism import TRAITS, metabolic_traits, metabolism
 from settings import RANGES, SIZES, Settings, form
-from terrain import BROTH_LASTS, CURRENT, DAY_EVERY, TILE, YEAR_EVERY, Terrain
+from terrain import BROTH_LASTS, CURRENT, DAY_EVERY, MOST_BROTH, TILE, YEAR_EVERY, Terrain
 from viewer import Handler, Simulation, breed_page, decode, encode
 from world import World
 
@@ -80,12 +84,12 @@ class EvolutionTest(unittest.TestCase):
         self.assertGreater(rewired, 10)     # new wiring must still turn up
         self.assertGreater(tuned, 90)
 
-    EYE = gene(kind=0.7, attach=0.1, length=0.5, width=0.5, mirror=0, repeat=0.1)
+    EYE = gene(part='eye', attach=0.1, length=0.5, width=0.5, mirror=0, repeat=0.1)
 
     def test_every_sense_always_has_a_weak_wire_to_how_its_owner_moves(self):
-        nose = dict(kind=0.79, attach=0.1, position=0.9, repeat=0.1)
+        nose = dict(part='antenna', attach=0.1, position=0.9, repeat=0.1)
         for organ, uses in ((self.EYE, nerves.FIRST_STEERING), (SensesWarTest.EAR, FIRST_HEARING),
-                            (gene(kind=0.29, attach=0.1, mirror=0, repeat=0.1), nerves.FIRST_FEELING),
+                            (gene(part='whisker', attach=0.1, mirror=0, repeat=0.1), nerves.FIRST_FEELING),
                             (gene(**nose, angle=0.5, mirror=0), nerves.FIRST_SNIFFING),
                             (gene(**nose, angle=0.6, mirror=0.9), nerves.FIRST_SCENTING)):
             has, ways = SOAKER + organ, set()
@@ -102,7 +106,7 @@ class EvolutionTest(unittest.TestCase):
             self.assertEqual(ways, {(*ends, way) for ends in uses for way in (True, False)})
 
     def test_one_antenna_is_not_wired_by_a_sense_that_takes_two(self):
-        lone = SOAKER + gene(kind=0.79, attach=0.1, position=0.9, angle=0.5, mirror=0, repeat=0.1) + wire('smell side', 'turn', 2)
+        lone = SOAKER + gene(part='antenna', attach=0.1, position=0.9, angle=0.5, mirror=0, repeat=0.1) + wire('smell side', 'turn', 2)
         with mock.patch('nerves.mutate', lambda dna, rng, rate: dna):
             self.assertEqual(len(NervousSystem(inherit(lone, random.Random(1), 0)).grown), 2)
 
@@ -159,22 +163,21 @@ class EvolutionTest(unittest.TestCase):
         self.assertEqual(told, [True, False])
 
     def test_the_wiring_picture_fades_what_it_lacks_the_parts_for(self):
-        whisker = gene(kind=0.29, attach=0.1, mirror=0, repeat=0.1)
+        whisker = gene(part='whisker', attach=0.1, mirror=0, repeat=0.1)
         def faded(dna):
             return set(re.findall(r'opacity=".4">([^<]+)<', viewer.wiring(dna)))
         self.assertEqual(faded(SOAKER + wire('current', 'go', 1)), {'current', 'smell change', 'bite', 'bite family'})
         self.assertEqual(faded(SOAKER + whisker + wire('current', 'go', 1)), {'smell change', 'bite', 'bite family'})
 
-    def test_the_panel_says_when_a_filter_is_idle(self):
+    def test_the_panel_says_when_jaws_crowd_a_filter(self):
         simulation = viewer.Simulation()
-        jaws = gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1)
-        for dna, idle in ((SOAKER, False), (SOAKER + jaws, True)):
+        jaws = gene(part='mouth', attach=0.1, mirror=0, repeat=0.1)
+        for dna, crowded in ((SOAKER, False), (SOAKER + jaws, True)):
             c = simulation.world.add(dna)
-            self.assertEqual(not c.vitals['soak'], idle)
-            self.assertEqual('Its filter' in simulation.inspect(c.id)['html'], idle)
+            self.assertEqual('Its filter' in simulation.inspect(c.id)['html'], crowded)
 
     def test_the_wiring_says_when_a_mouth_works_by_itself(self):
-        jaws, note = SOAKER + gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1), 'No wire works its mouth'
+        jaws, note = SOAKER + gene(part='mouth', attach=0.1, mirror=0, repeat=0.1), 'No wire works its mouth'
         self.assertIn(note, viewer.wiring(jaws, True))
         self.assertNotIn(note, viewer.wiring(jaws))
         self.assertNotIn(note, viewer.wiring(SOAKER, True))
@@ -182,11 +185,11 @@ class EvolutionTest(unittest.TestCase):
 
     def test_the_first_cells_all_behave_differently(self):
         world = World(seed=3)
-        self.assertTrue(all(len(c.nerves.grown) == world_module.FIRST_WIRES for c in world.creatures))
+        self.assertTrue(all(len(c.nerves.grown) == len(split(creatures_module.FIRST_BRAIN)) + world_module.FIRST_WIRES for c in world.creatures))
         self.assertGreater(len({tuple(c.nerves.grown) for c in world.creatures}), 0.95 * len(world.creatures))
 
     def test_first_jaws_beside_an_eye_often_steer_toward_food(self):
-        eye, jaws = gene(kind=0.73, attach=0.1, mirror=0, repeat=0.1), gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1)
+        eye, jaws = gene(part='eye', attach=0.1, mirror=0, repeat=0.1), gene(part='mouth', attach=0.1, mirror=0, repeat=0.1)
         seen = SOAKER + eye + wire('danger side', 'turn', -1)
         def steers(child, parent):
             with mock.patch('nerves.mutate', lambda dna, rng, rate: child):
@@ -232,7 +235,7 @@ class EvolutionTest(unittest.TestCase):
 
     def test_dna_does_not_bloat_with_nothing_selecting(self):
         lengths = []
-        for seed in range(12):
+        for seed in range(40):      # they vary a lot
             rng, dna = random.Random(seed), GERM
             for _ in range(500):
                 dna = inherit(dna, rng, 0.3)
@@ -241,22 +244,22 @@ class EvolutionTest(unittest.TestCase):
 
     def test_part_grows_on_every_copy_of_its_host(self):
         trunk = gene(repeat=0)
-        legs = gene(kind=0.25, attach=0, angle=0.75, mirror=0.9, repeat=0.7)   # 3 pairs
-        spikes = gene(kind=0.4, attach=0, position=0.9, mirror=0, repeat=0)
+        legs = gene(part='limb', attach=0, angle=0.75, mirror=0.9, repeat=0.7)   # 3 pairs
+        spikes = gene(part='spike', attach=0, position=0.9, mirror=0, repeat=0)
         plan = body_plan(grow(trunk + legs + spikes))
         self.assertEqual((plan[:3], sum(plan)), ((1, 6, 6), 13))
 
     def test_mirrored_body_is_symmetric(self):
         trunk = gene(repeat=0)
-        legs = gene(kind=0.25, attach=0, angle=0.7, mirror=0.9)
-        feet = gene(kind=0.25, attach=0, angle=0.6, mirror=0)
+        legs = gene(part='limb', attach=0, angle=0.7, mirror=0.9)
+        feet = gene(part='limb', attach=0, angle=0.6, mirror=0)
         ends = [p.tip for p in grow(trunk + legs + feet) if p.kind == 'limb']
         points = {(round(x, 6), round(y, 6)) for x, y in ends}
         self.assertEqual(points, {(x, -y) for x, y in points})
 
     def test_lopsided_limbs_are_slower(self):
         def speed(mirror, repeat):
-            return stats(grow(gene(repeat=0) + gene(kind=0.25, angle=0.75, mirror=mirror, repeat=repeat)))['speed']
+            return stats(grow(gene(repeat=0) + gene(part='limb', angle=0.75, mirror=mirror, repeat=repeat)))['speed']
         self.assertGreater(speed(0.9, 0), speed(0, 0.5))  # one pair against two on one side
 
     def test_address_round_trip(self):
@@ -303,7 +306,7 @@ class WorldTest(unittest.TestCase):
         self.assertFalse(Creature(HUNTER).looks_like(Creature(disguised)))
 
     def test_spikes_hurt_the_biter(self):
-        spike = gene(kind=0.4, attach=0, length=0.9)
+        spike = gene(part='spike', attach=0, length=0.9)
         animal = Creature(ANCESTOR)
         animal.bite(Creature(PLANT))
         self.assertEqual(animal.health, animal.vitals['health'])
@@ -373,6 +376,7 @@ class WorldTest(unittest.TestCase):
         simulation = Simulation()
         world = simulation.world
         world.creatures.clear()
+        world.museum.types.clear()
         parent = world.add(list(SOAKER))
         dna = list(parent.dna)
         dna[FIELDS.index('hue')] = (dna[FIELDS.index('hue')] + 0.3) % 1
@@ -415,7 +419,7 @@ class MindTest(unittest.TestCase):
     def watch(self, marking, distance, moving, others=0):
         """The senses of a watcher with a stranger straight ahead, over many looks."""
         world = World(seed=1, founders=(), plain=True, origins=False)
-        watcher = world.add(gene(repeat=0, hue=0.8) + gene(kind=0.7, attach=0, angle=0.5, length=0.9, width=0.3, mirror=0, hue=0.2))
+        watcher = world.add(gene(repeat=0, hue=0.8) + gene(part='eye', attach=0, angle=0.5, length=0.9, width=0.3, mirror=0, hue=0.2))
         crowd = [world.add(gene(repeat=0, hue=0.2, angle=marking)) for _ in range(1 + others)]
         watcher.x, watcher.y, watcher.facing = 300, 300, 0
         for i, c in enumerate(crowd):
@@ -486,8 +490,8 @@ class MindTest(unittest.TestCase):
 
     def test_antenna_smells_plants_behind_it(self):
         world = World(seed=1, founders=(), plain=True, origins=False)
-        sniffer = world.add(gene(repeat=0) + gene(kind=0.8, attach=0, hue=0.3, mirror=0)
-                            + gene(kind=0.25, attach=0) + wire('smell', 'go', 1))
+        sniffer = world.add(gene(repeat=0) + gene(part='antenna', attach=0, hue=0.3, mirror=0)
+                            + gene(part='limb', attach=0) + wire('smell', 'go', 1))
         plant = world.add(PLANT)
         sniffer.x, sniffer.y, sniffer.facing = 300, 300, 0
         plant.x, plant.y = 260, 300
@@ -509,12 +513,13 @@ class FairNervesTest(unittest.TestCase):
                     world.step()
                     total += sum(c.pace for c in world.creatures)
             moved.append(total)
-        self.assertAlmostEqual(moved[1] / moved[0], 1, delta=0.08)
+        # Over 48 worlds the wired swam 7% more, in 0.1.3 as well, and six worlds are a few percent off that.
+        self.assertAlmostEqual(moved[1] / moved[0], 1, delta=0.12)
 
     def test_creatures_without_wires_move_every_tick(self):
         world = World(seed=1, founders=[(SOAKER, 100, False)])
         world.terrain.stir = lambda *_: None
-        world.terrain.wells, world.terrain.broth = [], [0.0] * len(world.terrain.broth)      # the well-fed stay where they are
+        world.terrain.vents, world.terrain.wells, world.terrain.broth = [], [], [0.0] * len(world.terrain.broth)      # the well-fed stay where they are
         moved = Counter()
         for _ in range(40):
             before = {c: (c.x, c.y) for c in world.creatures}
@@ -538,8 +543,8 @@ class FairNervesTest(unittest.TestCase):
 
 
 class BloomTest(unittest.TestCase):
-    EYE = gene(kind=0.7, attach=0, angle=0.5, length=0.5, width=0.5, mirror=0, repeat=0)
-    NOSE = gene(kind=0.8, attach=0, mirror=0, length=0.9)
+    EYE = gene(part='eye', attach=0, angle=0.5, length=0.5, width=0.5, mirror=0, repeat=0)
+    NOSE = gene(part='antenna', attach=0, mirror=0, length=0.9)
 
     def world(self, *parts, x=300):
         world = World(seed=1, founders=(), plain=True, origins=False)
@@ -597,15 +602,15 @@ class BloomTest(unittest.TestCase):
 
 class SensesWarTest(unittest.TestCase):
     """Smell, taste and hearing: what each adaptation gains, and what it costs."""
-    MOUTH = gene(kind=0.56, attach=0, mirror=0, hue=0.0)
-    FUSSY = gene(kind=0.56, attach=0, mirror=0, hue=0.5)
-    LEAF_NOSE, FLESH_NOSE = (gene(kind=0.8, attach=0, hue=hue, mirror=0, length=0.9) for hue in (0.3, 0.8))
-    EAR = gene(kind=0.765, attach=0, mirror=0, length=0.9)
+    MOUTH = gene(part='mouth', attach=0, mirror=0, hue=0.0)
+    FUSSY = gene(part='mouth', attach=0, mirror=0, hue=0.5)
+    LEAF_NOSE, FLESH_NOSE = (gene(part='antenna', attach=0, hue=hue, mirror=0, length=0.9) for hue in (0.3, 0.8))
+    EAR = gene(part='ear', attach=0, mirror=0, length=0.9)
 
     @staticmethod
     def gland(what):
         hue = list(SECRETIONS).index(what) / len(SECRETIONS)
-        return gene(kind=0.99, attach=0, mirror=0, repeat=0, hue=hue)
+        return gene(part='gland', attach=0, mirror=0, repeat=0, hue=hue)
 
     @staticmethod
     def body(*extra, hue=0.1):
@@ -753,7 +758,7 @@ class CareTest(unittest.TestCase):
     def family(self, extra):
         """A parent touching its hungry child, on plain ground, holding still."""
         world = World(seed=1, founders=(), plain=True, origins=False)
-        body = gene(repeat=0) + gene(kind=0.25, attach=0, mirror=0.9) + gene(kind=0.56, attach=0)
+        body = gene(repeat=0) + gene(part='limb', attach=0, mirror=0.9) + gene(part='mouth', attach=0)
         parent, child = world.add(body + wire('always', 'bite', -1) + extra), world.add(body + wire('always', 'bite', -1))
         for c in (parent, child):
             c.x, c.y = 300, 300
@@ -812,7 +817,7 @@ class CareTest(unittest.TestCase):
     def test_parent_defends_its_young(self):
         for extra, defends in ((wire('young hurt', 'defend', 1), True), ([], False)):
             world, parent, child = self.family(extra)
-            hunter = world.add(gene(hue=0.95) + gene(kind=0.56, attach=0))
+            hunter = world.add(gene(hue=0.95) + gene(part='mouth', attach=0))
             hunter.x, hunter.y = 300, 300
             hunter.bite(child)
             world.step()
@@ -944,8 +949,8 @@ class PairingTest(unittest.TestCase):
             grow(mating.mix(random_dna(rng, 9), random_dna(rng, 5), rng))
 
     def test_new_parts_from_two_lines_can_come_together(self):
-        rng, eye, fin = random.Random(1), ANCESTOR[18:27], FISH[9:18]
-        found = [{p.kind for p in grow(mating.mix(SOAKER + eye, SOAKER[:9] + fin + SOAKER[9:], rng))} for _ in range(100)]
+        rng, eye, fin = random.Random(1), ANCESTOR[2 * GENE_SIZE:3 * GENE_SIZE], FISH[GENE_SIZE:2 * GENE_SIZE]
+        found = [{p.kind for p in grow(mating.mix(SOAKER + eye, SOAKER[:GENE_SIZE] + fin + SOAKER[GENE_SIZE:], rng))} for _ in range(100)]
         self.assertTrue(any({'eye', 'fin'} <= kinds for kinds in found))
         self.assertTrue(any(not {'eye', 'fin'} & kinds for kinds in found))
 
@@ -980,6 +985,7 @@ class SeasonTest(unittest.TestCase):
         near, light = SENSES.index('still near'), SENSES.index('daylight')
         for daylight, sight, seen in ((1.0, 1.0, True), (0.0, world_module.NIGHT_SIGHT, False)):
             world.daylight, world.sight = daylight, sight
+            watcher.minding = [(None, 0), (None, 0)]        # or it would remember the plant for a while
             grid = {(int(plant.x // 50), 6): [plant]}
             senses = world._sense(watcher, grid, 0)[0]
             self.assertEqual((senses[near] > 0, senses[light]), (seen, daylight))
@@ -992,33 +998,37 @@ class SeasonTest(unittest.TestCase):
 class GutTest(unittest.TestCase):
     @staticmethod
     def eater(length, width):
-        return Creature(SOAKER + gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1, length=length, width=width)).vitals
+        return Creature(SOAKER + gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1, length=length, width=width)).vitals
 
     def test_a_gut_for_everything_is_middling_at_both(self):
         grazer, hunter, both = self.eater(0.1, 0.9), self.eater(0.9, 0.1), self.eater(0.5, 0.5)
         for v in (grazer, hunter, both):
-            self.assertTrue(0.1 <= v['digest_leaf'] <= 0.7 and 0.1 <= v['digest_flesh'] <= 0.9)
+            self.assertTrue(0 <= v['digest_leaf'] <= LEAF_FOOD and TORN <= v['digest_flesh'] <= FLESH_FOOD)
         self.assertGreater(grazer['digest_leaf'], 1.5 * both['digest_leaf'])
-        self.assertGreater(hunter['digest_flesh'], 1.5 * both['digest_flesh'])
+        self.assertGreater(hunter['digest_flesh'], 1.2 * both['digest_flesh'])     # flesh needs less preparing than leaves
+        self.assertGreater(both['digest_flesh'], 1.5 * both['digest_leaf'])         # so a kill pays before a line is built for it
 
-    def test_broth_takes_a_filter_and_no_jaws(self):
+    def test_broth_takes_a_filter_and_jaws_crowd_it_out(self):
         def soak(*genes):
             return Creature(SOAKER[:GENE_SIZE] + [v for g in genes for v in g]).vitals['soak']
-        jaws = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1, length=0.2, width=0.2)
-        larger = gene(kind=0.515, attach=0.1, mirror=0.2, repeat=0.1, length=0.6, width=0.6)
+        jaws = gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1, length=0.2, width=0.2)
+        larger = gene(part='filter', attach=0.1, mirror=0.2, repeat=0.1, length=0.6, width=0.6)
         self.assertEqual(soak(), 0)
         self.assertGreater(soak(FILTER), 0.9)
         self.assertGreater(soak(larger), soak(FILTER))
-        self.assertEqual(soak(jaws), 0)
-        self.assertEqual(soak(FILTER, jaws), 0)
+        self.assertLess(soak(jaws), soak(FILTER) / 10)
+        self.assertLess(soak(FILTER, jaws), soak(FILTER) / 3)
+        spot = partmap.outermost(*partmap.middle('mouth'))
+        first = [spot[0], *jaws[1:-1], spot[1]]
+        self.assertGreater(soak(FILTER, first), soak(FILTER) * 0.85)     # or a first mouth would starve its owner
         # A small mutation is all it takes to turn one into the other.
-        self.assertEqual([kind_of(k) for k in (0.515, 0.54)], ['filter', 'mouth'])
+        self.assertEqual([kind_of(gene(k)) for k in ('filter', 'mouth')], ['filter', 'mouth'])
 
     def test_only_small_bodies_can_live_on_broth(self):
         def soak(size):
             # with a filter to match its size
             return Creature(gene(length=size, width=size, repeat=0.1) + gene(
-                kind=0.515, attach=0.1, mirror=0.2, repeat=0.1, length=size, width=size)).vitals
+                part='filter', attach=0.1, mirror=0.2, repeat=0.1, length=size, width=size)).vitals
         speck, middling, big = soak(0.1), soak(0.3), soak(0.7)
         self.assertLess(speck['mass'], 2)
         self.assertGreater(middling['soak'], 0.7 * speck['soak'])               # a slope, not a wall, for the first steps up
@@ -1026,7 +1036,7 @@ class GutTest(unittest.TestCase):
 
 
 class FirstEyeTest(unittest.TestCase):
-    EYE = gene(kind=0.73, attach=0.4, position=0.85, angle=0.5, length=0.5, width=0.5, mirror=0.2, repeat=0.1)
+    EYE = gene(part='eye', attach=0.4, position=0.85, angle=0.5, length=0.5, width=0.5, mirror=0.2, repeat=0.1)
 
     def first_wires(self, dna):
         """What the first eye of 2,000 children is wired to, for a parent of this DNA that has none."""
@@ -1048,7 +1058,7 @@ class FirstEyeTest(unittest.TestCase):
 
 class LeafFocusTest(unittest.TestCase):
     """Plants without mouths win light from those with, but there is no more of it in all."""
-    MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
+    MOUTH = gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1)
 
     def earned(self, *plants):
         world = World(seed=1, founders=(), plain=True)
@@ -1071,7 +1081,7 @@ class LeafFocusTest(unittest.TestCase):
         self.assertTrue(0.75 * bare < alone < 0.98 * bare)      # not the third or more that it loses in company
 
     def test_bigger_mouths_cost_more_and_none_cost_nothing(self):
-        big = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1, length=0.9, width=0.9)
+        big = gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1, length=0.9, width=0.9)
         none, small, large = (Creature(WATER_PLANT + extra).vitals['leaf_focus'] for extra in ([], self.MOUTH, big))
         self.assertEqual((none, Creature(HUNTER).vitals['leaf_focus']), (1, 1))
         self.assertGreater(none, small)
@@ -1190,8 +1200,8 @@ class SpeckTest(unittest.TestCase):
 
 class WaitingMouthTest(unittest.TestCase):
     """What lives by waiting for food to touch it can hold only small prey, and a rooted plant eats for fertilizer."""
-    MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
-    ROOT = gene(kind=0.9, attach=0.1, mirror=0, repeat=0.1)
+    MOUTH = gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1)
+    ROOT = gene(part='root', attach=0.1, mirror=0, repeat=0.1)
 
     def test_a_waiting_mouth_holds_small_prey_but_not_its_equals(self):
         eater, equal = Creature(SOAKER + self.MOUTH), Creature(SOAKER + self.MOUTH)
@@ -1258,7 +1268,7 @@ class WaitingMouthTest(unittest.TestCase):
         def reached(dna):
             return sum(any(t == bite for _, t, _ in NervousSystem(inherit(dna, rng, 1)).grown) for _ in range(3000))
         self.assertGreater(reached(SOAKER + self.MOUTH), 15)
-        self.assertLess(reached(SOAKER[:9] + self.MOUTH), 15)
+        self.assertLess(reached(SOAKER[:GENE_SIZE] + self.MOUTH), 15)
 
 
 class SizeTest(unittest.TestCase):
@@ -1353,8 +1363,10 @@ class SaveTest(unittest.TestCase):
             self.assertEqual(vars(world).keys(), vars(again).keys())
             for a, b in zip(world.creatures, again.creatures):
                 self.assertEqual(vars(a).keys(), vars(b).keys())
-                for name in vars(a).keys() - {'nerves', 'line', 'parents', 'young', 'bitten_by'}:   # those hold other objects
+                for name in vars(a).keys() - {'nerves', 'line', 'parents', 'young', 'bitten_by', 'minding', 'bored'}:   # those hold other objects
                     self.assertEqual(getattr(a, name), getattr(b, name), name)
+                self.assertEqual(*([(m.x, m.y, until) for m, until in c.bored if m.alive] for c in (a, b)))
+                self.assertEqual(*([(m.x, m.y, seen) if m and m.alive else None for m, seen in c.minding] for c in (a, b)))
                 self.assertEqual([p.id for p in a.parents], [p.id for p in b.parents])
             for w in (world, again):
                 for _ in range(150):
@@ -1423,7 +1435,7 @@ class SaveTest(unittest.TestCase):
 
 
 class OriginsTest(unittest.TestCase):
-    MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
+    MOUTH = gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1)
 
     def touching(self, dna, origins=True):
         """A creature touching a speck on dry ground, in a world of just the two."""
@@ -1487,10 +1499,10 @@ class OriginsTest(unittest.TestCase):
     def test_leaves_and_a_filter_share_a_body_but_neither_does_its_best(self):
         def soak(leaf):
             return Creature(SOAKER + leaf).vitals['soak']
-        small = gene(kind=0.94, attach=0.1, length=0.05, width=0.05, repeat=0.1)
+        small = gene(part='leaf', attach=0.1, length=0.05, width=0.05, repeat=0.1)
         self.assertTrue(0.25 < soak(small) / soak([]) < 0.6)
         self.assertTrue(0.15 < soak(FIRST_LEAF) / soak([]) < 0.4)
-        self.assertEqual(Creature(GERM).vitals['soak'], 0)       # it still takes a filter
+        self.assertLess(Creature(GERM).vitals['soak'], 0.05)       # it still takes a filter
 
     def test_broth_feeds_small_bare_bodies_best(self):
         def worth(dna):
@@ -1513,7 +1525,9 @@ class OriginsTest(unittest.TestCase):
         cell.x, cell.y = plant.x, plant.y
         before = ground.broth[tile]
         world._soak(cell)
-        self.assertAlmostEqual(before - ground.broth[tile], cell.eaten['broth'])
+        taken = cell.eaten['broth'] / world_module.SOAK_KEPT
+        spilled = (1 - world_module.SOAK_KEPT) * world_module.CRUMBS     # what it can't use partly goes back
+        self.assertAlmostEqual(before - ground.broth[tile], taken * (1 - spilled))
         self.assertGreater(cell.eaten['broth'], 0)
         world._waste(cell, 0.1)
         self.assertGreater(ground.broth[tile], before)
@@ -1530,7 +1544,7 @@ class OriginsTest(unittest.TestCase):
         eater, _ = self.touching(GERM + self.MOUTH + wire('always', 'bite', -1))
         self.assertEqual(eater.eaten['plants'], 0)
 
-    FINS = gene(kind=0.31, attach=0.1, position=0.4, angle=0.7, length=0.1, width=0.3, mirror=0.8, repeat=0.1)
+    FINS = gene(part='fin', attach=0.1, position=0.4, angle=0.7, length=0.1, width=0.3, mirror=0.8, repeat=0.1)
 
     def test_everything_is_born_with_the_mood_habit(self):
         nerves = NervousSystem(GERM)
@@ -1593,14 +1607,14 @@ class OriginsTest(unittest.TestCase):
             for c in swimmers:
                 c.x, c.y = world.rng.uniform(400, 1000), world.rng.uniform(200, 800)
             total = 0.0
-            for tick in range(1500):
+            for tick in range(3000):
                 for c in swimmers:
                     # Food falls thickest at the middle.
                     c.eaten['light'] += math.exp(-math.hypot(c.x - 700, c.y - 500) / 100)
                     world._act(c, {})
-                    if tick >= 1000:
+                    if tick >= 2000:
                         total += math.hypot(c.x - 700, c.y - 500)
-            return total / 40 / 500
+            return total / 40 / 1000
         fast = GERM + self.FINS * 3
         deaf = fast + wire('gaining', 'mood', -3)
         self.assertLess(closeness(fast, 1), closeness(deaf, 1) * 0.75)
@@ -1656,7 +1670,7 @@ class OriginsTest(unittest.TestCase):
         start, to, share = max(ground.streams, key=lambda stream: stream[2])
         ground.broth = [0.0] * len(ground.broth)
         ground.broth[start] = 1.0
-        ground.waters, ground.wells = [], []
+        ground.waters, ground.vents, ground.wells = [], [], []
         ground._simmer()
         self.assertAlmostEqual(ground.broth[to], share)
         self.assertAlmostEqual(sum(ground.broth), BROTH_LASTS)
@@ -1666,7 +1680,7 @@ class OriginsTest(unittest.TestCase):
         ground = world.terrain
         start, to, _ = max(ground.streams, key=lambda stream: stream[2])
         def caught(streams):
-            ground.streams, ground.wells = streams, []
+            ground.streams, ground.vents, ground.wells = streams, [], []
             ground.broth = [1.0 if d else 0.0 for d in ground.depth]
             parked = Creature(SOAKER)
             parked.x, parked.y = (to % ground.columns + 0.5) * TILE, (to // ground.columns + 0.5) * TILE
@@ -1701,7 +1715,7 @@ class OriginsTest(unittest.TestCase):
             self.assertEqual(other.health == before, spared)
 
     def test_whiskers_feel_which_way_the_water_comes(self):
-        whisker = gene(kind=0.29, attach=0.1, mirror=0, length=0.5, repeat=0.1)
+        whisker = gene(part='whisker', attach=0.1, mirror=0, length=0.5, repeat=0.1)
         world = World(seed=3, founders=())
         ground = world.terrain
         i = max((i for i, flows in enumerate(ground.currents) if flows),
@@ -1722,7 +1736,7 @@ class OriginsTest(unittest.TestCase):
         ground = world.terrain
         i = next(i for i, depth in enumerate(ground.depth) if depth > 0.9)
         for mirror, tells in ((0.8, True), (0.2, False)):
-            nose = gene(kind=0.79, attach=0.1, angle=0.6 if tells else 0.5, mirror=mirror, length=0.4, repeat=0.1)
+            nose = gene(part='antenna', attach=0.1, angle=0.6 if tells else 0.5, mirror=mirror, length=0.4, repeat=0.1)
             c = world.add(SOAKER + nose)
             c.x, c.y, c.facing = (i % ground.columns + 0.5) * TILE, (i // ground.columns + 0.5) * TILE, 0.0
             reach = c.vitals['smell_range'] / 2
@@ -1742,7 +1756,7 @@ class OriginsTest(unittest.TestCase):
 
     def test_even_a_small_root_anchors_in_the_shallows_but_not_in_deep_water(self):
         world = World(seed=3, founders=())
-        rooted = world.add(GERM + gene(kind=0.9, attach=0.1, length=0, width=0, mirror=0))
+        rooted = world.add(GERM + gene(part='root', attach=0.1, length=0, width=0, mirror=0))
         for depth, held in ((0.3, True), (0.8, False)):
             world.terrain.depth = [depth] * len(world.terrain.depth)
             rooted.x, rooted.y = 500, 500
@@ -1765,7 +1779,7 @@ class OriginsTest(unittest.TestCase):
 
     def test_origins_starts_from_specks_alone_and_nobody_wanders_in(self):
         world = World(seed=5)
-        self.assertEqual({tuple(c.dna[:-world_module.FIRST_WIRES * GENE_SIZE]) for c in world.creatures}, {tuple(SOAKER + metabolism())})
+        self.assertEqual({tuple(c.dna[:-world_module.FIRST_WIRES * GENE_SIZE]) for c in world.creatures}, {tuple(SOAKER + creatures_module.FIRST_BRAIN + metabolism())})
         self.assertEqual(world.counts()['soaker'], 150)
         world.creatures.clear()
         for _ in range(401):
@@ -1818,13 +1832,13 @@ class RemainsTest(unittest.TestCase):
         self.assertAlmostEqual(left[1], 0.25)
         self.assertAlmostEqual(world.remains[0].energy, whole.energy, delta=0.2)
 
-    def test_remains_last_for_lifetimes_but_not_forever(self):
+    def test_remains_rot_away_within_a_couple_of_lifetimes(self):
         world = World(seed=1, founders=(), plain=True)
         self.dead(world)
         for _ in range(1500):
             world.step()
-        self.assertGreater(world.remains[0].left, 0.8)
-        for _ in range(9000):
+        self.assertAlmostEqual(world.remains[0].left, 0.5, delta=0.05)     # a kill keeps for long enough to finish it
+        for _ in range(1600):
             world.step()
         self.assertEqual(world.remains, [])
 
@@ -1861,7 +1875,7 @@ class RemainsTest(unittest.TestCase):
         world = World(seed=1, founders=(), plain=True)
         self.dead(world, ANCESTOR)
         world.step()
-        eater = world.add(GERM[:9] + gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1))
+        eater = world.add(GERM[:GENE_SIZE] + gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1))
         eater.x, eater.y, eater.next_breeding = 300, 300, 10**6
         for _ in range(150):
             world.step()
@@ -1880,12 +1894,12 @@ class RemainsTest(unittest.TestCase):
 
 class HuntTest(unittest.TestCase):
     """What gets a line from grazing to hunting, and lets one kill feed a hunter for a while."""
-    SPIKE = gene(kind=0.45, attach=0.1, length=0.5, repeat=0.1)
+    SPIKE = gene(part='spike', attach=0.1, length=0.5, repeat=0.1)
 
     @staticmethod
     def eater(length, width, *extras):
         """A swimmer of an ordinary size, with jaws of this shape."""
-        return Creature(FISH[:4 * GENE_SIZE] + gene(kind=0.56, attach=0.4, position=0.95, length=length, width=width, mirror=0.2, repeat=0.2)
+        return Creature(FISH[:4 * GENE_SIZE] + gene(part='mouth', attach=0.4, position=0.95, length=length, width=width, mirror=0.2, repeat=0.2)
                         + [v for e in extras for v in e])
 
     def setUp(self):
@@ -1909,7 +1923,7 @@ class HuntTest(unittest.TestCase):
         self.assertTrue(self.grazer.looks_like(self.eater(0, 0.68)))
 
     def test_narrow_jaws_hold_prey_back_for_a_moment(self):
-        for biter, least, most in ((self.hunter, 0.2, 0.5), (self.grazer, 0.95, 1)):
+        for biter, least, most in ((self.hunter, 0.1, 0.4), (self.grazer, 0.95, 1)):
             prey = self.eater(0, 0.7)
             self.assertEqual(prey.freedom, 1)
             biter.bite(prey)
@@ -1939,7 +1953,7 @@ class HuntTest(unittest.TestCase):
         self.assertEqual(plant.bleeding, 0)
 
     def test_a_poison_gland_behind_narrow_jaws_is_venom(self):
-        poison = gene(kind=0.98, attach=0.1, hue=0.5)
+        poison = gene(part='gland', attach=0.1, hue=0.5)
         prey, immune = self.eater(0, 0.7), self.eater(0, 0.7, poison)
         venomous = self.eater(0.7, 0, poison)
         self.assertGreater(venomous.vitals['poison'], 0)
@@ -1950,6 +1964,57 @@ class HuntTest(unittest.TestCase):
         harmless = self.eater(0, 0.7)
         self.hunter.bite(harmless)
         self.assertEqual(harmless.venom, 0)
+
+    def test_all_the_energy_in_a_body_goes_to_whatever_eats_it(self):
+        for alive in (True, False):
+            for bites in (1, 7, 60):
+                prey = self.eater(0, 0.7)
+                prey.energy = 2 * prey.build_cost
+                whole, body = prey.build_cost + prey.energy, prey if alive else Remains(prey)
+                share, taken = 1 / bites / self.hunter.bite_damage(body) * body.vitals['health'], 0
+                for _ in range(bites):
+                    taken += self.hunter.bite(body, share)
+                self.assertAlmostEqual(taken, whole, delta=whole * 0.001)
+        rotting = Remains(self.eater(0, 0.7))
+        whole = rotting.build_cost + rotting.energy
+        self.assertAlmostEqual(sum(rotting.rot(1 / 50) for _ in range(60)), whole, delta=whole * 0.001)
+
+    def test_threads_can_finish_the_last_crumb_of_a_body(self):
+        for health, energy in ((5e-324, 1.0), (5e-324, 0.0), (1e-17, 1.0), (1e-17, 0.0)):
+            fungus, body = self.world.add(SOAKER + gene(part='threads', attach=0.1, length=0.5, width=0.5)), Remains(self.eater(0, 0.7))
+            body.health, body.energy = health, energy
+            fungus.x = fungus.y = body.x = body.y = 500
+            grid = {(int(500 // world_module.CELL),) * 2: [body]}
+            for _ in range(60):
+                self.world._decompose(fungus, grid)
+            self.assertFalse(body.alive, (health, energy))
+            self.assertAlmostEqual(body.energy, 0)
+
+    def test_hunters_get_little_from_leaves_and_broth(self):
+        self.assertLess(self.hunter.vitals['digest_leaf'], 0.05)
+        self.assertLess(self.between.vitals['digest_leaf'], 0.75 * self.grazer.vitals['digest_leaf'])
+        broad, narrow = (Creature(SOAKER + gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1, length=length, width=width)).vitals
+                         for length, width in ((0.1, 0.4), (0.4, 0.1)))
+        self.assertLess(narrow['soak'], 0.7 * broad['soak'])
+
+    def test_a_hunter_would_rather_finish_its_own_kill(self):
+        mine, found = Remains(self.eater(0, 0.7)), Remains(self.eater(0, 0.7))
+        mine.hunters = [self.hunter.id]
+        self.assertGreater(self.hunter.relish(mine), self.hunter.cuts(self.eater(0, 0.7)))
+        self.assertEqual(self.hunter.relish(found), 1)
+
+    def test_a_hunter_lunges_at_live_prey_but_not_at_plants(self):
+        self.world.terrain.depth = [1.0] * len(self.world.terrain.depth)
+        gone = []
+        for food in (self.eater(0, 0.7), Remains(self.eater(0, 0.7))):
+            hunter = self.eater(0.7, 0)
+            hunter.x, hunter.y, hunter.facing = 500, 500, 0
+            food.x, food.y = 500 - hunter.radius - food.radius, 500
+            hunter.vitals['hold'] = 0.0
+            self.world._close_in(hunter, food)
+            gone.append(math.hypot(hunter.x - 500, hunter.y - 500))
+        self.assertGreater(gone[0], 1.5 * gone[1])
+        self.assertGreater(gone[1], 0)
 
     def test_a_full_hunter_lets_live_prey_be_but_not_the_dead(self):
         prey, dead, plant = self.eater(0, 0.7), Remains(self.eater(0, 0.7)), Creature(PLANT)
@@ -2006,9 +2071,522 @@ class HuntTest(unittest.TestCase):
         older.step()
 
 
+class MapTest(unittest.TestCase):
+    """Where genes are on the map of parts sets what they make, and how far it is developed."""
+    @staticmethod
+    def spots(count, seed=1):
+        rng = random.Random(seed)
+        return [(rng.uniform(partmap.LEFT, 1), rng.random()) for _ in range(count)]
+
+    def test_every_kind_has_a_region_with_its_middle_inside(self):
+        self.assertEqual(set(partmap.REGIONS), set(KINDS))
+        for kind in KINDS:
+            self.assertEqual(partmap.part_at(*partmap.middle(kind)), kind)
+            self.assertEqual(partmap.development(*partmap.middle(kind)), 1)
+            self.assertGreater(partmap.DEEPEST[kind], 0.04)
+
+    def test_chance_makes_each_kind_about_as_often_as_when_they_were_in_a_line(self):
+        found = Counter(partmap.part_at(*spot) for spot in self.spots(40_000))
+        new = {'tentacle': 0.04, 'threads': 0.035, 'fruit': 0.035, 'holdfast': 0.03, 'spike': 0.08, 'limb': 0.085}   # and those that made way
+        for kind, share in new.items():
+            self.assertAlmostEqual(found[kind] / 40_000, share, delta=0.006, msg=kind)
+        below = partmap.LEFT
+        for limit, kind in genome.OLD_LINE:
+            limit = min(limit, 1)
+            if kind not in new:
+                self.assertAlmostEqual(found[kind] / 40_000, 0.917 * (limit - below) / (1 - partmap.LEFT), delta=0.007, msg=kind)
+            below = limit
+
+    def test_parts_are_small_near_a_border_and_full_size_well_inside(self):
+        for x, y in self.spots(300):
+            kind = partmap.part_at(x, y)
+            across, up = partmap.way((x, y), partmap.middle(kind))
+            sizes = [partmap.development(*partmap.wrap(x + across * t / 10, y + up * t / 10)) for t in range(11)]
+            self.assertEqual(sizes, sorted(sizes))
+            self.assertAlmostEqual(sizes[-1], 1)
+            edge = partmap.outermost(x, y)
+            self.assertEqual(partmap.part_at(*edge), kind)
+            self.assertLess(partmap.development(*edge), 0.25)
+        eye = gene('eye', attach=0.1, mirror=0)
+        spot = partmap.outermost(*genome.place(eye))
+        least = [spot[0], *eye[1:-1], spot[1]]
+        full, tiny = (next(p for p in grow(GERM[:GENE_SIZE] + g) if p.kind == 'eye') for g in (eye, least))
+        self.assertLess(tiny.mass, full.mass * 0.06)
+
+    def test_what_turns_into_another_part_starts_at_its_border(self):
+        spots = self.spots(600, 2)
+        for old, new in zip(spots[::2], spots[1::2]):
+            if partmap.part_at(*old) != partmap.part_at(*new):
+                stop = partmap.enter(old, new)
+                self.assertEqual(partmap.part_at(*stop), partmap.part_at(*new))
+                self.assertLess(partmap.development(*stop), 0.25)
+
+    def test_no_mutation_makes_a_new_kind_of_part_of_any_size(self):
+        rng, seen = random.Random(3), set()
+        for _ in range(6000):
+            child = mutate(FISH, rng, 2)
+            before = {kind_of(g) for g in split(FISH)[1:]}
+            for g in split(child)[1:]:
+                if genome.is_part(g) and kind_of(g) not in before:
+                    seen.add(kind_of(g))
+                    self.assertLess(partmap.development(*genome.place(g)), 0.25)
+        self.assertGreater(len(seen), 12)
+
+    def test_nerves_metabolism_and_parts_never_turn_into_one_another(self):
+        def sort(g):
+            return genome.is_nerve(g), genome.is_metabolism(g)
+        rng, dna = random.Random(4), HUNTER + metabolism()
+        with mock.patch.dict(genome.STRUCTURAL_RATES, dict.fromkeys(genome.STRUCTURAL_RATES, 0)):
+            now = dna
+            for _ in range(1500):
+                now = mutate(now, rng, 2)
+                self.assertEqual([sort(g) for g in split(now)[1:]], [sort(g) for g in split(dna)[1:]])
+
+    def test_the_trunk_is_in_the_middle_with_ways_out_on_every_side(self):
+        x, y = partmap.middle('trunk')
+        self.assertLess(math.hypot(x - 0.55, y - 0.5), 0.08)
+        around = {partmap.part_at(x + math.cos(a / 50 * math.tau) * 0.2, y + math.sin(a / 50 * math.tau) * 0.2) for a in range(50)} - {'trunk'}
+        self.assertGreaterEqual(len(around), 6)
+        def far(*kinds):
+            return sum(math.dist(partmap.middle(kind), (0.55, 0.5)) for kind in kinds) / len(kinds)
+        self.assertLess(far('filter', 'flagellum', 'leaf', 'gill'), far('eye', 'ear', 'antenna', 'claw', 'armor', 'wood', 'spike', 'scales') - 0.1)
+
+    def test_the_map_has_no_edges(self):
+        for x, y in self.spots(200, 5):
+            for over in (-1, 1):
+                again = partmap.wrap(x + over * partmap.WIDE, y + over)
+                self.assertAlmostEqual(math.dist(again, (x, y)), 0)
+        kinds = [(partmap.part_at(partmap.LEFT, i / 200), partmap.part_at(1 - 1e-9, i / 200)) for i in range(200)]
+        kinds += [(partmap.part_at(0.1 + i / 223, 0.0), partmap.part_at(0.1 + i / 223, 1 - 1e-9)) for i in range(200)]
+        self.assertTrue(all(a == b for a, b in kinds))
+        rng, spot = random.Random(6), genome.place(gene('armor'))
+        dna, crossed = SOAKER + gene('armor'), 0
+        with mock.patch.dict(genome.STRUCTURAL_RATES, dict.fromkeys(genome.STRUCTURAL_RATES, 0)):
+            for _ in range(3000):
+                dna = mutate(dna, rng, 2)
+                now = genome.place(split(dna)[-1])
+                self.assertTrue(partmap.LEFT <= now[0] < 1 and 0 <= now[1] < 1)
+                crossed += math.dist(now, spot) > 0.5
+                spot = now
+        self.assertGreater(crossed, 3)
+
+    def test_odd_neighbors_remain(self):
+        size, shared = 200, Counter()     # the length of the border between each two regions
+        at = [[partmap.part_at(partmap.LEFT + (i + 0.5) / size * partmap.WIDE, (j + 0.5) / size) for j in range(size)] for i in range(size)]
+        for i in range(size):
+            for j in range(size):
+                for other in {at[(i + 1) % size][j], at[i][(j + 1) % size]} - {at[i][j]}:
+                    shared[frozenset((at[i][j], other))] += 1 / size
+        for pair in (('whisker', 'fin'), ('leaf', 'gland'), ('mouth', 'eye'), ('mouth', 'antenna'), ('mouth', 'whisker'), ('filter', 'tentacle'),
+                     ('tentacle', 'mouth'), ('filter', 'holdfast'), ('leaf', 'fruit'), ('trunk', 'threads')):
+            self.assertGreater(shared[frozenset(pair)], 0.03, pair)
+
+    def test_older_dna_grows_the_same_body(self):
+        old = [0.5, 0.5, 0.5, 0.5, 0.6, 0.45, 0.5, 0.1, 0.45]
+        for value, kind in ((0.12, 'trunk'), (0.29, 'whisker'), (0.56, 'mouth'), (0.64, 'gill'), (0.73, 'eye'), (0.999, 'gland')):
+            old += [value, 0.1, 0.4, 0.75, 0.4, 0.5, 0.8, 0.2, 0.5]
+            self.assertEqual(kind_of(split(genome.modern(old))[-1]), kind)
+        old += [0.05, 0.3, 0.2, 0.5, 0.9, 0.5, 0.5, 0.5, 0.5]
+        now = genome.modern(old)
+        self.assertEqual(split(now)[-1][:9], old[-9:])
+        self.assertEqual({p.length for p in grow(now) if p.kind == 'eye'}, {1.5 + 0.4 * 7.5})
+        self.assertEqual(decode(''.join(f'{int(v * 1000):03d}' for v in old)), genome.modern([int(v * 1000) / 1000 for v in old]))
+
+    def test_worlds_and_zoos_from_before_the_map_can_still_be_opened(self):
+        def aged(dna):      # what it would have been then
+            line = dict.fromkeys(KINDS, 0.12) | {kind: limit for limit, kind in genome.OLD_LINE}     # a trunk for any that didn't exist yet
+            return [v for i, g in enumerate(split(dna)) for v in ([line[kind_of(g)] - 0.001 if line[kind_of(g)] < 2 else 0.99] if i and genome.is_part(g) else g[:1]) + g[1:9]]
+        world = World(seed=1)
+        for _ in range(300):
+            world.step()
+        world.add(FISH)
+        data = json.loads(json.dumps(saves.freeze(world)))
+        data['format'] = saves.LINE
+        for c in data['creatures']:
+            c['dna'] = aged(c['dna'])
+        for niche in data['niches']:
+            niche[2] = aged(niche[2])
+        for s in data['species']:
+            s[4] = s[4] and aged(s[4])
+        data['types'] = {body: {label: aged(dna) for label, dna in firsts.items()} for body, firsts in data['types'].items()}
+        again = saves.thaw(data)
+        self.assertEqual(Counter(p.kind for p in again.creatures[-1].parts), Counter(p.kind for p in world.creatures[-1].parts))
+        for _ in range(50):
+            again.step()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(zoo, 'FOLDER', Path(folder)):
+            record = {'name': 'a', 'species': 'b', 'origin': 'c', 'kept': 1.0, 'dna': aged(FISH)}
+            (Path(folder) / 'abcdefabcdef.json').write_text(json.dumps(record))
+            self.assertEqual(zoo.read('abcdefabcdef')['dna'], FISH)
+            zoo.rename('abcdefabcdef', 'Bob')
+            self.assertEqual(zoo.read('abcdefabcdef')['dna'], FISH)
+
+
+class TentacleTest(unittest.TestCase):
+    """Tentacles catch what swims into them, with no need of speed, eyes or jaws."""
+    ARMS = gene(part='tentacle', attach=0.1, position=0.9, angle=0.6, length=0.5, width=0.5, mirror=0.8, repeat=0.1)
+
+    def catch(self, prey, dna=None):
+        """(the captor, its prey) after one sting."""
+        captor, other = Creature(dna or SOAKER + self.ARMS, 200, 200), Creature(prey, 200, 200)
+        self.taken = captor.sting(other, 4)
+        return captor, other
+
+    def test_they_hurt_and_hold_soft_prey(self):
+        captor, prey = self.catch(SOAKER)
+        self.assertLess(prey.health, prey.vitals['health'])
+        self.assertLess(prey.freedom, 0.5)
+        self.assertGreater(self.taken, 0)
+
+    def test_leaves_the_dead_and_big_or_armored_animals_are_little_use(self):
+        captor = Creature(SOAKER + self.ARMS)
+        small = captor.snares(Creature(SOAKER))
+        self.assertEqual(captor.snares(Creature(GERM)), 0)
+        self.assertLess(captor.snares(Remains(Creature(SOAKER))), 0.5)
+        self.assertLess(captor.snares(Creature(FISH)), small / 10)
+        plated = Creature(SOAKER + gene(part='armor', attach=0.1, mirror=0.2, repeat=0.1))
+        self.assertLess(captor.snares(plated), small)
+
+    def test_they_cost_broth_speed_and_upkeep(self):
+        plain, armed = Creature(SOAKER), Creature(SOAKER + self.ARMS)
+        self.assertLess(armed.vitals['soak'], plain.vitals['soak'])
+        self.assertGreater(armed.vitals['soak'], 0)
+        self.assertLess(armed.vitals['swim'], plain.vitals['swim'])
+        self.assertGreater(armed.upkeep, plain.upkeep)
+
+    def test_a_first_one_costs_a_filter_feeder_next_to_nothing(self):
+        arm = split(self.ARMS)[0]
+        spot = partmap.outermost(*genome.place(arm))
+        plain, armed = Creature(SOAKER), Creature(SOAKER + [spot[0], *arm[1:-1], spot[1]])
+        self.assertGreater(armed.vitals['soak'], plain.vitals['soak'] * 0.85)
+        self.assertLess(armed.upkeep, plain.upkeep * 1.1)
+        self.assertGreater(armed.vitals['sting'], 0)
+
+    def test_they_feed_their_owner_in_water_only(self):
+        for depth, fed in ((1.0, True), (0.0, False)):
+            world = World(seed=3)
+            world.creatures = [captor, prey] = [Creature(SOAKER + self.ARMS, 200, 200), Creature(SOAKER, 200, 200)]
+            for c in world.creatures:
+                c.line = mock.Mock()
+            world.terrain.depth = [depth] * len(world.terrain.depth)
+            captor.energy *= 0.5
+            world._live(captor, self.cells(world), 1)
+            self.assertEqual(captor.eaten['animals'] > 0, fed)
+            self.assertEqual(prey.health < prey.vitals['health'], fed)
+
+    def test_close_family_is_spared(self):
+        world = World(seed=3)
+        captor, child = Creature(SOAKER + self.ARMS, 200, 200), Creature(SOAKER, 200, 200)
+        child.parentage = [captor.id]
+        world._snare(captor, self.cells(world, captor, child))
+        self.assertEqual(child.health, child.vitals['health'])
+
+    @staticmethod
+    def cells(world, *creatures):
+        import world as module
+        cells = {}
+        for c in creatures or world.creatures:
+            cells.setdefault((int(c.x // module.CELL), int(c.y // module.CELL)), []).append(c)
+        return cells
+
+
+class NewLifewaysTest(unittest.TestCase):
+    """Threads live on the dead, holdfasts keep a place in the current, and fruit pays animals to carry seeds."""
+    THREADS = gene(part='threads', attach=0.1, mirror=0.8, repeat=0.1)
+    HOLDFAST = gene(part='holdfast', attach=0.1, position=0, angle=0, mirror=0.2, repeat=0.1)
+    FRUIT = gene(part='fruit', attach=0.1, mirror=0.8, repeat=0.1)
+
+    @staticmethod
+    def place(world, *creatures, depth=0.0):
+        """Put only these in a world of one depth, and return the grid of them."""
+        world.creatures = [c for c in creatures if isinstance(c, Creature)]
+        world.terrain.depth = [depth] * len(world.terrain.depth)
+        for c in world.creatures:
+            c.line = mock.Mock()
+        return TentacleTest.cells(world, *creatures)
+
+    def test_threads_eat_the_dead_wood_and_all_without_a_mouth(self):
+        for dead in (SOAKER, PLANT + gene(part='wood', attach=0.1)):
+            world = World(seed=3)
+            c, remains = Creature(GERM[:GENE_SIZE] + self.THREADS, 200, 200), Remains(Creature(dead, 200, 200))
+            grid, before = self.place(world, c, remains), remains.left
+            c.energy *= 0.5
+            world._decompose(c, grid)
+            self.assertGreater(c.eaten['remains'], 0)
+            self.assertLess(remains.left, before)
+        living = Creature(SOAKER, 200, 200)
+        world._decompose(c, self.place(world, c, living))
+        self.assertEqual(living.health, living.vitals['health'])
+
+    def test_scavengers_pick_the_dead_clean_and_leave_the_wood(self):
+        eater, tree = Creature(ANCESTOR), Remains(Creature(PLANT + gene(part='wood', attach=0.1)))
+        def wood():
+            return tree.left * tree.vitals['woody']
+        before, whole = wood(), tree.left
+        for _ in range(3000):
+            eater.bite(tree)
+        self.assertAlmostEqual(wood(), before, places=6)
+        self.assertLess(tree.left, whole * 0.9)
+        self.assertEqual(eater.digestion(tree), 0)
+        world, threads = World(seed=3), Creature(GERM[:GENE_SIZE] + self.THREADS, 200, 200)
+        tree.x = tree.y = 200
+        grid = self.place(world, threads, tree)
+        for _ in range(20):
+            world._decompose(threads, grid)
+        self.assertLess(wood(), before)
+
+    def test_picking_out_the_flesh_feeds_as_well_as_before(self):
+        world, eater, tree = World(seed=3), Creature(ANCESTOR, 200, 200), Remains(Creature(PLANT + gene(part='wood', attach=0.1), 200, 200))
+        self.place(world, eater, tree)
+        eater.energy *= 0.5
+        woody, worth = tree.vitals['woody'], eater.digestion(tree)
+        bite = eater.bite_damage(tree) / tree.vitals['health'] * (tree.build_cost + tree.energy)
+        world._eat(eater, tree)
+        self.assertGreater(woody, 0)
+        self.assertAlmostEqual(eater.eaten['remains'], bite * worth, places=6)
+
+    def test_what_threads_take_up_is_all_that_the_dead_lose(self):
+        world = World(seed=3)
+        c, remains = Creature(GERM[:GENE_SIZE] + self.THREADS, 200, 200, energy=1.0), Remains(Creature(FISH, 200, 200))
+        grid, held = self.place(world, c, remains), (remains.build_cost + remains.energy / remains.left) * remains.left
+        world._decompose(c, grid)
+        lost = held - (remains.build_cost * remains.left + remains.energy)
+        self.assertAlmostEqual(c.eaten['remains'], lost * creatures_module.THREADS_KEEP, delta=lost * 0.02)
+
+    def test_a_holdfast_stops_drifting_and_swimming_and_brings_more_broth(self):
+        free, fast = Creature(SOAKER), Creature(SOAKER + self.HOLDFAST)
+        moved, soaked = [], []
+        for c in (free, fast):
+            world = World(seed=3)
+            self.place(world, c, depth=1.0)
+            c.x = c.y = 200
+            with mock.patch.object(world.terrain, 'current', lambda x, y: (CURRENT, 0.0)):
+                world._drift(c)
+                moved.append(c.x - 200)
+                c.x, c.facing = 200, 0
+                world._swim(c, 0, 1.0, 1.0)
+                moved.append(c.x - 200)
+                world.terrain.broth = [1.0] * len(world.terrain.broth)
+                c.energy *= 0.5
+                c.pace = 0.0        # neither swims
+                world._soak(c)
+                soaked.append(c.eaten['broth'] / c.vitals['soak'])
+        self.assertLess(moved[2], moved[0] * 0.5)
+        self.assertLess(moved[3], moved[1] * 0.5)
+        self.assertGreater(soaked[1], soaked[0] * 1.3)
+
+    def test_animals_pick_fruit_without_hurting_the_plant_and_carry_its_seeds(self):
+        world = World(seed=3)
+        plant, eater = Creature(PLANT + self.FRUIT, 200, 200, energy=1000), Creature(ANCESTOR, 200, 200)
+        grid = self.place(world, plant, eater)
+        plant.energy, eater.energy = plant.build_cost * 3, eater.build_cost * 0.5
+        for _ in range(400):
+            world._ripen(plant, 1)
+        self.assertTrue(plant.fruiting)
+        self.assertLess(plant.energy, plant.build_cost * 3)
+        ripe = plant.ripe
+        world._eat(eater, plant)
+        self.assertLess(plant.ripe, ripe)
+        self.assertEqual(plant.health, plant.vitals['health'])
+        self.assertGreater(eater.eaten['fruit'], 0)
+        self.assertEqual(eater.eaten['plants'], 0)
+        self.assertIs(plant.carrier, eater)
+        eater.x, eater.y = 500, 400
+        plant.energy, plant.habit = 1000, 'plant'
+        with mock.patch.object(world, '_conceive', side_effect=lambda parent, mate, x, y, throw: (x, y, throw)):
+            x, y, throw = world._breed(plant, {})
+            self.assertLess(math.dist((x, y), (500, 400)), eater.radius + 1)
+            self.assertEqual(throw, 0)
+            plant.age += world_module.CARRIED_FOR + 1
+            x, y, throw = world._breed(plant, {}) or (200, 200, 1)
+            self.assertGreater(throw, 0)
+        self.assertIsNone(plant.carrier)
+
+    def test_any_jaws_can_eat_fruit_and_it_needs_leaves(self):
+        plant = Creature(PLANT + self.FRUIT)
+        plant.ripe = 100.0
+        self.assertAlmostEqual(Creature(ANCESTOR).digestion(plant), Creature(HUNTER).digestion(plant))
+        leaves = Creature(PLANT)
+        self.assertGreater(Creature(HUNTER).digestion(plant), Creature(ANCESTOR).digestion(leaves))
+        self.assertGreater(Creature(ANCESTOR).digestion(leaves), Creature(HUNTER).digestion(leaves) * 5)
+        self.assertEqual(Creature(SOAKER + self.FRUIT).vitals['fruit'], 0)
+
+    def test_a_first_one_of_each_costs_next_to_nothing(self):
+        for part, dna in ((self.THREADS, SOAKER), (self.HOLDFAST, SOAKER), (self.FRUIT, GERM)):
+            spot = partmap.outermost(*genome.place(part))
+            plain, first = Creature(dna), Creature(dna + [spot[0], *part[1:-1], spot[1]])
+            self.assertLess(first.upkeep, plain.upkeep * 1.1)
+            self.assertLess(first.adult_cost, plain.adult_cost * 1.15)
+
+    def test_threads_send_spores_and_others_keep_their_young_close(self):
+        for dna, far in ((GERM[:GENE_SIZE] + self.THREADS, True), (SOAKER, False)):
+            world, c = World(seed=3), Creature(dna, 200, 200)
+            self.place(world, c)
+            with mock.patch.object(world, '_conceive', side_effect=lambda parent, mate, x, y, throw: (x, y)):
+                spread = max(math.dist(world._breed(c, {}), (200, 200)) for _ in range(40))
+            self.assertEqual(spread > c.radius * 2, far)
+
+    def test_living_on_fruit_makes_a_fruit_eater_and_older_saves_gain_the_column(self):
+        c = Creature(ANCESTOR)
+        c.gain(1000, 'fruit')
+        self.assertEqual(c.role, 'fruiter')
+        world = World(seed=1)
+        for _ in range(40):
+            world.step()
+        data = json.loads(json.dumps(saves.freeze(world)))
+        data['history'] = [[*row[:-2], row[-1]] for row in data['history']]
+        for body in data['creatures']:
+            del body['eaten']['fruit']
+        del data['chronicle']['champions']['most energy from fruit']
+        again = saves.thaw(data)
+        self.assertEqual(again.history, world.history)
+        for _ in range(20):
+            again.step()
+
+    def test_fruit_and_carriers_are_saved(self):
+        world = World(seed=1)
+        for _ in range(40):
+            world.step()
+        plant, eater = world.creatures[:2]
+        plant.ripe, plant.carrier, plant.carried_at = 2.5, eater, 7
+        again = saves.thaw(json.loads(json.dumps(saves.freeze(world))))
+        self.assertEqual((again.creatures[0].ripe, again.creatures[0].carrier, again.creatures[0].carried_at), (2.5, again.creatures[1], 7))
+
+
+class ContactTest(unittest.TestCase):
+    """A part only works on what it touches, wherever on the body it grows."""
+    LONG = gene(length=0.9, width=0.3, repeat=0.1)
+    JAWS = gene(part='mouth', attach=0.1, position=1, angle=0.5, length=0.5, width=0.5, mirror=0.2, repeat=0.1)
+    TAIL_JAWS = gene(part='mouth', attach=0.1, position=0, angle=0, length=0.5, width=0.5, mirror=0.2, repeat=0.1)
+    FINS = gene(part='fin', attach=0.1, position=0.4, angle=0.7, mirror=0.8, repeat=0.2)
+
+    def test_a_mouth_has_to_be_on_its_food(self):
+        front, back = Creature(self.LONG + self.JAWS), Creature(self.LONG + self.TAIL_JAWS)
+        self.assertEqual((front.mouthing(8, 0, 3), front.mouthing(8, 180, 3)), (1, 0))
+        self.assertEqual((back.mouthing(8, 0, 3), back.mouthing(8, 180, 3)), (0, 1))
+        front.facing = 180
+        self.assertEqual((front.mouthing(8, 0, 3), front.mouthing(8, 180, 3)), (0, 1))
+        both = Creature(self.LONG + self.JAWS + self.TAIL_JAWS)
+        self.assertAlmostEqual(both.mouthing(8, 0, 3), 0.5)
+
+    def test_whatever_can_move_turns_its_mouth_to_food_it_bumps_into(self):
+        for dna, turns in ((self.LONG + self.JAWS + self.FINS, True), (self.LONG + self.JAWS, False)):
+            world = World(seed=3)
+            eater, food = Creature(dna, 200, 200), Creature(GERM, 192, 200)
+            cells = NewLifewaysTest.place(world, eater, food, depth=1.0)
+            eater.energy *= 0.5
+            self.assertEqual(world._mouthing(eater, food), 0)
+            for _ in range(6):
+                world._sip(eater, cells)
+            self.assertEqual(eater.eaten['plants'] > 0, turns)
+
+    def test_a_mouth_under_the_body_gets_to_its_food_but_one_in_front_is_quicker(self):
+        # Mouths that evolved when it didn't matter where they were left their owners starving with food at their side.
+        wide = gene(part='limb', attach=0.1, position=0.5, angle=0.75, length=1, width=0.3, mirror=0.8, repeat=0.1)
+        waits = []
+        for position, angle in ((1, 0.5), (0.5, 0)):
+            world = World(seed=3)
+            jaws = gene(part='mouth', attach=0.1, position=position, angle=angle, length=0.3, width=0.5, mirror=0.2, repeat=0.1)
+            eater, food = Creature(self.LONG + jaws + wide, 200, 200), Creature(GERM, 200, 200)
+            NewLifewaysTest.place(world, eater, food, depth=1.0)
+            food.x = 200 + eater.radius + food.radius
+            waits.append(0)
+            while not world._mouthing(eater, food) and waits[-1] < 60:
+                world._close_in(eater, food)
+                waits[-1] += 1
+        self.assertLess(waits[0], waits[1])
+        self.assertLess(waits[1], 60)
+
+    def test_a_tentacle_catches_along_its_length_and_no_further(self):
+        arm = gene(part='tentacle', attach=0.1, position=1, angle=0.5, length=1, width=0.5, mirror=0.2, repeat=0.1)
+        c = Creature(SOAKER[:GENE_SIZE] + arm)
+        tip = max(line[2] for line in c.stings)
+        self.assertGreater(tip, 4)
+        self.assertEqual(c.entangles(c.stings, tip + 3, 0, 3), 1)
+        self.assertEqual(c.entangles(c.stings, tip + 4, 0, 3), 0)
+        self.assertEqual(c.entangles(c.stings, tip + 3, 90, 3), 0)
+
+    def test_parts_reach_less_far_on_the_young(self):
+        young, old = Creature(self.LONG + self.JAWS, newborn=True), Creature(self.LONG + self.JAWS)
+        self.assertLess(young.mouths[0][0], old.mouths[0][0])
+
+
+class SideUseTest(unittest.TestCase):
+    """Most parts help a little with something that another part is made for."""
+    def with_part(self, kind, dna=FISH, **more):
+        return Creature(list(dna) + gene(**dict(dict(part=kind, attach=0.1, angle=0.75, length=0.6, width=0.6, mirror=0.8, repeat=0.1), **more)))
+
+    def test_a_side_use_is_never_a_match_for_the_part_made_for_it(self):
+        for use, shares in SIDES.items():
+            for kind, share in shares.items():
+                self.assertIn(kind, KINDS)
+                self.assertLess(share, 0.5 if use != 'stores' else 1)
+
+    def test_side_uses_show(self):
+        bare = Creature(FISH).vitals
+        for kind, vital in (('threads', 'drinks'), ('holdfast', 'drinks'), ('threads', 'feeds'), ('wood', 'guards'), ('claw', 'scratches'),
+                            ('tentacle', 'pricks'), ('armor', 'sealed'), ('root', 'tank'), ('fruit', 'tank'), ('antenna', 'feels_current'),
+                            ('ear', 'feels_current')):
+            with self.subTest(kind=kind, vital=vital):
+                self.assertGreater(self.with_part(kind).vitals[vital], bare[vital])
+
+    def test_jaws_and_gills_strain_a_little_broth_but_a_filter_far_more(self):
+        body = SOAKER[:GENE_SIZE]
+        jaws, gills, filters = (self.with_part(kind, body, mirror=0.2).vitals['soak'] for kind in ('mouth', 'gill', 'filter'))
+        self.assertGreater(jaws, 0)
+        self.assertGreater(gills, 0)
+        self.assertGreater(filters, 5 * max(jaws, gills))
+
+    def test_threads_drink_from_damp_ground_and_tentacles_pick_at_the_dead(self):
+        plain, threaded = Creature(FISH), self.with_part('threads')
+        world = World(seed=3)
+        tile = next(t for t, d in enumerate(world.terrain.depth) if not d and world.terrain.moisture[t] > 0.5)
+        size = next(s for s in range(1, 200) if world.terrain.tile(s, 0) != world.terrain.tile(0, 0))
+        columns = world.terrain.tile(0, size)
+        left = []
+        for c in (plain, threaded):
+            c.x, c.y = (tile % columns + 0.5) * size, (tile // columns + 0.5) * size
+            self.assertEqual(world.terrain.tile(c.x, c.y), tile)
+            c.water = c.vitals['tank'] / 2
+            world._dry(c)
+            left.append(c.water - c.vitals['tank'] / 2)
+        self.assertGreater(left[1], left[0])
+        body = Creature(FISH)
+        body.energy = 50
+        dead, stinger = Remains(body), self.with_part('tentacle')
+        before = dead.health
+        self.assertGreater(stinger.sting(dead), 0)
+        self.assertLess(dead.health, before)
+
+
+class StemTest(unittest.TestCase):
+    """Leafy bodies are made of stem: cheap to run and poor food, but stiff."""
+    def leafy(self, count, size=1.0):
+        spot, (x, y) = partmap.outermost(*partmap.middle('leaf')), partmap.middle('leaf')
+        leaf = gene(part='leaf', attach=0.1, angle=0.75, mirror=0.8, repeat=0.1)
+        if size < 1:
+            leaf = [spot[0], *leaf[1:-1], spot[1]]
+        return Creature(FISH + leaf * count)
+
+    def test_a_first_tiny_leaf_changes_next_to_nothing(self):
+        bare, first = Creature(FISH), self.leafy(1, 0)
+        self.assertLess(first.vitals['green'], 0.05)
+        self.assertGreater(first.vitals['swim'], bare.vitals['swim'] * 0.93)
+
+    def test_leafier_bodies_are_stiffer_and_greener_step_by_step(self):
+        row = [self.leafy(n).vitals for n in range(5)]
+        self.assertEqual([v['green'] for v in row], sorted(v['green'] for v in row))
+        self.assertEqual([v['swim'] for v in row], sorted((v['swim'] for v in row), reverse=True))
+        self.assertLess(row[4]['swim'], row[0]['swim'] * 0.5)
+
+    def test_green_flesh_is_for_grazers(self):
+        green, fish = self.leafy(4), Creature(FISH)
+        self.assertGreater(Creature(ANCESTOR).digestion(green), Creature(HUNTER).digestion(green))
+        self.assertGreater(Creature(HUNTER).digestion(fish), Creature(ANCESTOR).digestion(fish))
+
+
 class TradeOffTest(unittest.TestCase):
-    MOUTH = gene(kind=0.56, attach=0.1, mirror=0.2, repeat=0.1)
-    LEAF = gene(kind=0.96, attach=0, mirror=0.9, repeat=0.7)
+    MOUTH = gene(part='mouth', attach=0.1, mirror=0.2, repeat=0.1)
+    LEAF = gene(part='leaf', attach=0, mirror=0.9, repeat=0.7)
 
     def test_leaves_slow_a_body_and_spoil_its_digestion(self):
         bare, leafy = Creature(FISH), Creature(FISH + self.LEAF)
@@ -2038,8 +2616,8 @@ class TradeOffTest(unittest.TestCase):
 
 
 class TissueTest(unittest.TestCase):
-    WOOD, SCALES, GLAND, ROOT = (gene(kind=kind, attach=0.1, repeat=0.1, mirror=mirror) for kind, mirror in
-                                 ((0.875, 0), (0.83, 0.8), (0.99, 0), (0.9, 0)))
+    WOOD, SCALES, GLAND, ROOT = (gene(part, attach=0.1, repeat=0.1, mirror=mirror) for part, mirror in
+                                 (('wood', 0), ('scales', 0.8), ('gland', 0), ('root', 0)))
 
     @staticmethod
     def lived(dna, kind):
@@ -2061,19 +2639,19 @@ class TissueTest(unittest.TestCase):
         def animal(size, *extras):
             """A leafless trunk with a mouth."""
             return Creature(gene(length=size, width=size, repeat=0.1)
-                            + gene(kind=0.56, attach=0.1, repeat=0.1) + [v for e in extras for v in e])
+                            + gene(part='mouth', attach=0.1, repeat=0.1) + [v for e in extras for v in e])
         small, big = animal(0.05), animal(0.9)
         self.assertGreater(big.vitals['mass'], 4 * small.vitals['mass'])
         self.assertEqual(big.hold(small), 1)
         self.assertEqual(small.hold(animal(0.05)), 1)
         self.assertLess(small.hold(big), 0.1)
         self.assertAlmostEqual(small.bite_damage(big), small.vitals['bite'] * BITE_STRENGTH * small.hold(big) * small.cuts(big))
-        spike = gene(kind=0.45, attach=0.1, length=0.9, repeat=0.1)
+        spike = gene(part='spike', attach=0.1, length=0.9, repeat=0.1)
         self.assertGreater(animal(0.05, spike).hold(big), 2 * small.hold(big))
         # Size is no help to plants, or to the dead, and only some to a leafy animal.
         self.assertEqual(small.hold(Creature(gene(length=0.9, width=0.9) + PLANT[GENE_SIZE:])), 1)
         self.assertEqual(small.hold(Remains(big)), 1)
-        leafy = animal(0.9, gene(kind=0.94, attach=0.1, length=0.3, width=0.3, repeat=0.1))
+        leafy = animal(0.9, gene(part='leaf', attach=0.1, length=0.3, width=0.3, repeat=0.1))
         self.assertGreater(leafy.vitals['leafiness'], 0)
         self.assertGreaterEqual(small.hold(leafy), leafy.vitals['leafiness'])
 
@@ -2111,13 +2689,13 @@ class TissueTest(unittest.TestCase):
         self.assertEqual((plant.edible_leaves, plant.stripped), (0, True))
         self.assertLess(eater.digestion(plant), full * 0.4)
         # Wood takes nothing from the leaves, but makes the stem worse still.
-        tree = Creature(PLANT + gene(kind=0.875, attach=0.1, length=0.6, width=0.6, mirror=0, repeat=0.1))
+        tree = Creature(PLANT + gene(part='wood', attach=0.1, length=0.6, width=0.6, mirror=0, repeat=0.1))
         self.assertGreater(tree.vitals['woody'], 0.1)
         self.assertAlmostEqual(eater.digestion(tree), full)
         bare = eater.digestion(plant)
         tree.lost = tree.vitals['leafage']
         self.assertLess(eater.digestion(tree), bare)
-        speck = Creature(gene(length=0.05, width=0.05, repeat=0.1) + gene(kind=0.94, attach=0.1, length=0.05, width=0.05, repeat=0.1))
+        speck = Creature(gene(length=0.05, width=0.05, repeat=0.1) + gene(part='leaf', attach=0.1, length=0.05, width=0.05, repeat=0.1))
         whole = eater.digestion(speck)
         speck.lost = speck.vitals['leafage']
         self.assertFalse(speck.stripped)
@@ -2254,7 +2832,7 @@ class FertilityTest(unittest.TestCase):
     def test_roots_reach_the_silt_in_shallow_water_only(self):
         world = World(seed=4, founders=())
         world.terrain.fertility[0] = 0.2
-        floating, rooted = Creature(GERM), Creature(GERM + gene(kind=0.9, attach=0.1))
+        floating, rooted = Creature(GERM), Creature(GERM + gene(part='root', attach=0.1))
         rich = [world._richness(rooted, 0, depth) for depth in (0.1, 0.4, 0.8)]
         self.assertGreater(rich[0], rich[1])
         self.assertGreater(rich[1], 0.2)
@@ -2429,7 +3007,7 @@ class MuseumTest(unittest.TestCase):
             'Microbacter ethmatus': {'from': None, 'since': 0, 'times': 2}, 'Myriaraptor pedostomatus': {'from': 'Microbacter ethmatus', 'since': 90, 'times': 1}})
 
     def test_names_go_by_the_body_and_not_by_what_it_eats(self):
-        jaws = gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1)
+        jaws = gene(part='mouth', attach=0.1, mirror=0, repeat=0.1)
         c = Creature(SOAKER + jaws)
         names = set()
         for food in ('plants', 'animals', 'remains'):
@@ -2493,7 +3071,7 @@ class MuseumTest(unittest.TestCase):
 
     def test_opening_a_save_joins_species_that_differed_only_in_diet(self):
         world = World(seed=3, founders=())
-        a = world.add(SOAKER + gene(kind=0.56, attach=0.1, mirror=0, repeat=0.1))
+        a = world.add(SOAKER + gene(part='mouth', attach=0.1, mirror=0, repeat=0.1))
         old = a.line.species
         old.name = old.name.replace('therium', 'saprus')
         a.line.species = museum.Species(old.name.replace('saprus', 'raptor'), 5, 1, old, a.dna)
@@ -2581,7 +3159,7 @@ class HabitatTest(unittest.TestCase):
 
     def test_a_few_gills_make_an_amphibian_and_many_a_fish(self):
         def with_gills(size, repeat):
-            return Creature(ANCESTOR + gene(kind=0.64, attach=0.1, position=0.5, length=size, width=size,
+            return Creature(ANCESTOR + gene(part='gill', attach=0.1, position=0.5, length=size, width=size,
                                             mirror=0.8, repeat=repeat))
         both, fish = with_gills(0, 0.3), with_gills(0.6, 0.6)
         self.assertGreater(min(both.breath(0), both.breath(1)), 0.8)
@@ -2625,14 +3203,14 @@ class HabitatTest(unittest.TestCase):
 
     def test_plants_breathe_anywhere_but_one_leaf_is_not_enough(self):
         self.assertEqual((Creature(PLANT).breath(0), Creature(PLANT).breath(1)), (1, 1))
-        leafy_animal = Creature(ANCESTOR + gene(kind=0.96, attach=0, mirror=0, repeat=0))
+        leafy_animal = Creature(ANCESTOR + gene(part='leaf', attach=0, mirror=0, repeat=0))
         self.assertLess(leafy_animal.breath(1), 0.4)
 
     def test_fins_swim_legs_walk_and_claws_climb(self):
         land, fish = Creature(ANCESTOR), Creature(FISH)
         self.assertGreater(land.top_speed(0, 0), fish.top_speed(0, 0))
         self.assertGreater(fish.top_speed(1, 0), land.top_speed(1, 0))
-        climber = Creature(ANCESTOR + gene(kind=0.35, attach=0, repeat=0.9))
+        climber = Creature(ANCESTOR + gene(part='claw', attach=0, repeat=0.9))
         self.assertGreater(climber.top_speed(0, 1), land.top_speed(0, 1))
 
     def test_jaw_shape_sets_diet(self):
@@ -2922,6 +3500,41 @@ class BlankWorldTest(unittest.TestCase):
         self.assertEqual((again.creatures, again.settings.start), ([], 'blank'))
 
 
+class HealthTest(unittest.TestCase):
+    """The signs of a healthy world, each with what it takes."""
+    def checks(self, world):
+        return {check['name']: check for check in health.checkup(world)['checks']}
+
+    def test_an_empty_or_new_world_can_be_checked(self):
+        world = World(seed=1)
+        self.assertEqual(len(json.loads(json.dumps(health.checkup(world)))['checks']), 5)
+        world.creatures.clear()
+        self.assertFalse(any(check['ok'] for check in self.checks(world).values()))
+
+    def test_animals_and_hunters_go_by_the_whole_record(self):
+        world = World(seed=1)
+        def lived(grazers, hunters):
+            ways = dict.fromkeys(WAYS, 0) | {'grazer': grazers, 'hunter': hunters}
+            return [0, *ways.values(), 0]
+        world.history = [lived(30, 5)] * 9 + [lived(0, 0)]
+        found = self.checks(world)
+        self.assertTrue(found['Animals take hold']['ok'] and found['Hunters last']['ok'])
+        world.history = [lived(30, 5)] * 5 + [lived(0, 4)] * 5
+        found = self.checks(world)
+        self.assertFalse(found['Animals take hold']['ok'] or found['Hunters last']['ok'])
+
+    def test_takeovers_new_parts_and_senses_go_by_the_living(self):
+        world = World(seed=1)
+        part = lambda kind: gene(part=kind, attach=0.1, mirror=0.2, repeat=0.1)
+        world.creatures = [Creature(FISH) for _ in range(5)]
+        self.assertTrue(self.checks(world)['Senses spread']['ok'])
+        self.assertFalse(self.checks(world)['New parts find a use']['ok'])
+        world.creatures += [Creature(SOAKER + part('threads') + part('holdfast')) for _ in range(5)]
+        self.assertTrue(self.checks(world)['New parts find a use']['ok'])
+        world.creatures += [Creature(SOAKER + part('threads')) for _ in range(5)]
+        self.assertFalse(self.checks(world)['Nothing takes over']['ok'])
+
+
 class PageTest(unittest.TestCase):
     def test_the_next_free_port_is_used(self):
         first = viewer.listen(0)
@@ -2942,6 +3555,7 @@ class PageTest(unittest.TestCase):
                 return json.loads(reply.read())
         with mock.patch.object(Handler, 'simulation', Simulation(Settings(seed=1))):
             ask('/world/reset?seed=77&start=origins&water=0.5&nights=0', 'POST')
+            self.assertEqual(len(ask('/world/health', 'GET')['checks']), 5)
             now = ask('/world/options', 'GET')['now']
             self.assertEqual((now['seed'], now['water'], now['nights']), (77, 0.5, 0))
             with self.assertRaises(HTTPError) as refused:
@@ -2975,6 +3589,303 @@ class PageTest(unittest.TestCase):
             get('/static/../viewer.py')
         self.assertEqual(missing.exception.code, 404)
         missing.exception.close()
+
+
+class WornGroundTest(unittest.TestCase):
+    """Ground wears out for whatever stays on it."""
+
+    def crowd(self, count=20):
+        world = World(seed=1, founders=())
+        for _ in range(count):
+            c = world.add(SOAKER)
+            c.x, c.y = 300, 300
+        return world
+
+    def test_ground_wears_out_for_the_kind_that_stays_and_for_no_other(self):
+        world = self.crowd()
+        *family, cousin, stranger = world.creatures
+        stranger.line.species = mock.Mock()
+        stranger.line.species.name = 'another'
+        cousin.line.species = mock.Mock()
+        cousin.line.species.name = family[0].line.species.name.split()[0] + ' of another species'
+        world._wear_out()
+        self.assertEqual({c.worn for c in world.creatures}, {0.0})
+        for _ in range(100):
+            world._wear_out()
+        self.assertGreater(family[0].worn, 0.2)
+        self.assertEqual(stranger.worn, 0)
+        self.assertGreater(cousin.worn, 0.2)
+        before = family[0].worn
+        for _ in range(200):
+            world._wear_out()
+        self.assertGreater(family[0].worn, before)
+        family[0].x = 900
+        world._wear_out()
+        self.assertEqual(family[0].worn, 0)
+
+    def test_worn_ground_takes_more_energy_and_recovers(self):
+        world = self.crowd(2)
+        fresh, worn = world.creatures
+        worn.worn = 0.5
+        spent = []
+        for c in (fresh, worn):
+            world.terrain.broth = [0.0] * len(world.terrain.broth)
+            before = c.energy
+            world._live(c, {}, 1)
+            spent.append(before - c.energy)
+        self.assertAlmostEqual(spent[1], 1.5 * spent[0], delta=0.01 * spent[0])      # the two are not quite the same
+        world.creatures = []
+        world.wear[0] = {'gone': 1.0}
+        for _ in range(3000):
+            world._wear_out()
+        self.assertFalse(any(world.wear))
+
+    def test_saves_keep_the_wear_and_older_ones_do_without(self):
+        world = self.crowd()
+        for _ in range(100):
+            world._wear_out()
+        frozen = json.loads(json.dumps(saves.freeze(world)))
+        again = saves.thaw(frozen)
+        self.assertEqual((again.wear, again.creatures[0].worn), (world.wear, world.creatures[0].worn))
+        del frozen['wear']
+        for body in frozen['creatures']:
+            del body['worn']
+        older = saves.thaw(frozen)
+        self.assertFalse(any(older.wear))
+        older.step()
+class MovingFilterTest(unittest.TestCase):
+    def caught(self, pace=0.0, hold=0.0, current=(0.0, 0.0)):
+        world = World(seed=3, founders=())
+        c = world.add(SOAKER)
+        world.terrain.broth = [1.0] * len(world.terrain.broth)
+        world.terrain.depth = [1.0] * len(world.terrain.depth)
+        c.pace, c.vitals = pace, {**c.vitals, 'hold': hold}
+        with mock.patch.object(world.terrain, 'current', lambda x, y: current):
+            world._soak(c)
+        return c.eaten['broth']
+
+    def test_swimming_and_holding_fast_in_a_current_bring_more_broth(self):
+        still = self.caught()
+        self.assertGreater(still, 0)        # or life could not start
+        self.assertGreater(self.caught(pace=0.1), 1.5 * still)
+        self.assertGreater(self.caught(pace=0.3), self.caught(pace=0.1))
+        self.assertGreater(self.caught(hold=0.9, current=(CURRENT, 0.0)), 2 * still)
+        self.assertEqual(self.caught(current=(CURRENT, 0.0)), still)        # what drifts along has the same water around it
+        self.assertEqual(self.caught(hold=0.9), still)
+class FirstBrainTest(unittest.TestCase):
+    """What the first filter feeder is born with."""
+
+    @staticmethod
+    def act(**felt):
+        dna = SOAKER + creatures_module.FIRST_BRAIN
+        senses = [felt.get(name.replace(' ', '_'), 0.0) for name in SENSES]
+        senses[SENSES.index('always')] = 1.0
+        return dict(zip(ACTIONS, NervousSystem(dna).think(senses)))
+
+    def test_it_searches_when_hungry_and_rests_when_full(self):
+        hungry, full = self.act(hunger=0.8), self.act()
+        self.assertGreater(hungry['go'], 3 * full['go'])
+        self.assertLessEqual(hungry['tumble'], full['tumble'])
+
+    def test_it_turns_to_food_and_bolts_from_what_bites_it(self):
+        self.assertGreater(self.act(still_side=0.5)['turn'], 0.3)
+        self.assertGreater(self.act(smell_side=0.5)['turn'], 0.3)
+        self.assertLess(self.act(danger_side=0.5)['turn'], -0.3)
+        bitten = self.act(pain=0.5, attacker_side=0.5)
+        self.assertLess(bitten['turn'], -0.3)
+        self.assertEqual(bitten['go'], 1.0)
+
+    def test_the_first_cells_have_it_and_it_costs_upkeep(self):
+        world = World(settings=Settings(seed=4, start='origins'))
+        first = len(split(creatures_module.FIRST_BRAIN))
+        self.assertTrue(all(c.nerves.cost >= first for c in world.creatures))
+        self.assertGreater(Creature(SOAKER + creatures_module.FIRST_BRAIN).upkeep, 1.05 * Creature(SOAKER).upkeep)
+
+    def test_it_can_be_lost(self):
+        def ends(dna):
+            return {nerves.wiring_token(g) for g in nerves.nerve_genes(dna)}
+
+        rng, dna = random.Random(1), PLANT + creatures_module.FIRST_BRAIN
+        first = ends(dna)
+        for _ in range(400):        # with nothing to keep it
+            dna = inherit(dna, rng)
+        self.assertLess(len(first & ends(dna)), len(first) / 2)
+
+
+class HeadAndThreadsTest(unittest.TestCase):
+    """Mouths belong in front, and threads are slow and bad for leaves."""
+
+    def test_new_mouths_mostly_start_in_front(self):
+        rng, starts = random.Random(1), []
+        slots = FIELDS.index('position'), FIELDS.index('angle')
+        for _ in range(4000):
+            g = genome._new_gene(rng)
+            if genome.is_part(g) and genome.part_at(*genome.place(g)) == 'mouth':
+                genome._face_forward(g, rng)
+                starts.append(g[slots[0]] >= 0.85 and 0.45 <= g[slots[1]] <= 0.55)
+        self.assertGreater(len(starts), 50)
+        self.assertGreater(sum(starts) / len(starts), 0.6)
+        self.assertLess(sum(starts), len(starts))
+
+    def test_a_mouth_in_front_gets_to_food_sooner(self):
+        steps = []
+        for angle in (0.5, 0.75):
+            world = World(seed=3, founders=())
+            world.terrain.depth = [1.0] * len(world.terrain.depth)
+            c = Creature(SOAKER + gene(part='mouth', attach=0.1, position=0.95, angle=angle, length=0.5, width=0.5, mirror=0, repeat=0.1), 200, 200)
+            c.facing = -c.mouths[0][4]          # its mouth already points at the food
+            food = Creature(PLANT, 260, 200)
+            world._close_in(c, food)
+            steps.append(math.dist((c.x, c.y), (200, 200)))
+        self.assertGreater(steps[0], 2 * steps[1])
+        self.assertGreater(steps[1], 0)
+
+    def test_threads_overgrow_leaves_but_a_sliver_hardly_matters(self):
+        def focus(length, width):
+            return Creature(PLANT + gene(part='threads', attach=0.1, position=0.5, length=length, width=width, mirror=0.8, repeat=0.9)).vitals['leaf_focus']
+        self.assertEqual(Creature(PLANT).vitals['leaf_focus'], 1.0)
+        self.assertLess(focus(1.0, 1.0), 0.75)
+        self.assertGreater(Creature(PLANT + gene(part='threads', attach=0.1, position=0.5, length=0.0, width=0.0, mirror=0, repeat=0.1)).vitals['leaf_focus'], 0.95)
+
+
+class AttentionTest(unittest.TestCase):
+    """Animals keep after what they turned to, and big ones are slow to come about."""
+
+    def watch(self, *places):
+        """A watcher that sees only what is well off to either side, and plants at these places."""
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        watcher = world.add(ANCESTOR)
+        watcher.x, watcher.y, watcher.facing = 300, 300, 0
+        plants = [world.add(PLANT) for _ in places]
+        for plant, (x, y) in zip(plants, places):
+            plant.x, plant.y = x, y
+        blind = mock.patch.object(Creature, 'can_see', lambda c, color, direction, distance: abs((direction - c.facing + 180) % 360 - 180) > 30)
+        blind.start()
+        self.addCleanup(blind.stop)
+        grid = {}
+        for plant in plants:
+            grid.setdefault((int(plant.x // 50), int(plant.y // 50)), []).append(plant)
+        return watcher, plants, lambda: world._sense(watcher, grid, 0)[0][SENSES.index('still side')] * 180
+
+    def test_it_keeps_after_something_through_a_gap_between_its_eyes(self):
+        watcher, plants, side = self.watch((325, 325), (330, 270))
+        self.assertAlmostEqual(side(), 45, delta=1)
+        watcher.facing = 45         # now the first is straight ahead, where it is blind, and the other in plain sight
+        self.assertAlmostEqual(side(), 0, delta=1)
+        watcher.age += world_module.ATTENTION
+        self.assertAlmostEqual(side(), 0, delta=1)
+        watcher.age += 1
+        self.assertAlmostEqual(side(), -90, delta=1)
+
+    def test_something_much_nearer_draws_it_away_and_so_does_losing_what_it_was_after(self):
+        watcher, plants, side = self.watch((325, 325), (330, 270))
+        side()
+        plants[1].x, plants[1].y = 300, 290
+        self.assertAlmostEqual(side(), -90, delta=1)
+        watcher, plants, side = self.watch((325, 325), (330, 270))
+        side()
+        plants[0].health = 0
+        self.assertAlmostEqual(side(), -45, delta=1)
+
+    def test_it_loses_interest_in_what_it_touched_and_cannot_eat(self):
+        for use, bored in ((0.0, True), (1.0, False)):
+            watcher, plants, side = self.watch((300, 304), (330, 270))
+            with mock.patch.object(Creature, 'digestion', lambda c, other: use):
+                side()
+                self.assertAlmostEqual(side(), -45 if bored else 90, delta=1)
+                self.assertEqual([thing for thing, _ in watcher.bored], plants[:1] if bored else [])
+                plants[0].x = 300.5     # still there when it has forgotten
+                watcher.age += world_module.BORED + 1
+                plants[0].y = 325
+                watcher.minding = [(None, 0), (None, 0)]
+                self.assertAlmostEqual(side(), 90, delta=2)
+
+    def test_roots_keep_it_from_turning(self):
+        for depth, turns in ((0.0, False), (1.0, True)):        # roots can't reach the bottom of deep water
+            world = World(seed=1, founders=(), plain=True, origins=False)
+            world.terrain.depth = [depth] * len(world.terrain.depth)
+            c = world.add(PLANT)
+            c.facing, c.reeling = 90.0, 50.0
+            with mock.patch.object(c.nerves, 'think', lambda senses: (1.0, 1.0, *[False] * 6, 1.0)):
+                world._act(c, {})
+            self.assertEqual(c.facing != 90.0, turns)
+
+    def test_big_bodies_turn_slowly_and_a_tumble_takes_its_time(self):
+        self.assertGreater(World._agility(Creature(SOAKER)), 1.5 * World._agility(Creature(HUNTER)))
+        world = World(seed=1, founders=(), plain=True, origins=False)
+        c = world.add(HUNTER)
+        c.facing, c.reeling = 0.0, 100.0
+        most = world._agility(c)
+        with mock.patch.object(c.nerves, 'think', lambda senses: (0.0, 0.0, *[False] * 6, 0.0)):
+            world._act(c, {})
+            self.assertAlmostEqual(c.facing, most)
+            for _ in range(int(100 / most) + 1):
+                world._act(c, {})
+        self.assertAlmostEqual(c.facing, 100, delta=0.01)
+        self.assertAlmostEqual(c.reeling, 0, delta=0.01)
+
+
+class LandTest(unittest.TestCase):
+    """Patches, poison pools, krill, overshadowing and room for animals."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.world = World(settings=Settings(seed=4, start='origins'))
+
+    def test_pools_keep_clear_of_the_vents(self):
+        ground = self.world.terrain
+        self.assertTrue(ground.pools)
+        for x, y, radius, *_ in ground.pools:
+            self.assertFalse(set(ground.wells) & set(ground._tiles_near(x, y, radius)))
+
+    def test_a_pool_hurts_more_than_healing_mends_but_only_inside(self):
+        world = World(seed=1, plain=True, founders=())
+        world.terrain.pools = [[300, 300, 60, 0, 0, 500, 1e12]]
+        for x, inside in ((300, True), (380, False)):
+            c = Creature(list(HUNTER), x, 300)
+            before = c.health
+            world._sicken(c)
+            lost = (before - c.health) / c.vitals['health'] / world_module.SICKEN_EVERY
+            self.assertEqual(lost > 2 * world_module.HEAL_RATE, inside)
+            self.assertEqual(lost > 0, inside)
+
+    def test_vents_creep_about_the_sea_and_never_into_pools(self):
+        ground = World(settings=Settings(seed=4, start='origins')).terrain
+        before = [vent[:2] for vent in ground.vents]
+        for _ in range(3000):
+            ground._creep()
+            self.assertTrue(ground.wells and all(ground.depth[tile] for tile in ground.wells))
+            for x, y, _ in ground.vents:
+                self.assertGreater(ground.depth[ground.tile(x, y)], 0)
+                self.assertFalse(any(math.dist((x, y), pool[:2]) < pool[2] for pool in ground.pools))
+        self.assertTrue(all(math.dist(old, new[:2]) > 1 for old, new in zip(before, ground.vents)))
+
+    def test_a_world_with_no_blooms_has_no_pools(self):
+        self.assertFalse(World(settings=Settings(seed=4, start='origins', blooms=0)).terrain.pools)
+
+    def test_swarms_gather_broth_without_making_any(self):
+        ground = World(settings=Settings(seed=4, start='origins')).terrain
+        ground.broth = [0.5 if d else 0.0 for d in ground.depth]
+        before = sum(ground.broth)
+        ground._swarm()
+        self.assertAlmostEqual(sum(ground.broth), before, places=6)
+        self.assertGreater(max(ground.broth), 0.5)
+        self.assertLessEqual(max(ground.broth), MOST_BROTH + 1e-9)
+
+    def test_only_animals_breed_in_a_nearly_full_world(self):
+        world = World(seed=1, plain=True, founders=())
+        for dna, breeds in ((PLANT, False), (HUNTER, True)):
+            tried = []
+            world.creatures = [Creature(list(dna), 300, 300)]
+            c = world.creatures[0]
+            c.energy = c.build_cost * c.breed_at * 3
+            world.most = 1.1        # with one alive this is over 85% full, but not full
+            world._fertile, world._breed, world._live = lambda c: True, lambda c, grid: tried.append(c), lambda *a: None
+            world.step()
+            self.assertEqual(bool(tried), breeds)
+
+    def test_the_least_mouth_bites_harder_than_its_size(self):
+        self.assertGreater(GAPE * (0.02 / GAPE) ** SMALL_BITES, 5 * 0.02)
 
 
 if __name__ == '__main__':

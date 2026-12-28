@@ -7,19 +7,17 @@ The two sets of genes are laid side by side, matching what does the same job in 
 child copies one parent's genes and now and then crosses over to the other's, only where they
 match, so that a claw stays with its limb and a neuron with its wires.
 """
-from genome import FIELDS, is_metabolism, is_nerve, join, split
+from genome import is_metabolism, is_nerve, join, split
 from nerves import wiring_token
 from body import kind_of
 
 CROSS_RATE = 0.35       # chance of crossing over to the other parent at each gene they share
 PICKY = 3               # how fast the chance of a child falls as DNA differs: likeness ** PICKY
 
-_KIND = FIELDS.index('kind')
-
 
 def _jobs(genes):
     """What each gene does, leaving out how well or how much."""
-    return ['root' if not i else wiring_token(g) if is_nerve(g) else 'metabolism' if is_metabolism(g) else kind_of(g[_KIND])
+    return ['root' if not i else wiring_token(g) if is_nerve(g) else 'metabolism' if is_metabolism(g) else kind_of(g)
             for i, g in enumerate(genes)]
 
 

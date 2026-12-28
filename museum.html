@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/static/aornos.css">
 <style>
 :root { --plant:light-dark(#007a63,#00a888); --mixed:light-dark(#8a6a00,#c9a227); --grazer:light-dark(#1f6fc4,#338ced);
-  --hunter:light-dark(#c24a0e,#e76624); --scavenger:light-dark(#8444b5,#a45fd0); --soaker:light-dark(#5d7480,#8fa3ad);
+  --hunter:light-dark(#c24a0e,#e76624); --scavenger:light-dark(#8444b5,#a45fd0); --soaker:light-dark(#5d7480,#8fa3ad); --fruiter:light-dark(#b8285a,#f06a97);
   --rock-0:light-dark(#e3d3b8,#5b4a3a); --rock-1:light-dark(#d8c5a5,#6b5844); --rock-2:light-dark(#eaddc6,#4e4338);
   --rock-3:light-dark(#cfba95,#76624a); --rock-4:light-dark(#dccbaf,#5f5140); --rock-5:light-dark(#e7d8bd,#473d35); --bedrock:light-dark(#bfad92,#2f2a28);
   --branch:light-dark(#7d6a52,#cbbda3); --living:light-dark(#3d7a4c,#a5d66f); --path:light-dark(#a95b2c,#f0a070); --chosen:light-dark(#1e1916,#fff) }
@@ -56,7 +56,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
   <button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="fit">Whole tree</button>
   <a id="report" title="A text file of the whole run, made for an LLM to read">Save report</a>
   <label title="Leave out what no fossil hunter could know"><input type="checkbox" id="fossils-only"> Fossils only</label>
-  <a href="/world">World</a><a href="/">Breeder</a><a href="/zoo">Zoo</a>
+  <a href="/world">World</a><a href="/">Breeder</a><a href="/zoo">Zoo</a><a href="/health">World health</a>
   <span class="dim" id="count" role="status"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
@@ -74,7 +74,7 @@ const splits = d => (d.children || []).filter(isSpecies).map(c => c.data.branch)
 const stemFoot = d => isSpecies(d) ? y(Math.min(d.data.born, ...splits(d))) : d.y
 const stemTop = d => Math.min(barTop(d), y(Math.max(d.data.last, ...splits(d))))
 const COLUMN = 112, SLAB = 92
-const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers', soaker: 'Broth feeders'}
+const ROLES = {plant: 'Plants', mixed: 'Mixed feeders', grazer: 'Grazers', hunter: 'Hunters', scavenger: 'Scavengers', soaker: 'Broth feeders', fruiter: 'Fruit eaters'}
 const ROCK = d3.range(6).map(i => `var(--rock-${i})`)
 const picture = svg => 'data:image/svg+xml,' + encodeURIComponent(svg)
 const svg = d3.select('#tree'), scene = svg.append('g')

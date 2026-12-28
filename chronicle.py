@@ -14,6 +14,7 @@ from body import KINDS, body_plan
 from nerves import SOURCES, TARGETS
 from creatures import MIXED, ROLES, WAYS
 from drawing import encode
+from genome import split
 from metabolism import TRAITS as METABOLIC
 
 EVERY = 100             # ticks between looks at the world
@@ -46,7 +47,12 @@ ABILITIES = {
     'a scent lure': lambda c: c.vitals['lure'] > 0,
     'a stink': lambda c: c.vitals['stink'] > 0,
     'ears': lambda c: c.vitals['hearing'] > 0,
-    'whiskers': lambda c: c.vitals['feels_current'] > 0,
+    'whiskers': lambda c: any(p.kind == 'whisker' for p in c.parts),
+    'tentacles': lambda c: c.vitals['sting'] > 0,
+    'threads that live on the dead': lambda c: c.vitals['threads'] > 0,
+    'a holdfast': lambda c: body_plan(c.parts)[KINDS.index('holdfast')] > 0,
+    'fruit': lambda c: c.vitals['fruit'] > 0,
+    'seeds carried by an animal': lambda c: c.carrier is not None,
     'a nose for direction': lambda c: c.vitals['smell_sides'] > 0,
     'an alarm call': lambda c: c.calling,
     'echolocation': lambda c: c.clicking and c.vitals['hearing'] > 0,
@@ -67,6 +73,7 @@ FEATS = {
     'most energy from living plants': lambda c: round(c.eaten['plants']),
     'most energy from living animals': lambda c: round(c.eaten['animals']),
     'most energy from remains': lambda c: round(c.eaten['remains']),
+    'most energy from fruit': lambda c: round(c.eaten['fruit']),
     'most energy from broth': lambda c: round(c.eaten['broth']),
 }
 
@@ -133,8 +140,9 @@ class Chronicle:
             'rooted': sum(c.vitals['roots'] > 0 for c in living),
             'steering': sum(c.can_act and c.nerves.steers for c in living),
             'mean mass': mean(c.vitals['mass'] for c in living),
-            'mean genes': mean(len(c.dna) / 9 for c in living),
+            'mean genes': mean(len(split(c.dna)) for c in living),
             **{f'% from {source}': round(100 * v / total, 1) for source, v in earned.items()},
+            'dead wood': round(sum(r.vitals['mass'] * r.left * r.vitals['woody'] for r in world.remains)),
             'dead mass': round(sum(r.vitals['mass'] * r.left for r in world.remains)),
             'fertility': mean(world.terrain.fertility),
             'broth': round(sum(world.terrain.broth)),

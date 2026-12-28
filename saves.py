@@ -12,7 +12,9 @@ import time
 import zlib
 from pathlib import Path
 
+import chronicle
 import creatures
+import genome
 import museum
 from creatures import Creature, Remains
 from museum import Line, Museum, Species
@@ -23,15 +25,16 @@ from world import World
 
 FOLDER = Path(__file__).with_name('worlds')
 ENDING = '.json.gz'
-FORMAT = 6      # raise this when a change to the simulation means that older saves can't go on
+FORMAT = 7      # raise this when a change to the simulation means that older saves can't go on
+LINE = 6        # before there was a map of parts. These can, once their DNA is rewritten
 
 # What a creature has that isn't worked out from its DNA and size.
 LIVED = ('id', 'x', 'y', 'facing', 'generation', 'age', 'children', 'dead', 'eaten', 'lost', 'leafy_line', 'first_leaf', 'held',
          'clinging', 'habit', 'grows_at', 'dormant', 'activity', 'rest_until', 'energy_then', 'earned', 'income',
          'usual_income', 'last_moved', 'water', 'last_smell', 'fed', 'strain', 'pace', 'calling', 'clicking', 'choking', 'parentage',
          'bitten_at', 'health', 'last_health', 'ache', 'ordeal', 'energy', 'lifespan', 'next_breeding',
-         'bleeding', 'venom', 'seized', 'wounded_by')
-LATER = ('fed', 'strain', 'bleeding', 'venom', 'seized', 'wounded_by')      # those that older saves leave out
+         'bleeding', 'venom', 'seized', 'wounded_by', 'ripe', 'carried_at', 'worn', 'reeling')
+LATER = ('fed', 'strain', 'bleeding', 'venom', 'seized', 'wounded_by', 'ripe', 'carried_at', 'worn', 'reeling')      # those that older saves leave out
 WORLD = ('tick', 'lit', 'light_found', 'arrivals', 'history', 'births', 'paired')
 
 
@@ -60,8 +63,12 @@ def freeze(world):
         return places[path[0]] if path else places.get(thing)
 
     living = {c.id for c in world.creatures}
+    around = {id(thing): [sort, i] for sort, things in enumerate((world.creatures, world.remains)) for i, thing in enumerate(things)}
     bodies = [{**{name: getattr(c, name) for name in LIVED}, 'dna': c.dna, 'size': c.size, 'nerves': c.nerves.state,
                'line': place(c.line, lines), 'parents': [p.id for p in c.parents], 'young': [y.id for y in c.young],
+               'minding': [[around.get(id(minded)), seen] for minded, seen in c.minding],
+               'bored': [[around[id(thing)], until] for thing, until in c.bored if id(thing) in around],
+               'carrier': c.carrier.id if c.carrier and c.carrier.id in living else None,
                'bitten_by': c.bitten_by.id if c.bitten_by and c.bitten_by.id in living else None} for c in world.creatures]
     fossils = [[place(line, lines), fossil] for line, fossil in world.museum.fossils.items()]
     niches = [[*niche, dna, place(line, lines)] for niche, (dna, line) in world.niches.items()]
@@ -71,6 +78,7 @@ def freeze(world):
     return {
         'format': FORMAT, 'settings': world.settings.as_dict(), 'dice': _dice(world.rng),
         **{name: getattr(world, name) for name in WORLD},
+        'wear': world.wear,
         'terrain': {name: value for name, value in vars(world.terrain).items() if name != 'rng'},
         'creatures': bodies,
         'remains': [{name: value for name, value in vars(r).items() if name not in ('bitten_by', 'bitten_at')} for r in world.remains],
@@ -84,21 +92,24 @@ def freeze(world):
 
 def thaw(data):
     """The world that `freeze` was given."""
-    if not isinstance(data, dict) or data.get('format') != FORMAT:
+    if not isinstance(data, dict) or data.get('format') not in (LINE, FORMAT):
         raise ValueError('that world was saved by another version, so it can’t go on in this one')
     try:
-        return _thaw(data)
+        return _thaw(data, genome.modern if data['format'] == LINE else list)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ValueError('that saved world is damaged') from error
 
 
-def _thaw(data):
+def _thaw(data, renewed):
     world = World.__new__(World)
     world.settings = Settings.make(data['settings'])
     world.prepare()
     world.rng = _set_dice(data['dice'])
     for name in WORLD:
         setattr(world, name, data[name])
+    world.wear = data.get('wear') or world.fresh_ground()      # which older saves leave out
+    columns = 2 + len(creatures.WAYS)
+    world.history = [[*row[:-1], *[0] * (columns - len(row)), row[-1]] for row in world.history]     # from before there were fruit eaters
     world.terrain = Terrain.__new__(Terrain)
     world.terrain.lay_out(world.width, world.height, world.wraps)       # which the first saves leave out
     vars(world.terrain).update(data['terrain'], rng=world.rng)
@@ -109,7 +120,7 @@ def _thaw(data):
     for name, born, generation, parent, before in data['species']:
         above, name = None if parent is None else species[parent], renew(name)
         # Names once told of diet. Those that differed in nothing else are one species now.
-        species.append(above if above and above.name == name else Species(name, born, generation, above, before))
+        species.append(above if above and above.name == name else Species(name, born, generation, above, before and renewed(before)))
     lines = []
     for key, parent, born, origin, kind in data['lines']:
         line = Line(key, None if parent is None else lines[parent], born, origin)
@@ -118,10 +129,11 @@ def _thaw(data):
 
     world.creatures = []
     for body in data['creatures']:
-        c = Creature(body['dna'], size=body['size'])
+        c = Creature(renewed(body['dna']), size=body['size'])
         for name in LIVED:
             if name in body or name not in LATER:
                 setattr(c, name, body[name])
+        c.eaten = dict.fromkeys(creatures.ROLES, 0.0) | c.eaten      # fruit came later than the rest
         if len(body['nerves']) != SLOTS:
             raise ValueError('that saved world is damaged')
         c.nerves.state, c.line = body['nerves'], lines[body['line']]
@@ -130,19 +142,27 @@ def _thaw(data):
     for c, body in zip(world.creatures, data['creatures']):
         c.parents = [known[i] for i in body['parents'] if i in known]
         c.young = [known[i] for i in body['young'] if i in known]
-        c.bitten_by = known.get(body['bitten_by'])
+        c.bitten_by, c.carrier = known.get(body['bitten_by']), known.get(body.get('carrier'))
     creatures.reserve_ids(max((line.id for line in lines), default=0))
 
     world.remains = []
     for body in data['remains']:
         r = Remains.__new__(Remains)
         vars(r).update({'hunters': []} | body, bitten_by=None, bitten_at=0)
+        r.vitals = {'green': r.vitals['leafiness'], 'pricks': 0.0, 'guards': 0.0} | r.vitals       # which older saves leave out
         world.remains.append(r)
-    world.niches = {(role, water): (dna, lines[line]) for role, water, dna, line in data['niches']}
+    around = world.creatures, world.remains
+    for c, body in zip(world.creatures, data['creatures']):
+        if 'minding' in body:       # which older saves leave out
+            c.minding = [(around[at[0]][at[1]] if at else None, seen) for at, seen in body['minding']]
+            c.bored = [(around[at[0]][at[1]], until) for at, until in body.get('bored', ())]
+    world.niches = {(role, water): (renewed(dna), lines[line]) for role, water, dna, line in data['niches']}
     world.museum = Museum(_set_dice(data['museum dice']))
     world.museum.fossils = {lines[line]: {**fossil, 'name': renew(fossil['name'])} for line, fossil in data['fossils']}
-    world.museum.types = data.get('types', {})
+    world.museum.types = {body: {label: renewed(dna) for label, dna in firsts.items()} for body, firsts in data.get('types', {}).items()}
     vars(world.museum.chronicle).update(data['chronicle'])
+    for feat in chronicle.FEATS:       # an older save may lack the newest feats
+        world.museum.chronicle.champions.setdefault(feat, [])
     for holders in world.museum.chronicle.champions.values():
         for holder in holders:
             holder['name'] = renew(holder['name'])
