@@ -1,6 +1,6 @@
 [project]
 name = "evolution-sim"
-version = "0.1.3"
+version = "0.1.4"
 description = "Artificial life that starts from floating specks and evolves from there"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"

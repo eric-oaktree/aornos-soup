@@ -10,7 +10,8 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 
-from genome import FIELDS, NERVE_BELOW, is_metabolism, is_nerve, split
+from genome import FIELDS, NERVE_BELOW, is_metabolism, is_nerve, place, split
+from partmap import development, part_at
 
 KINDS = (
     "trunk",
@@ -32,33 +33,13 @@ KINDS = (
     "ear",
     "filter",
     "whisker",
+    "tentacle",
+    "threads",
+    "fruit",
+    "holdfast",
 )
 STRUCTURAL = ("trunk", "limb")  # the kinds other parts can grow from
 MAX_PARTS = 200
-# Which part a gene's 'kind' value makes: the first whose limit is above the value.
-# Neighbours turn into each other by small mutations, so tails can become fins or whiskers, roots
-# wood or leaves, leaves glands, eyes ears, and filters mouths.
-KIND_LIMITS = (
-    (1 / 6, "trunk"),
-    (0.265, "limb"),
-    (0.285, "flagellum"),
-    (0.297, "whisker"),
-    (1 / 3, "fin"),
-    (0.38, "claw"),
-    (0.5, "spike"),
-    (0.53, "filter"),
-    (0.62, "mouth"),
-    (2 / 3, "gill"),
-    (0.75, "eye"),
-    (0.78, "ear"),
-    (0.815, "antenna"),
-    (0.84, "scales"),
-    (0.863, "armor"),
-    (0.885, "wood"),
-    (11 / 12, "root"),
-    (0.965, "leaf"),
-    (1.0, "gland"),
-)
 MAX_REPEAT = 5
 HUE_BINS = 12
 LEAF_SCENT = 0.3
@@ -73,6 +54,12 @@ SKIN = (
     3.0  # how well a body of mass 1 breathes through its skin; falls with mass squared
 )
 LEAF_DRAG = 1.0  # how much a unit of leaf area slows a body, where a unit of mass is 2
+GREEN_AT = 0.3  # leafiness at which half of a body's tissue is stem and not flesh. A first leaf changes next to nothing
+STIFF = 0.7  # share of its speed that a body all of stem loses
+STEM_SAVES = 0.4  # and of the upkeep of its trunks and limbs, which have no muscle to feed
+TENTACLE_DRAG = 3.0  # and how much a unit of tentacle does, trailing in the water
+HOLD_HALF = 0.15  # holdfast, per unit of mass, that keeps half of any movement from happening
+SPORE_HALF = 0.1  # threads, per unit of mass, that send spores half as far as any could
 WATER_STORE = 6.0  # water held per unit of trunk mass
 MAX_STEPS_BACK = 4
 WOOD_HALF = 4.0  # wood that takes a plant half as high as any can grow
@@ -128,6 +115,10 @@ SIZES = {
     "flagellum": (10, 40, 1, 2),
     "ear": (4, 14, 4, 10),
     "whisker": (3, 16, 0.5, 1.5),
+    "tentacle": (6, 36, 1, 4),
+    "threads": (8, 40, 0.5, 2),
+    "fruit": (5, 14, 5, 14),
+    "holdfast": (4, 14, 4, 12),
 }
 DENSITY = {
     "trunk": 1.0,
@@ -149,6 +140,10 @@ DENSITY = {
     "ear": 0.6,
     "filter": 0.5,
     "whisker": 0.5,
+    "tentacle": 0.4,
+    "threads": 0.4,
+    "fruit": 0.3,
+    "holdfast": 0.3,
 }
 # Energy used per unit of mass, just to stay alive.
 UPKEEP = {
@@ -171,6 +166,10 @@ UPKEEP = {
     "ear": 3.0,
     "filter": 3.0,
     "whisker": 4.0,
+    "tentacle": 4.0,
+    "threads": 3.0,
+    "fruit": 0.5,
+    "holdfast": 0.6,
 }
 # What a gland makes goes by its color, in equal shares around the circle starting from red:
 # a lure smells of leaves, a mask hides scent, an antidote is proof against poison, bitters
@@ -220,8 +219,9 @@ def _scale(value, low, high):
     return low + value * (high - low)
 
 
-def kind_of(value):
-    return next(kind for limit, kind in KIND_LIMITS if value < limit)
+def kind_of(gene):
+    """The kind of part a gene makes, or None. The first in DNA is a trunk whatever this says."""
+    return part_at(*place(gene))
 
 
 def marking_of(value):
@@ -256,10 +256,11 @@ def grow(dna):
         if hosts and (is_nerve(values) or is_metabolism(values)):
             continue
         g = dict(zip(FIELDS, values))
-        kind = kind_of(g["kind"]) if hosts else "trunk"
+        kind = kind_of(values) if hosts else "trunk"
+        developed = development(*place(values)) if hosts else 1.0
         min_len, max_len, min_wid, max_wid = SIZES[kind]
-        length = _scale(g["length"], min_len, max_len)
-        width = _scale(g["width"], min_wid, max_wid)
+        length = _scale(g["length"], min_len, max_len) * developed
+        width = _scale(g["width"], min_wid, max_wid) * developed
         count = _repeats(g["repeat"])
 
         if not hosts:
@@ -390,7 +391,11 @@ def _push(pushers):
     return total - abs(left - right)
 
 
-# Broth takes a filter to feed on, and jaws leave no room for one: whatever turns its filter into a mouth has to live by biting.
+# Broth takes a filter to feed on, and jaws crowd it out, each unit of them as much as this many of filter. A first tiny mouth
+# has to leave most of it working, or it starves its owner long before it is of any use.
+JAWS_CROWD = 3.0
+JAWS_SHUT = 8.0         # how many times worse an ordinary full-grown mouth is at it for its size than the least of them
+STINGS_CROWD, THREADS_CROWD = 1.0, 5.0      # and each unit of tentacles and threads
 # This is the filter, compared with the body's mass, that gets half as much as any could, and how much the largest gets.
 FILTER_HALF, FILTERED = 0.2, 2.0
 # What a filter catches can't soak far into a body. Specks live on it, but past this mass it soon runs out: at twice it, about 1/17 is left.
@@ -399,15 +404,44 @@ SOAK_DEPTH, SOAK_CLIFF = 4.0, 4
 # Leaves that share a body with a mouth do worse at being leaves, as a flytrap's do. This is the most of its share of
 # the light that a mouth can cost, and the mouth, compared with the leaves, that costs half as much.
 TRAP_SHADE, TRAP_HALF = 0.7, 0.02
+# Threads grow in the dark and damp, and overgrow the leaves of a body that has both. This is the most of its share of the light that they can
+# cost, and the threads, compared with the leaves, that cost half as much. A first sliver costs next to nothing.
+MOLDY, MOLDY_HALF = 0.8, 0.05
 # How much better jaws in between do than the average of the two extremes, which 1 would give them. It lets a grazer get by while its line
 # turns to flesh. Much more, and a gut for everything would be good at both.
 GUT_BEND = 1.3
+# Past this far from broad to narrow, jaws soon stop being any good at grinding leaves, so that a hunter has to live by hunting. Those of
+# a grazer lose next to nothing. And how many times worse than broad ones the narrowest crowd out a filter: they strain nothing either.
+CUTTERS, CUTTERS_CLIFF = 0.6, 4
+CUTTERS_CROWD = 3.0
+# The first bit of a mouth does the most good, and each more adds less: an eighth of the size has half the bite. An ordinary full-grown one,
+# this big, bites as hard as it is large. Were the least of them as feeble as it is small, nothing would ever get as far as a bigger one.
+GAPE, SMALL_BITES = 1.6, 0.33
+LEAF_FOOD, FLESH_FOOD = 0.65, 0.9    # what the best jaws for each get out of leaves and flesh
+TORN = 0.45             # and what jaws made for grinding get out of flesh. A kill is a feast for anything that manages one, so that animals
+                        # take to it when they get the chance. The hard part is the killing, and that is what narrow jaws are for
 
 
 def on_both_sides(parts):
     """Whether some of these parts point left and some right."""
     sides = [math.sin(p.angle) for p in parts]
     return max(sides, default=0) > 0.01 and min(sides, default=0) < -0.01
+
+
+# What parts do besides their main job, compared with the part that is made for it. All of it is much too weak to live by, but it
+# can tide a body over, and give a part that turns into another a head start.
+SIDES = {
+    "drinks": {"threads": 0.3, "holdfast": 0.15, "leaf": 0.004},                 # water from damp soil or dew, against roots
+    "feeds": {"threads": 0.4, "holdfast": 0.1},                                  # goodness from the silt, against roots
+    "strains": {"mouth": 0.1, "tentacle": 0.1, "gill": 0.05},                    # broth, against filters
+    "guards": {"wood": 0.15, "spike": 0.1},                                      # against armor
+    "scratches": {"claw": 0.25},                                                 # against spikes, when biting
+    "pricks": {"tentacle": 0.3},                                                 # whatever bites it, against spikes
+    "seals": {"armor": 0.3, "wood": 0.2},                                        # the skin, against scales
+    "stores": {"root": 0.5, "wood": 0.3, "fruit": 0.8, "holdfast": 0.3},         # water, against trunks
+    "feels": {"antenna": 0.25, "tentacle": 0.25, "ear": 0.3},                    # currents, against whiskers
+}
+SIDE_USES = 1.0  # how much of all that counts
 
 
 def stats(parts):
@@ -418,6 +452,9 @@ def stats(parts):
     def area(kind):
         return sum(p.length * p.width for p in by_kind[kind]) / 50
 
+    def side(use, measure=area):
+        return SIDE_USES * sum(share * measure(kind) for kind, share in SIDES[use].items())
+
     limbs = _push([(p, p.length) for p in by_kind["limb"]])
     paddles = _push(
         [(p, p.length * p.width * PADDLE) for p in by_kind["fin"]]
@@ -426,9 +463,13 @@ def stats(parts):
     # One is enough to push straight ahead, wherever it grows, but it does nothing on land.
     lashes = sum(p.length for p in by_kind["flagellum"])
     paddles += LASH / (1 + (mass / LASH_MASS) ** 2) * lashes / (1 + lashes / TANGLE)
+    # A leafy body is made of stem and not flesh: cheap to run and poor food, but too stiff to move well.
+    leafiness = area("leaf") / (area("leaf") + mass)
+    green = leafiness ** 2 / (leafiness ** 2 + GREEN_AT ** 2)
     claws = sum(p.length for p in by_kind["claw"])
     leaves, gills = area("leaf"), area("gill")
-    drag = 10 + 2 * mass + LEAF_DRAG * leaves
+    stings = area("tentacle")
+    drag = 10 + 2 * mass + LEAF_DRAG * leaves + TENTACLE_DRAG * stings
 
     # Gills take the place of lungs: the more a body has, the less air it can breathe. An
     # amphibian has a few and gets by in both, but never quite perfectly. Leaves make their own oxygen, but only a real plant has enough.
@@ -437,7 +478,8 @@ def stats(parts):
     # Specks need neither lungs nor gills: enough oxygen soaks in through the skin.
     # Scales seal the skin, which keeps water in and oxygen out.
     scales, wood = area("scales"), area("wood")
-    sealed = scales / (scales + SCALE_HALF * mass)
+    sealing = scales + side("seals")
+    sealed = sealing / (sealing + SCALE_HALF * mass)
     skin = SKIN / max(mass, 1.0) ** 2 * (1 - sealed)
 
     # Long narrow jaws suit flesh and short broad ones suit leaves. Those in between are middling at both. Making them
@@ -462,30 +504,47 @@ def stats(parts):
     return {
         "mass": mass,
         "health": sum(p.mass for p in by_kind["trunk"]),
-        "speed": limbs / drag,
-        "swim": paddles / drag,
+        "speed": limbs / drag * (1 - STIFF * green),
+        "swim": paddles / drag * (1 - STIFF * green),
+        "green": green,
         "grip": claws / (claws + 15),
         "breathe_air": min(1.0, BREATH * (1 - gilled) + leaf_air + skin),
         "breathe_water": min(1.0, BREATH * gilled + leaf_air + skin),
         "attack": sum(p.length for p in by_kind["spike"]) / 10,
-        "bite": area("mouth"),
+        "bite": GAPE * (area("mouth") / GAPE) ** SMALL_BITES,
+        "sting": stings,
+        # Threads take up what is dead, wood and all. They grow into what they lie on, so they hold as fast as a holdfast does.
+        "threads": (threads := area("threads")),
+        "spores": threads / (threads + SPORE_HALF * mass),
+        "hold": (hold := area("holdfast") + threads) / (hold + HOLD_HALF * mass),
+        "fruit": area("fruit") if leaves else 0.0,
         "flesh_jaws": flesh_eater,
-        "digest_leaf": 0.1 + 0.6 * (1 - flesh_eater ** GUT_BEND),
-        "digest_flesh": 0.1 + 0.8 * flesh_eater ** (1 / GUT_BEND),
+        # Every gut is the same. What a mouth can eat goes by how well its jaws prepare it: leaves have to be ground, and are poor food
+        # even then, while flesh is rich and needs little more than cutting up.
+        "digest_leaf": LEAF_FOOD * (1 - flesh_eater ** GUT_BEND) / (1 + (flesh_eater / CUTTERS) ** CUTTERS_CLIFF),
+        "digest_flesh": TORN + (FLESH_FOOD - TORN) * flesh_eater ** (1 / GUT_BEND),
         "armor": area("armor"),
         "light": leaves,
         "leafage": sum(p.mass for p in by_kind["leaf"]) / mass,     # the share of the body that is leaf
-        # What a body can take in from broth, if it has a filter and no jaws. Food only seeps toward it so fast, which goes by its
+        # What a body can take in from broth, if it has a filter with no jaws in the way. Food only seeps toward it so fast, which goes by its
         # width and not its bulk, and it only reaches so deep, so this suits the small. Leaves take up the
-        # surface it would come in by, so a body can live on both light and broth, but on neither as well as one that sticks to it.
+        # surface it would come in by, and tentacles get in the way of a filter, so a body can live on both light and broth, but on neither as well as one that sticks to it.
         "soak": mass ** (1 / 3)
         / (1 + (mass / SOAK_DEPTH) ** SOAK_CLIFF)
         * (1 - sealed)
         * (mass / (leaves + mass))
-        * (0 if mouths else FILTERED * area("filter") / (area("filter") + FILTER_HALF * mass)),
+        * (FILTERED * area("filter") / (area("filter") + STINGS_CROWD * stings + THREADS_CROWD * area("threads") + JAWS_CROWD * area("mouth") * (1 + JAWS_SHUT * area("mouth") / GAPE) * (1 + (CUTTERS_CROWD - 1) * flesh_eater ** 2) + FILTER_HALF * mass)
+           + FILTERED * side("strains", lambda kind: area(kind) / (area(kind) + mass) * (1 - flesh_eater if kind == "mouth" else 1))),     # never more than its share, however large
+        "filter": area("filter"),
+        "drinks": area("root") + side("drinks"),
+        "feeds": area("root") + side("feeds"),
+        "guards": side("guards"),
+        "scratches": side("scratches", lambda kind: sum(p.length for p in by_kind[kind]) / 10),
+        "pricks": side("pricks"),
         # How well its leaves compete for light with those of plants that have no mouth.
         "leaf_focus": (
-            1 - TRAP_SHADE * area("mouth") / (area("mouth") + TRAP_HALF * leaves)
+            (1 - TRAP_SHADE * area("mouth") / (area("mouth") + TRAP_HALF * leaves))
+            * (1 - MOLDY * threads ** 2 / (threads ** 2 + (MOLDY_HALF * leaves) ** 2))
             if leaves
             else 1.0
         ),
@@ -515,7 +574,7 @@ def stats(parts):
             else 0.0
         ),
         "hearing": max((e.length * HEARS for e in by_kind["ear"]), default=0),
-        "tank": sum(p.mass for p in by_kind["trunk"]) * WATER_STORE,
+        "tank": (sum(p.mass for p in by_kind["trunk"]) + side("stores", lambda kind: sum(p.mass for p in by_kind[kind]))) * WATER_STORE,
         "vision_range": max((eye_reach(e)[0] for e in eyes), default=0),
         "vision_angle": len(field_of_view(eyes)),
         # An antenna's length sets how far it smells and its width how strongly. Its
@@ -524,7 +583,8 @@ def stats(parts):
         # Only antennae on both sides can tell where a smell comes from.
         "smell_sides": float(on_both_sides(by_kind["antenna"])),
         "feels_current": (
-            longest := max((w.length for w in by_kind["whisker"]), default=0)
+            longest := max((p.length * share for kind, share in {"whisker": 1.0, **{k: v * SIDE_USES for k, v in SIDES["feels"].items()}}.items()
+                            for p in by_kind[kind]), default=0)
         )
         / (longest + WHISKER_HALF),
         "smell_leaf": sum(
@@ -536,7 +596,7 @@ def stats(parts):
         "upkeep": sum(
             p.mass
             * UPKEEP[p.kind]
-            * (SECRETIONS[secretion(p.hue)] if p.kind == "gland" else 1)
+            * (SECRETIONS[secretion(p.hue)] if p.kind == "gland" else 1 - STEM_SAVES * green if p.kind in STRUCTURAL else 1)
             for p in parts
         )
         / 10,

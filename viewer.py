@@ -30,10 +30,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import chronicle
+import health
 import museum
 import saves
 import zoo
-from body import KINDS, body_plan, grow
+from body import SIDES, KINDS, body_plan, grow
 from nerves import ACTIONS, FEELS, MOVERS, NEURONS, SENSES, SOURCES, TARGETS, NervousSystem, first_wires, inherit
 from creatures import ANCESTOR, SCALE, WAYS, Creature, with_instinct
 from drawing import decode, encode, frame, grazed, looks, svg
@@ -93,6 +94,9 @@ def idle(dna):
     """The (senses, actions) that a body lacks the parts for, as indexes. Wires to them do nothing."""
     parts = {part.kind for part in grow(dna)}
     lacking = {sense for organ, senses in FEELS.items() if organ not in parts for sense in senses}
+    if parts & set(SIDES['feels']):
+        lacking.discard('current')      # which a few other parts feel faintly
+        lacking.discard('upstream side')
     unable = set() if parts & MOVERS else {'turn', 'go', 'tumble'}
     if 'mouth' not in parts:
         unable |= {'bite', 'bite family'}
@@ -201,7 +205,7 @@ def page(heading, links, content, title='Creature breeder'):
 
 def _links(code):
     return [('New litter', f'/?dna={code}'), ('Drift from here', f'/drift?dna={code}'),
-            ('Random creature', '/random'), ('Start over', '/'), ('World', '/world'), ('Zoo', '/zoo'), ('Museum', '/museum')]
+            ('Random creature', '/random'), ('Start over', '/'), ('World', '/world'), ('Zoo', '/zoo'), ('Museum', '/museum'), ('World health', '/health')]
 
 
 def abilities(dna):
@@ -236,7 +240,7 @@ def drift_page(dna, rng=random):
     return page(f'{DRIFT_STEPS - 1} generations of random drift', links, f'<div class="grid">{"".join(cards)}</div>')
 
 
-ZOO_LINKS = [('World', '/world'), ('Breeder', '/'), ('Museum', '/museum')]
+ZOO_LINKS = [('World', '/world'), ('Breeder', '/'), ('Museum', '/museum'), ('World health', '/health')]
 
 
 def zoo_page():
@@ -474,7 +478,7 @@ class Simulation:
                 'creatures': [[c.id, round(c.x, 1), round(c.y, 1), round(c.facing), round(c.scale, 2)] for c in alive],
                 'bodies': [{'id': c.id, 'svg': svg(c.parts, self.shown[c.id][0]), 'side': round(frame(c.parts)[2] * SCALE, 1)}
                            for c in alive if c.id > since or self.shown[c.id][1] > seen],
-                'remains': [[round(r.x), round(r.y), round(r.radius * r.health / r.vitals['health'], 1)]
+                'remains': [[round(r.x), round(r.y), round(r.radius * r.health / r.vitals['health'], 1), round(r.vitals['woody'], 1)]
                             for r in self.world.remains if r.alive],
                 'history': self.world.history,
                 # One digit per tile, to keep a message sent many times a second small.
@@ -485,6 +489,7 @@ class Simulation:
                 'storms': [[round(x), round(y), round(radius)] for x, y, radius, _ in self.world.terrain.storms],
                 'blooms': [[round(b[0]), round(b[1]), round(b[2]), round(self.world.terrain.bloom_strength(b), 2)]
                            for b in self.world.terrain.blooms],
+                'pools': [[round(p[0]), round(p[1]), round(p[2])] for p in self.world.terrain.pools],
                 'fossils': len(self.world.museum.fossils),
                 'origins': self.world.origins,
                 'start': self.world.settings.start,
@@ -506,6 +511,10 @@ class Simulation:
                     'currents': [[round(x), round(y), *(round(v, 2) for v in flow)] for i, (x, y, flow) in enumerate(flows)
                                  if (i % t.columns + i // t.columns) % 2 == 0 and math.hypot(*flow) > CURRENT / 10],
                     'rainfall': [round(v, 2) for v in t.rainfall]}
+
+    def health(self):
+        with self.lock:
+            return health.checkup(self.world)
 
     def species(self):
         """The living species of each of WAYS, then of everything in water, as [name, ids], most common first.
@@ -560,7 +569,7 @@ class Simulation:
                      ('Health', f'{100 * c.health / c.vitals["health"]:.0f}%'),
                      ('Mutation rate', f'{mutability(c.dna):.2f}×')]
             if {'filter', 'mouth'} <= {part.kind for part in c.parts}:
-                facts.append(('Its filter', "idle: it can't eat broth while it has another mouth"))
+                facts.append(('Its filter', 'crowded by its jaws, so it catches less broth'))
             if c.vitals['leafage'] and c.lost:
                 facts.append(('Leaves left', f'{100 * c.foliage:.0f}%, after grazing'))
             if not c.grown:
@@ -574,6 +583,8 @@ class Simulation:
             earned = sum(c.eaten.values())
             if earned:
                 facts.append(('Lives on', ', '.join(f'{100 * v / earned:.0f}% {k}' for k, v in c.eaten.items() if v)))
+            if c.worn:
+                facts.append(('Ground worn out by its kind', f'{100 * c.worn:.0f}% more upkeep'))
             if c.fed > 0.01:
                 facts.append(('Fertilizer from prey', f'{c.fed:.1f}'))
             if c.lives_on_light:
@@ -609,6 +620,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_file('world.html')
             elif url.path == '/museum':
                 self._send_file('museum.html')
+            elif url.path == '/health':
+                self._send_file('health.html')
+            elif url.path == '/world/health':
+                self._send_json(self.simulation.health())
             elif url.path == '/museum/tree':
                 self._send_json(self.simulation.tree(query.get('run', ''), query.get('view', '')))
             elif url.path == '/museum/report':

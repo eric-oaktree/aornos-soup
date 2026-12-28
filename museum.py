@@ -72,7 +72,7 @@ PREFIXES = (
     ('Dendro', lambda c, v: v['woody'] > 0.25, 'over a quarter of its body is wood'),
     ('Toxo', lambda c, v: v['poison'] > 1, 'poisonous (poison over 1)'),
     ('Theco', lambda c, v: v['armor'] > 2, 'well armored (armor over 2)'),
-    ('Lepido', lambda c, v: v['sealed'] > 0.25, 'scales seal over a quarter of its skin'),
+    ('Lepido', lambda c, v: v['scales'] and v['sealed'] > 0.25, 'scales seal over a quarter of its skin'),
     ('Acantho', lambda c, v: v['attack'] > 5, 'long spikes (attack over 5)'),
     ('Onycho', lambda c, v: v['grip'] > 0.3, 'claws (grip over 0.3)'),
     ('Kerato', lambda c, v: v['smell_range'] > 0, 'has antennae to smell with'),
@@ -104,7 +104,8 @@ ORGANS = {
     'gill': ('branchi', 'gills'), 'mouth': ('stom', 'a mouth'), 'filter': ('ethm', 'a filter'), 'spike': ('spin', 'spikes'), 'eye': ('ocul', 'eyes'),
     'antenna': ('antenn', 'antennae'), 'leaf': ('foli', 'leaves'), 'root': ('radic', 'roots'), 'wood': ('lign', 'wood'),
     'scales': ('squam', 'scales'), 'gland': ('glandul', 'glands'), 'armor': ('loric', 'armor'),
-    'ear': ('aur', 'ears'), 'whisker': ('vibriss', 'whiskers'),
+    'ear': ('aur', 'ears'), 'whisker': ('vibriss', 'whiskers'), 'tentacle': ('tentacul', 'tentacles'),
+    'threads': ('hyph', 'threads'), 'fruit': ('carp', 'fruit'), 'holdfast': ('hapt', 'a holdfast'),
 }
 LEAFLESS = 'aphyll', 'no leaves of its own'       # only in old names
 BARE = 'simplex', 'no other parts'
@@ -353,6 +354,7 @@ NEWS = (
     ('grazers', lambda f: f['role'] == 'grazer'),
     ('hunters', lambda f: f['role'] == 'hunter'),
     ('scavengers', lambda f: f['role'] == 'scavenger'),
+    ('fruit eaters', lambda f: f['role'] == 'fruiter'),
     ('mixed feeders', lambda f: f['role'] == 'mixed'),
     ('on land', lambda f: f['found'] in ('dry ground', 'damp ground', 'rock')),
     ('amphibians', lambda f: f['name'].startswith('Amphi')),

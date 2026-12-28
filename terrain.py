@@ -11,6 +11,7 @@ Water can also hold broth: food dissolved in it, which wells up from vents on th
 Everything wraps around at the edges, like the world itself, unless the world is made with walls.
 """
 import math
+import random
 
 WIDTH, HEIGHT = 1400, 1000      # of a medium world
 TILE = 25
@@ -24,6 +25,9 @@ RENEWAL = 0.01          # share of the way back to its natural fertility a place
 MIXING = 0.2            # share of its fertility a water tile trades with its neighbors per update
 STORM_WETS = 0.12       # moisture a storm adds per update
 VENT_REACH = 70         # how far around a vent the broth wells up
+VENT_SPEED = 0.04       # how far a vent creeps per tick. In the life of a speck that is about as far as it reaches
+VENTS_WAIT = 5000       # ticks before they set off. The first cells can hardly swim, and would be left behind
+VENT_TURNS = 0.1        # how far it turns per update, in radians
 VENT_YIELD = 0.5        # energy it adds to each tile there per update
 MOST_BROTH = 3.0        # the most energy a tile can hold as broth
 BROTH_LASTS = 0.995      # share of it kept per update
@@ -32,6 +36,16 @@ BLOOM_SIZES = 50, 110   # least and most radius of a poison bloom
 BLOOM_SPEED = 0.12      # how far one drifts per tick, at most. Slow enough to leave behind, if you know which way to go
 BLOOM_LASTS = 800, 2400 # least and most ticks from when it appears until it is gone
 BLOOM_FADES = 200       # ticks it takes to come up, and to fade
+POOLS = 16              # poison pools in a medium world, which stay where they are
+POOL_SIZES = 35, 65     # least and most radius of one
+POOLS_CLEAR = 30        # how far they keep from where broth wells up, or they would kill the first life
+THICKET = 0.4           # share of the world where the ground is as good as it can be, in patches
+BARE = 0.12             # and how good the rest is, compared with that
+SWARMS = 14             # swarms of krill in a medium world, which is what broth away from the vents gathers into
+SWARM_GATHERS = 0.12    # share of the broth elsewhere that joins them per update
+SWARM_SPEED = 0.35      # how far one swims per tick, a little faster than the current
+SWARM_REACH = 38        # its radius
+SWARM_TURNS = 0.35      # how far it turns per update, in radians
 CURRENT = 0.25          # how far the main current carries things per tick. A speck can swim a little faster
 CHANNEL = 5.0           # how strongly it keeps to one bed. At 0 it would fill the sea
 STREAM = 0.25           # share of the open sea where it runs at full strength
@@ -77,6 +91,8 @@ def _speed(flow):
 
 
 class Terrain:
+    pools, swarms, vents = (), (), ()      # which older saves lack. Their vents stay where they are
+
     def __init__(self, rng, plain=False, water=WATER_SHARE, tide=0.0, vents=0, blooms=0,
                  width=WIDTH, height=HEIGHT, wraps=True):
         """`water` is the share under water, and `tide` how much more or less at high and low tide.
@@ -94,6 +110,9 @@ class Terrain:
         self.storms = []    # [x, y, radius, updates left]
         self.most_blooms = 0 if plain else round(blooms * self.area)
         self.blooms = []    # [x, y, radius, drift across, drift along, age, ticks it lasts]
+        self.pools = []     # the same, for those that never move nor fade
+        self.swarms = []    # [x, y, the way it swims]
+        self.vents = []     # [x, y, the way it creeps]
         columns, rows = self.columns, self.rows
         tiles = columns * rows
         self.broth, self.wells = [0.0] * tiles, []
@@ -111,6 +130,8 @@ class Terrain:
         self.rock = [1.0 if r > 1 - ROCK_SHARE and h >= water + tide else 0.0 for r, h in zip(rough, height)]
         soil = _smooth_field(rng, 8, 2, columns, rows)
         self.fertility = [f * 0.15 if r else f for f, r in zip(soil, self.rock)]
+        dice = random.Random(repr(height[:9]))      # its own, so that the land is laid out as it would be without what follows
+        self.fertility = self._thickets(self.fertility, dice)
         self.natural = list(self.fertility)     # what each place returns to if left alone
         self.rainfall = _smooth_field(rng, 6, 2, columns, rows)
         # Each water tile with the water tiles beside it.
@@ -126,9 +147,62 @@ class Terrain:
         deep = [i for i in deep if pace[i] < CALM * CURRENT] or deep
         for index in rng.sample(deep, min(max(1, round(vents * self.area)) if vents else 0, len(deep))):
             row, column = divmod(index, columns)
-            self.wells += [i for i in self._tiles_near((column + 0.5) * TILE, (row + 0.5) * TILE, VENT_REACH) if self.depth[i]]
+            self.vents.append([(column + 0.5) * TILE, (row + 0.5) * TILE, 0.0])
+        self._well_up()
         for index in self.wells:
             self.broth[index] = MOST_BROTH      # it has been welling up since long before there was life
+        if blooms:
+            self._set_pools(dice)
+        sea = [i for i, d in enumerate(self.depth) if d > 0.3]
+        for index in dice.sample(sea, min(len(sea), round(SWARMS * self.area)) if vents else 0):
+            row, column = divmod(index, columns)
+            self.swarms.append([(column + 0.5) * TILE, (row + 0.5) * TILE, dice.uniform(0, math.tau)])
+        for vent in self.vents:
+            vent[2] = dice.uniform(0, math.tau)
+
+    def _thickets(self, fertility, dice):
+        """The same goodness in all, but most of it in patches with poor ground between."""
+        rough = _smooth_field(dice, 16, 6, self.columns, self.rows)
+        patchy, total = [f * (1.0 if r > 1 - THICKET else BARE) for f, r in zip(fertility, rough)], sum(fertility)
+        for _ in range(20):     # as no place can be better than 1, what is over goes to the others
+            more = total / (sum(patchy) or 1)
+            patchy = [min(1.0, f * more) for f in patchy]
+        return patchy
+
+    def _well_up(self):
+        """Work out which tiles broth wells up in, from where the vents are."""
+        self.wells = [i for x, y, _ in self.vents for i in self._tiles_near(x, y, VENT_REACH) if self.depth[i]]
+
+    def _creep(self):
+        """Move the vents along, slowly enough for what lives on them to follow in a few generations, but not for anything to stay put."""
+        step = VENT_SPEED * WEATHER_EVERY
+        for vent in self.vents:
+            vent[2] += self.rng.gauss(0, VENT_TURNS)
+            x, y = vent[0] + math.cos(vent[2]) * step, vent[1] + math.sin(vent[2]) * step
+            if self.wraps:
+                x, y = x % self.wide, y % self.high
+            inside = self.wraps or 0 <= x < self.wide and 0 <= y < self.high
+            if inside and self.depth[self.tile(x, y)] > 0.3 and not self._by_pool(vent, x, y):
+                vent[0], vent[1] = x, y
+            else:
+                vent[2] += math.pi * self.rng.uniform(0.6, 1.4)
+        self._well_up()
+
+    def _by_pool(self, vent, x, y):
+        """Whether going to (x, y) would bring a vent closer to a poison pool that it is already next to."""
+        def apart(pool, x, y):
+            across, down = abs(pool[0] - x), abs(pool[1] - y)
+            return math.hypot(min(across, self.wide - across), min(down, self.high - down)) if self.wraps else math.hypot(across, down)
+        return any((far := apart(pool, x, y)) < pool[2] + POOLS_CLEAR and far < apart(pool, vent[0], vent[1]) for pool in self.pools)
+
+    def _set_pools(self, dice):
+        wells = set(self.wells)
+        for _ in range(round(POOLS * self.area)):
+            for _ in range(60):
+                x, y, radius = dice.uniform(0, self.wide), dice.uniform(0, self.high), dice.uniform(*POOL_SIZES)
+                if not any(tile in wells for tile in self._tiles_near(x, y, radius + POOLS_CLEAR)):
+                    self.pools.append([x, y, radius, 0.0, 0.0, BLOOM_FADES, 1e12])
+                    break
 
     def _set_currents(self):
         """Work out how fast water flows across each side of each tile, for good.
@@ -288,6 +362,36 @@ class Terrain:
         for tile in self.wells:
             new[tile] += VENT_YIELD
         self.broth = [min(MOST_BROTH, max(0.0, b)) for b in new]
+        if self.swarms:
+            self._swarm()
+
+    def _swarm(self):
+        """Move the swarms along, and gather what drifts elsewhere into them. There is no more broth for it, only in fewer places."""
+        rng, homes = self.rng, {}
+        for swarm in self.swarms:
+            swarm[2] += rng.gauss(0, SWARM_TURNS)
+            x, y = swarm[0] + math.cos(swarm[2]) * SWARM_SPEED * WEATHER_EVERY, swarm[1] + math.sin(swarm[2]) * SWARM_SPEED * WEATHER_EVERY
+            if self.wraps:
+                x, y = x % self.wide, y % self.high
+            if (self.wraps or 0 <= x < self.wide and 0 <= y < self.high) and self.depth[self.tile(x, y)] > 0.15:
+                swarm[0], swarm[1] = x, y
+            else:
+                swarm[2] += math.pi * rng.uniform(0.6, 1.4)      # back from the shore
+            homes.update((tile, MOST_BROTH - self.broth[tile]) for tile in self._tiles_near(swarm[0], swarm[1], SWARM_REACH) if self.depth[tile])
+        room, wells = sum(homes.values()), self._wells
+        loose = [i for i, _ in self.waters if i not in wells and i not in homes]
+        gathered = min(room, SWARM_GATHERS * sum(self.broth[i] for i in loose))
+        if gathered <= 0:
+            return
+        kept = 1 - gathered / sum(self.broth[i] for i in loose)
+        for i in loose:
+            self.broth[i] *= kept
+        for i, space in homes.items():
+            self.broth[i] += gathered * space / room
+
+    @property
+    def _wells(self):
+        return set(self.wells)
 
     def _flow(self, old, new):
         """Send what is dissolved in the water along with the current, from `old` into `new`."""
@@ -310,6 +414,8 @@ class Terrain:
         if self.plain:
             return
         self._renew()
+        if self.vents and VENT_SPEED and self.updates * WEATHER_EVERY >= VENTS_WAIT:
+            self._creep()
         if self.wells:
             self._simmer()
         self._bloom()

@@ -50,6 +50,7 @@ A save only opens in a version of the simulation that can go on with it exactly,
 **The world** is the live map. Its edges wrap around, unless you start it with walls.
 
 - Scroll to zoom, and drag to move. **Space** pauses.
+- **Panel** picks what is beside the map: the counts, the world's health in short, or nothing, so that the map has the window to itself. Creatures you click still show. **H** switches between them.
 - Click a creature to see its body, what it eats, its abilities and its nervous system, where whatever it lacks the parts for
   is faded. **F** follows it.
 - **What changed?** compares it with the species it came from, or with any other living species.
@@ -60,10 +61,12 @@ A save only opens in a version of the simulation that can go on with it exactly,
 - At 1× speed you can watch night fall. Faster than that it would flicker, so only the season is shown, beside the clock.
 - Faint streaks in the water show the currents, which never change. The *Currents* map shows them best: a main current winds
   right round the world, with eddies beside it and still water in between.
-- Purple patches are poison blooms. They drift about for a while, and hurt any animal inside.
+- Purple patches are poison blooms. They drift about for a while, and hurt any animal inside. Yellow pools are worse, but never move.
 - Brown circles are remains. They feed scavengers, then rot into the soil and the broth.
 
 ![A close-up of a grazer among its neighbors, with a panel of facts about it](docs/creature.png)
+
+**World health** checks the running world for five signs: animals take hold, hunters last, nothing takes over, new parts find a use, and senses spread. Each shows its goal. Give a world about 20,000 ticks before you judge it, and don't expect every world to have all five.
 
 **The museum** is the family tree, worked out from fossils. Only a few of the dead become fossils, so it has gaps, as a
 real fossil record does. Choose **Species as bars** for the clearest picture, and click anything to see what
@@ -137,6 +140,12 @@ within a species, and each color has a variety name, such as *viridis* for green
   a valid creature, so mutation can try anything. Mutation rates evolve too, and the children of parents that have lately
   been starving, parched, stifled or wounded mutate up to three times as much. After a hard enough time, the
   next child is also sure to have at least one change to its nerves.
+- **The map of parts.** Each body part's gene has a place on a square with a region for every kind of part, and small mutations move it about.
+  The trunk is near the middle, with ways out on every side, and the edges join up, so whatever goes off one side comes back on the other.
+  A part is full size around the middle of its region and next to nothing at the border. So a gill can't become a whisker at a stroke: it
+  has to dwindle first, and whatever it turns into starts tiny and cheap. A mouth borders eyes, antennae, whiskers, tentacles, flagella, spikes,
+  claws and roots. Genes for nerves and metabolism are walled off, and never turn into parts or each other. Worlds, zoo creatures and
+  addresses from before the map still open, with the same bodies.
 - **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water,
   a flagellum pushes a speck along but a bunch of them gets tangled, and a mouth's shape decides what it digests.
 - **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
@@ -148,8 +157,17 @@ within a species, and each color has a variety name, such as *viridis* for green
   Only what can move by itself gets to meet others, or can hold on to its food. A first flagellum just beats the current.
   Leaves send seeds far off, but everything else has its young at its side. The vents that life starts at are in calm water.
 - **Living on broth** takes a filter, which the first cells have, and a small body, as what it catches only soaks so far in. A
-  small mutation turns a filter into jaws, but nothing has the use of both, so whatever does that has to live by biting. The smallest cells
-  also breed cheaply and fast, so there is nearly always something at the bottom of the food chain.
+  small mutation turns part of a filter into jaws. The more jaws a body has, the less broth its filter catches, so a first tiny mouth
+  costs some broth and full-grown ones nearly all of it.
+  Even the least mouth has a fair bite, and each bit more adds less. The smallest cells also breed cheaply and fast, so there is nearly always something at the
+  bottom of the food chain.
+- **Food has to be touched.** Mouths, tentacles and threads only work on what they reach. A creature that stops at food shifts over it until a
+  mouth is there, so a mouth in front starts eating sooner than one underneath or behind.
+- **Each food needs its own tools.** Leaves are easy to find but hard to use: only broad, grinding jaws get much out of them. Flesh and
+  fruit give more and need little preparing, but have to be caught or found. No jaws can use wood.
+- **A kill is a feast for any mouth.** Even broad jaws get nearly half of what is in flesh, so grazers take it when they get the chance. The
+  narrower its jaws, the better an animal hunts, but the less it gets from leaves and broth.
+- **Stems and flesh.** The leafier a body, the more of it is stem. Stem is cheap to keep, but stiff and slow, and poor food for hunters.
 - **Leaves or a mouth.** A plant with a mouth loses light to neighbors without one, and only holds prey much smaller than
   itself. Rooted ones eat like a sundew, mostly for fertilizer, so it pays best on poor soil.
 - **Taking the land.** Seeds only sprout on the surface they came from, land or water, except on the shore, which counts as
@@ -161,10 +179,39 @@ within a species, and each color has a variety name, such as *viridis* for green
   Bitten leaves have ragged edges, and a chewed stem has pale bite marks.
 - **Hunting takes narrow jaws.** They bite deep into flesh, hold prey back, and leave wounds that bleed until they clot, so a hunter can
   strike once and follow. Broad jaws hardly hurt anything alive but the smallest specks, even with spikes. A poison gland behind narrow
-  jaws makes venom. One kill lasts: a full hunter leaves live prey alone, and its close family can share the carcass.
+  jaws makes venom. Hunters also lunge at prey they touch, and stay to finish what they have killed. One kill lasts: a full hunter
+  leaves live prey alone, and its close family can share the carcass.
+- **Tentacles wait for a meal.** They sting and hold small animals that touch them in the water, and feed their owner without a mouth, eyes or
+  nerves. They slow it down, get in the way of a filter, and are no use on land.
+- **Holdfasts keep a place in the current,** which brings a filter more broth, but whatever has one can hardly move.
+- **Threads live on the dead,** as a fungus does, and send out spores. Scavengers pick the flesh from what has died and leave the wood, which rots
+  very slowly and shades what grows there. Only threads can feed on it.
+- **Fruit is payment.** A plant puts energy into it, animals pick it without harming the plant, and its seeds come up wherever they have carried them. An animal that
+  gets most of its energy this way counts as a fruit eater.
 - **The old slow down.** Animals lose up to half their speed and healing over the last 40% of their lives, hunters too.
+- **Poison pools** stay where they are, on land and in water, and kill an animal that stays near the middle. Plants grow in them unharmed.
+  They look and smell to animals as blooms do, so senses that spot one spot both.
+- **Good ground comes in patches,** with poor ground between, so food is plentiful in some places and scarce in others.
+- **Vents creep about the sea floor** once life has had 5,000 ticks to get going, so nothing can live in one spot for good.
+- **Ground wears out for whatever stays on it.** Where one kind is packed together for thousands of ticks, staying alive there costs that
+  kind more and more, until it moves on, thins out or turns into something else. The first word of its name is its kind. Others don't mind, so they can take its place.
+- **Filters work best on the move.** One that hangs still in still water catches little. Swimming brings it more, at a cost, and so does a
+  holdfast in a strong current.
+- **Life starts with a simple animal brain.** It searches when hungry, rests when full, bolts from what hurts it, and turns to food as soon as it
+  has anything to see or smell with. It is all in genes that cost upkeep, so a line with no use for it, like a plant's, can lose it.
+- **Threads rot things slowly,** far more slowly than jaws eat, but they are all that can live on wood. They also overgrow leaves, so a body with
+  plenty of both catches little light.
+- **Mouths do best in front.** Creatures get straight ahead to their food much faster than sideways, and new mouths mostly start at the front.
+- **Animals pay attention.** Once one turns to something it sees, it keeps after it for a little while, even through a gap between its eyes,
+  unless something else is much nearer. What it touches and can't eat, such as dead wood, it then ignores for a while. Small bodies turn on the spot, and big ones take time to come about.
+  Whatever has roots in the ground doesn't turn at all.
+- **Krill** is what broth gathers into away from the vents: swarms that swim about the sea. The *Broth* map shows them.
+- **Big plants overshadow small ones.** The more leaf a plant has, the more light each of its leaves gets, so a crowd of seedlings thins out.
 - **Poison blooms** drift over land and sea, so there is no place that is always safe. Eyes see them coming, noses find them
   foul, and an antidote gland makes them harmless. Plants don't mind them.
+- **Most parts have a second use,** much weaker than that of the part made for it. Claws scratch, wood and spikes guard, roots and fruit store water,
+  threads and holdfasts draw a little water and goodness from the ground, and antennae, ears and
+  tentacles feel the current a little.
 - **Everything has a cost.** Each part and trait takes energy to grow or keep, so nothing is simply better.
 - **The world pushes back.** Plants shade each other and use up the soil, the dead feed it, and storms and tides move
   the water around. Days last 200 ticks and years 3,000. Leaves earn nothing at midnight and less in winter, and eyes

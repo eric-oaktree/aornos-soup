@@ -8,7 +8,7 @@ import math
 
 from body import CAMOUFLAGE, DAZZLE, HUE_BINS, UPKEEP, body_plan, grow, marking_of, scaled, sight_table, stats
 from nerves import BITE_HABIT, INNATE_GO, REST, NervousSystem, nerve_genes, neuron, wire
-from genome import FIELDS, gene
+from genome import FIELDS, GENE_SIZE, gene
 from metabolism import (DEEPEST, DORMANT_UPKEEP, PACE_AGES, PACE_FEEDS, PACE_MOVES, PACE_THIRST, POWER_MOVES, STORE,
                         STORE_UPKEEP, metabolic_traits)
 
@@ -19,8 +19,9 @@ BASE_UPKEEP = 0.06      # energy per tick just for existing, for the largest bod
 BASE_MASS = 4.0         # mass at which it is half that. A flat price would starve every small eater
 UPKEEP_RATE = 0.045
 NERVE_UPKEEP = 0.0005   # per nerve gene, so useless wiring has a small price. A speck pays about 0.02 in all
+ALL_SPEED = 0.5         # how fast everything moves by itself, compared with what its body allows. An experiment: 1 is the usual
 MOVE_COST = 0.004       # energy per unit of mass per unit moved, with ordinary muscles
-KIN_DIET = 0.1          # and whose ability to digest flesh is this close. Any looser, and the first of a line to turn to flesh take the
+KIN_DIET = 0.08          # and whose ability to digest flesh is this close. Any looser, and the first of a line to turn to flesh take the
                         # grazers around them for family, and starve among them
 BITE_STRENGTH = 0.08
 SPIKE_STRENGTH = 0.15   # extra damage per unit of spike when attacking with a mouth
@@ -28,9 +29,11 @@ BIG_GUARD = 2.0         # how fast a bite weakens on bigger flesh: twice the siz
 BLUNT = 0.2             # how well the broadest jaws bite live flesh, compared with the narrowest. Otherwise a crowd of grazers eats
                         # any cousin whose jaws have changed enough for it to look like a stranger, and nothing gets to be a hunter
 KEEN = 2.0              # and how well the narrowest do, compared with a bite of leaves
-SEIZE = 0.7             # share of its speed that prey loses while the narrowest jaws have hold of it. Bigger prey loses less
-SEIZED_FOR = 4          # ticks that a bite holds it for. The least it can be is the ticks between bites
-BLEEDS = 2.0            # what a wound from the narrowest jaws goes on to bleed, compared with the bite that made it. Nothing heals meanwhile
+SEIZE = 0.85            # share of its speed that prey loses while the narrowest jaws have hold of it. Bigger prey loses less
+SEIZED_FOR = 8          # ticks that a bite holds it for. The least it can be is the ticks between bites
+BLEEDS = 3.0            # what a wound from the narrowest jaws goes on to bleed, compared with the bite that made it. Nothing heals meanwhile
+LUNGE = 1.5             # how much faster than it swims an animal with the narrowest jaws shifts to get them onto live prey that touches it
+FINISHES = 2.5          # how much more its own kill is worth to it than other dead meat, or it would leave most of it for the next live prey
 CLOTS = 0.03            # share of its bleeding that stops per tick
 VENOM = 1.0             # harm per tick from each unit of poison that the narrowest jaws leave in a bite, in a body of mass 1
 VENOM_FADES = 0.015     # share of it that wears off per tick
@@ -51,12 +54,23 @@ SPECK_SAVES = 0.25      # share of the usual cost of growing a body that they ar
 SPECK_HASTE = 0.7       # and of the time it takes to grow up
 CHILDHOOD = 0.06        # share of its natural lifespan that growing up takes at the least, from the smallest size
 ATTACK_MEMORY = 30      # ticks an attacker is remembered
+BARE_WOOD = 0.95        # share of wood above which the dead have nothing left worth picking out
 MAX_HEAP = 12           # radius of the largest pile of remains
 FEED_RATE = 0.05        # share of a parent's energy it can pass on per tick
 FEED_RESERVE = 0.5      # a parent stops feeding below this multiple of its build cost
 FEED_KEPT = 0.9         # share of fed energy that reaches the child
 FULL_CHILD = 1.5        # a child is full at this multiple of its build cost
 MOTION_MEMORY = 40      # ticks a creature still counts as moving after it stops
+STING_STRENGTH = 0.12   # damage per tick from each unit of tentacle, to soft flesh that touches it in the water
+TOUCH = 0.5             # how close to a part something has to be to count as touching it
+STUN = 0.8              # share of its speed that prey no bigger than its captor loses in tentacles
+SCRAPS = 0.3            # how well tentacles work on the dead, which don't set them off
+STUNG_KEPT = 0.5        # share of its catch that a body can keep with no jaws, only what tentacles pass to the skin
+THREADS_KEEP = 0.7       # share of what threads take up that feeds their owner
+FRUIT_HOLDS = 3.0       # energy in each unit of ripe fruit
+FRUITING = 0.2          # how ripe the fruit has to be, as a share of that, for anything to pick it
+FRUIT_KEPT = 0.8        # share of a fruit that any mouth gets the good of. It is made to be eaten
+FRUIT_SCENT = 0.5       # how strongly each unit of energy in it smells, compared with a unit of mass
 ABSORB = 1.0            # how fast a mouth feeds with no nerves to work it, compared with biting
 BUDS = 0.2              # share of its leaves that no grazer can get at. Without any, a stripped plant could never earn enough to grow back
 BARE = 0.1              # share of its leaves below which a plant counts as stripped
@@ -117,30 +131,44 @@ def _instinct(prey, avoid, pace=0.9, wobble=0.4, appetite='always'):
 
 INSTINCT = _instinct('still side', 'deeper ahead')
 
+# What the first filter feeder is born with, on top of the innate habits: the mind of a simple animal. It is all in genes, and each costs upkeep,
+# so a line that has no use for it, like a plant's, can lose it wire by wire. It searches when hungry and rests when full, bolts from
+# whatever hurts it, and turns to food and from poison as soon as it has anything to see or smell them with.
+FIRST_BRAIN = (
+    wire('always', 'go', -0.1)
+    + wire('hunger', 'go', 1.0)
+    + wire('hunger', 'tumble', -0.3)        # straight on, while it searches
+    + wire('pain', 'go', 2.0)
+    + wire('attacker side', 'turn', -2.0)
+    + wire('still side', 'turn', 1.0)
+    + wire('smell side', 'turn', 1.0)
+    + wire('danger side', 'turn', -1.5)
+)
+
 # A plain starting animal: trunk, a pair of legs, a pair of eyes and a broad mouth.
 ANCESTOR = (
     gene(length=0.6, width=0.45, repeat=0.1, hue=0.45)
-    + gene(kind=0.25, attach=0.1, position=0.4, angle=0.75, length=0.4, mirror=0.8, repeat=0.2, hue=0.5)
-    + gene(kind=0.73, attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
-    + gene(kind=0.56, attach=0.4, position=0.95, angle=0.5, length=0.25, width=0.75, mirror=0.2, repeat=0.2, hue=0.0)
+    + gene(part='limb', attach=0.1, position=0.4, angle=0.75, length=0.4, mirror=0.8, repeat=0.2, hue=0.5)
+    + gene(part='eye', attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
+    + gene(part='mouth', attach=0.4, position=0.95, angle=0.5, length=0.25, width=0.75, mirror=0.2, repeat=0.2, hue=0.0)
     + INSTINCT
 )
 # The same animal for water: fins for legs, and gills.
 FISH = (
     gene(length=0.6, width=0.35, repeat=0.1, hue=0.6)
-    + gene(kind=0.31, attach=0.1, position=0.4, angle=0.7, length=0.5, width=0.5, mirror=0.8, repeat=0.2, hue=0.65)
-    + gene(kind=0.64, attach=0.4, position=0.6, angle=0.7, length=0.4, width=0.5, mirror=0.8, repeat=0.5, hue=0.0)
-    + gene(kind=0.73, attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
-    + gene(kind=0.56, attach=0.4, position=0.95, angle=0.5, length=0.25, width=0.75, mirror=0.2, repeat=0.2, hue=0.0)
+    + gene(part='fin', attach=0.1, position=0.4, angle=0.7, length=0.5, width=0.5, mirror=0.8, repeat=0.2, hue=0.65)
+    + gene(part='gill', attach=0.4, position=0.6, angle=0.7, length=0.4, width=0.5, mirror=0.8, repeat=0.5, hue=0.0)
+    + gene(part='eye', attach=0.4, position=0.85, angle=0.62, length=0.4, width=0.4, mirror=0.8, repeat=0.2, hue=0.35)
+    + gene(part='mouth', attach=0.4, position=0.95, angle=0.5, length=0.25, width=0.75, mirror=0.2, repeat=0.2, hue=0.0)
     + _instinct('still side', 'shallower ahead')
 )
 # A hunter: three pairs of long legs, far-seeing eyes, narrow jaws and a pair of spikes.
 HUNTER = (
     gene(length=0.6, width=0.2, repeat=0.1, hue=0.95)
-    + gene(kind=0.25, attach=0.1, position=0.3, angle=0.75, length=0.7, width=0.1, mirror=0.8, repeat=0.65, hue=0.98)
-    + gene(kind=0.73, attach=0.4, position=0.85, angle=0.58, length=0.9, width=0.7, mirror=0.8, repeat=0.2, hue=0.5)
-    + gene(kind=0.56, attach=0.4, position=0.95, angle=0.5, length=0.9, width=0.15, mirror=0.2, repeat=0.2, hue=0.0)
-    + gene(kind=0.44, attach=0.4, position=0.95, angle=0.55, length=0.5, mirror=0.8, repeat=0.2, hue=0.1)
+    + gene(part='limb', attach=0.1, position=0.3, angle=0.75, length=0.7, width=0.1, mirror=0.8, repeat=0.65, hue=0.98)
+    + gene(part='eye', attach=0.4, position=0.85, angle=0.58, length=0.9, width=0.7, mirror=0.8, repeat=0.2, hue=0.5)
+    + gene(part='mouth', attach=0.4, position=0.95, angle=0.5, length=0.9, width=0.15, mirror=0.2, repeat=0.2, hue=0.0)
+    + gene(part='spike', attach=0.4, position=0.95, angle=0.55, length=0.5, mirror=0.8, repeat=0.2, hue=0.1)
     # Hunt only when hungry: hunters that kill all they can soon starve together.
     # Prowl slowly and sprint at prey, since running all the time costs more than hunting
     # earns. Roam in long lines, or it searches the same empty patch until it starves.
@@ -150,34 +178,34 @@ HUNTER = (
 # A plain land plant: a small stem, two pairs of leaves and a pair of roots.
 PLANT = (
     gene(length=0.3, width=0.05, repeat=0.1, hue=0.27)
-    + gene(kind=0.96, attach=0.1, position=0.2, angle=0.7, length=0.5, width=0.5, mirror=0.8, repeat=0.7, hue=0.3)
-    + gene(kind=0.9, attach=0.1, position=0.1, angle=0.93, length=0.5, width=0.5, mirror=0.8, repeat=0.2, hue=0.1)
+    + gene(part='leaf', attach=0.1, position=0.2, angle=0.7, length=0.5, width=0.5, mirror=0.8, repeat=0.7, hue=0.3)
+    + gene(part='root', attach=0.1, position=0.1, angle=0.93, length=0.5, width=0.5, mirror=0.8, repeat=0.2, hue=0.1)
 )
 # A water plant needs no roots.
 WATER_PLANT = (
     gene(length=0.3, width=0.05, repeat=0.1, hue=0.4)
-    + gene(kind=0.96, attach=0.1, position=0.2, angle=0.6, length=0.7, width=0.3, mirror=0.8, repeat=0.7, hue=0.42)
+    + gene(part='leaf', attach=0.1, position=0.2, angle=0.6, length=0.7, width=0.3, mirror=0.8, repeat=0.7, hue=0.42)
 )
 
 # A speck in the water that lives on light, with two small leaves, a gill so that its children
 # can give up the leaves without drowning, and a flagellum that barely moves it.
 GERM = (
     gene(length=0.1, width=0.05, repeat=0.1, hue=0.4)
-    + gene(kind=0.96, attach=0.1, position=0.2, length=0.3, width=0.3, repeat=0.1, hue=0.42)
-    + gene(kind=0.64, attach=0.4, position=0.6, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.5)
-    + gene(kind=0.275, attach=0.1, position=0, angle=0, length=0.3, width=0.3, mirror=0, repeat=0.1, hue=0.4)
+    + gene(part='leaf', attach=0.1, position=0.2, length=0.3, width=0.3, repeat=0.1, hue=0.42)
+    + gene(part='gill', attach=0.4, position=0.6, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.5)
+    + gene(part='flagellum', attach=0.1, position=0, angle=0, length=0.3, width=0.3, mirror=0, repeat=0.1, hue=0.4)
 )
 
 # The simplest thing that can live, and the ancestor of everything: the same speck with no
 # leaves. It has no jaws or limbs either, and only the nerves that everything is born with.
 # It lives on broth, the food dissolved in the water, which it catches with a small filter.
-FILTER = gene(kind=0.515, attach=0.1, position=0.95, angle=0.5, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.1)
-SOAKER = GERM[:9] + FILTER + GERM[18:]
-FIRST_LEAF = GERM[9:18]     # all it takes to turn one into the other
+FILTER = gene(part='filter', attach=0.1, position=0.95, angle=0.5, length=0.2, width=0.2, mirror=0.2, repeat=0.1, hue=0.1)
+SOAKER = GERM[:GENE_SIZE] + FILTER + GERM[2 * GENE_SIZE:]
+FIRST_LEAF = GERM[GENE_SIZE:2 * GENE_SIZE]     # all it takes to turn one into the other
 
-ROLES = {'light': 'plant', 'plants': 'grazer', 'animals': 'hunter', 'remains': 'scavenger', 'broth': 'soaker'}   # by main food
+ROLES = {'light': 'plant', 'plants': 'grazer', 'fruit': 'fruiter', 'animals': 'hunter', 'remains': 'scavenger', 'broth': 'soaker'}   # by main food
 WAYS = {'plant': 'plant', 'mixed': 'mixed feeder', 'grazer': 'grazer', 'hunter': 'hunter', 'scavenger': 'scavenger',
-        'soaker': 'broth feeder'}
+        'soaker': 'broth feeder', 'fruiter': 'fruit eater'}
 MIXED = 0.1             # share of its energy a creature living on light gets by eating before it is no mere plant
 
 _KIND, _POSITION, _MIRROR = (FIELDS.index(name) for name in ('kind', 'position', 'mirror'))
@@ -258,9 +286,16 @@ class Creature:
         self.last_moved = -MOTION_MEMORY    # its age when it last moved
         self.water = self.vitals['tank']
         self.last_smell = 0.0
+        self.worn = 0.0         # how much more it takes to live here, where its own kind has been for too long
         self.strain = 0.0       # how hard its life has lately been, 0 to 1
         self.ordeal = 0.0       # the hardest it has been since its last child
         self.fed = 0.0          # what a rooted plant has left of its prey to use as fertilizer, in energy
+        self.ripe = 0.0         # the energy in its fruit
+        self.reeling = 0.0      # degrees that it still has to turn to finish a tumble
+        self.minding = [(None, 0), (None, 0)]   # the still and the moving thing that it is after, each with its age when it last saw it
+        self.bored = []         # still things that it found to be no use as food, each with its age when it forgets that
+        self.carrier = None     # what last ate some, and carries the seeds
+        self.carried_at = 0     # its age when that was
         self.pace = 0.0         # how fast it is moving under its own power, which others can hear
         self.calling = self.clicking = False    # an alarm to its family, and a click to listen for echoes of
         self.choking = 0.0
@@ -285,6 +320,8 @@ class Creature:
         v = stats(parts) | self.metabolism
         v['bite'] *= self.appetite
         v['soak'] *= self.appetite
+        v['sting'] *= self.appetite
+        v['threads'] *= self.appetite
         quick = v['metabolic_pace'] ** PACE_MOVES * v['muscle_power'] ** POWER_MOVES
         v['speed'] *= quick
         v['swim'] *= quick
@@ -298,6 +335,7 @@ class Creature:
         v = self.vitals = self.adult if size == 1 else self._abilities(parts)
         self.sight = sight_table(parts)
         left, top, right, bottom = bounds(parts)
+        self._lay_out(parts, (left + right) / 2, (top + bottom) / 2)
         self.radius = max(3.0, max(right - left, bottom - top) / 2 * SCALE * 0.8)
         mass = v['mass']
         self.build_cost = mass * BUILD_COST * (1 - SPECK_SAVES * self.tiny)
@@ -311,6 +349,49 @@ class Creature:
         self.upkeep *= self.years ** (REPAIR * (1 - spared))
         self.upkeep *= (v['metabolic_pace'] * (1 + STORE_UPKEEP * (v['energy_store'] / STORE - 1))
                         * (1 + DORMANT_UPKEEP * v['dormancy']))
+
+    def _lay_out(self, parts, x, y):
+        """Note where the parts that feed it are, in world units from its middle, as if it faced along x."""
+        def at(spot):
+            return (spot[0] - x) * SCALE, (spot[1] - y) * SCALE
+        mouths = [p for p in parts if p.kind == 'mouth']
+        gape = sum(p.length * p.width for p in mouths) or 1
+        # (x, y, half its width, its share of all its jaws, the way it points in degrees)
+        self.mouths = [(*at(p.tip), p.width * SCALE / 2, p.length * p.width / gape, math.degrees(p.angle)) for p in mouths]
+        self.stings, self.threads = ([(*at((p.x, p.y)), *at(p.tip)) for p in parts if p.kind == kind] for kind in ('tentacle', 'threads'))
+        self.span = max((math.hypot(line[2], line[3]) for line in self.stings + self.threads), default=0.0)
+
+    def _seen_from(self, distance, direction):
+        """Where something is from its middle, as if it faced along x."""
+        turned = math.radians(direction - self.facing)
+        return math.cos(turned) * distance, math.sin(turned) * distance
+
+    def mouthing(self, distance, direction, radius):
+        """The share of its jaws that touch something of this radius, this far off in this direction."""
+        x, y = self._seen_from(distance, direction)
+        return min(1.0, sum(share for tip_x, tip_y, gape, share, _ in self.mouths if math.hypot(x - tip_x, y - tip_y) <= radius + gape + TOUCH))
+
+    def short_of(self, distance, direction, radius):
+        """How far its nearest mouth is from something, as (gap, direction in degrees). The gap is 0 if a mouth is on it."""
+        x, y = self._seen_from(distance, direction)
+        gaps = [(max(0.0, math.hypot(x - tip_x, y - tip_y) - radius - gape - TOUCH), math.degrees(math.atan2(y - tip_y, x - tip_x)) + self.facing)
+                for tip_x, tip_y, gape, *_ in self.mouths]
+        return min(gaps, default=(0.0, direction))
+
+    def turn_to(self, direction):
+        """How far to turn, in degrees, to point the handiest mouth in this direction."""
+        turns = [(direction - self.facing - points + 180) % 360 - 180 for *_, points in self.mouths]
+        return min(turns, key=abs, default=0.0)
+
+    def entangles(self, lines, distance, direction, radius):
+        """The share of these parts, each a line from base to tip, that touch something."""
+        x, y = self._seen_from(distance, direction)
+        touching = 0
+        for from_x, from_y, to_x, to_y in lines:
+            across, up = to_x - from_x, to_y - from_y
+            along = min(1.0, max(0.0, ((x - from_x) * across + (y - from_y) * up) / (across * across + up * up or 1)))
+            touching += math.hypot(x - from_x - across * along, y - from_y - up * along) <= radius + TOUCH
+        return touching / len(lines) if lines else 0.0
 
     @property
     def grown(self):
@@ -345,7 +426,7 @@ class Creature:
         for child in self.young:
             child.parents = [p for p in child.parents if p is not self]
         self.young = []
-        self.bitten_by = None
+        self.bitten_by = self.carrier = None
 
     def leave_home(self):
         for parent in self.parents:
@@ -368,7 +449,9 @@ class Creature:
         if self.is_plant:
             return 'plant'
         if not self.vitals['bite']:
-            return 'soaker'
+            if self.vitals['filter']:
+                return 'soaker'
+            return 'hunter' if self.vitals['sting'] else 'scavenger' if self.vitals['threads'] else 'soaker'
         return 'hunter' if self.vitals['digest_flesh'] > self.vitals['digest_leaf'] else 'grazer'
 
     @property
@@ -399,6 +482,11 @@ class Creature:
         return self.is_plant and self.tiny < 0.5 and self.edible_leaves < BARE
 
     @property
+    def fruiting(self):
+        """Whether it has fruit worth picking."""
+        return self.ripe > FRUITING * FRUIT_HOLDS * self.vitals['fruit']
+
+    @property
     def moving(self):
         return self.age - self.last_moved < MOTION_MEMORY
 
@@ -418,7 +506,7 @@ class Creature:
         strength = v['mass'] * near * (1 - v['masked']) * (1 + SCENT_LURE * v['lure'] + SCENT_STINK * v['stink'])
         strength *= 1 - FOUL * v['stink'] * near
         if self.is_plant:
-            return strength * (self.foliage if self.lost and v['leafage'] else 1.0), 0.0
+            return strength * (self.foliage if self.lost and v['leafage'] else 1.0) + FRUIT_SCENT * self.ripe * near, 0.0
         strength *= 1 + SCENT_BLOOD * min(1.0, self.lost)
         return strength * v['lure'], strength * (1 - v['lure'])
 
@@ -441,7 +529,7 @@ class Creature:
     @property
     def is_plant(self):
         """Whether its body is plant matter: mostly leaf, or at least with leaves and no mouth."""
-        return self.vitals['leafiness'] > 0.5 or bool(self.vitals['light']) and not self.vitals['bite']
+        return self.vitals['green'] > 0.75 or bool(self.vitals['light']) and not self.vitals['bite']
 
     @property
     def alive(self):
@@ -477,7 +565,7 @@ class Creature:
         v = self.vitals
         land = v['speed'] * (0.2 + 0.8 * v['grip'] if rock else 1.0)
         wet = min(1.0, depth * 2)
-        return (land * (1 - wet) + v['swim'] * wet) / self.load
+        return ALL_SPEED * (land * (1 - wet) + v['swim'] * wet) / self.load
 
     def breath(self, depth):
         """How well it breathes here, 0 to 1. In the shallows it can still reach the air."""
@@ -527,7 +615,7 @@ class Creature:
         size = other.vitals['mass'] / (self.vitals['mass'] * (1 + SPIKE_REACH * self.vitals['attack']))
         if size <= 1:
             return 1.0
-        leafy = other.vitals['leafiness']
+        leafy = other.vitals['green']
         return leafy + (1 - leafy) * size ** -BIG_GUARD
 
     def cuts(self, other):
@@ -535,7 +623,7 @@ class Creature:
         if other.is_plant or isinstance(other, Remains):
             return 1.0
         sharp = BLUNT + (KEEN - BLUNT) * self.vitals['flesh_jaws']
-        return max(sharp, sharp + (1 - sharp) * max(other.tiny, other.vitals['leafiness']))
+        return max(sharp, sharp + (1 - sharp) * max(other.tiny, other.vitals['green']))
 
     @property
     def sated(self):
@@ -571,33 +659,71 @@ class Creature:
         """Damage per tick to `other`. Spikes help, but it takes a mouth to eat."""
         if not self.vitals['bite']:
             return 0.0
-        strength = self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
+        strength = self.vitals['bite'] * BITE_STRENGTH + (self.vitals['attack'] + self.vitals['scratches']) * SPIKE_STRENGTH
         return strength / (1 + other.protection) * self.hold(other) * self.cuts(other)
+
+    def snares(self, other):
+        """How much of a sting tells on `other`, 0 to 1. Tentacles go off at whatever swims into them, but only small prey stays caught."""
+        if isinstance(other, Remains):
+            return SCRAPS * (1 - other.vitals['woody'])
+        return 0.0 if other.is_plant else self.grip_on(other) / (1 + other.protection)
+
+    def sting(self, other, strength=1.0):
+        """Sting and hold live prey, and take in what comes off it. Returns the energy that was in that."""
+        if isinstance(other, Remains):
+            return other.rot(other.pick(self.vitals['sting'] * STING_STRENGTH * strength * SCRAPS) / other.vitals['health'])
+        share = min(self.vitals['sting'] * STING_STRENGTH * strength * self.snares(other), max(0.0, other.health)) / other.vitals['health']
+        part = other.stored_in(share)
+        other.health -= share * other.vitals['health']
+        other.lost += share
+        other.bitten_by, other.bitten_at = self, other.age
+        other.wounded_by = [self.id, *self.parentage]
+        other.seized = STUN * min(1.0, self.vitals['mass'] / other.vitals['mass'])
+        stored = other.energy * part
+        other.energy -= stored
+        proof = self.vitals['poison'] + ANTIDOTE * self.vitals['antidote']
+        self.health -= strength * max(0.0, other.vitals['poison'] - proof) * POISON_STRENGTH
+        return other.build_cost * share + stored
 
     @property
     def protection(self):
-        return self.vitals['armor'] + self.vitals['scales'] * SCALE_ARMOR
+        return self.vitals['armor'] + self.vitals['scales'] * SCALE_ARMOR + self.vitals['guards']
 
     def digestion(self, other):
         """The share of `other`'s energy it could keep."""
+        if other.fruiting:
+            return FRUIT_KEPT * (1 - LEAFY_GUT * self.vitals['leafiness']) * (1 - TOLERANT_GUT * self.vitals['tolerant_gut'])
         if other.above < 0.01:
             return 0.0      # eaten to the ground
         # A plant's stem and roots are plant food too, not flesh.
-        leafy = 1.0 if other.is_plant else other.vitals['leafiness']
+        leafy = 1.0 if other.is_plant else other.vitals['green']
         gut = 1 - LEAFY_GUT * self.vitals['leafiness']
         if not other.is_plant or isinstance(other, Remains):
-            gut *= 1 - other.vitals['woody']        # nothing digests wood
+            gut *= 1 - other.vitals['woody']        # nothing with a mouth digests wood
+            if other.vitals['woody'] > BARE_WOOD:
+                return 0.0
         elif not other.edible_leaves:         # the leaves went first, and have no wood in them
             gut *= (STEM_FOOD + (1 - STEM_FOOD) * other.tiny) * max(0.0, 1 - other.vitals['woody'] / (1 - other.vitals['leafage']))
         gut *= 1 - TOLERANT_GUT * self.vitals['tolerant_gut']
         return gut * (self.vitals['digest_leaf'] * leafy + self.vitals['digest_flesh'] * (1 - leafy))
+
+    def stored_in(self, share):
+        """The part of its energy that goes with this share of its whole body, when some of that may be gone already."""
+        return min(1.0, share / max(share, 1 - self.lost)) if share > 0 else 0.0
+
+    def relish(self, other):
+        """How much more it wants this than its use as food says. A hunter stays to finish what it killed."""
+        return 1 + (FINISHES - 1) * self.vitals['flesh_jaws'] if isinstance(other, Remains) and other.hunted_by(self) else 1.0
 
     def bite(self, other, strength=1.0):
         """Take a bite. The share of health removed is the share of energy gained."""
         # What a rooted plant has underground is out of reach.
         safe = other.vitals['buried'] * other.vitals['health'] if other.held else 0.0
         damage = min(self.bite_damage(other) * strength, max(0.0, other.health - safe))
+        if isinstance(other, Remains):
+            damage = other.pick(damage)
         share = damage / other.vitals['health']
+        part = other.stored_in(share)
         other.health -= damage
         other.lost += share
         other.bitten_by, other.bitten_at = self, other.age
@@ -607,10 +733,10 @@ class Creature:
                 other.wound(self, damage, strength)
                 other.wounded_by = [self.id, *self.parentage]
             other.seized = 0.0 if self.vitals['light'] else SEIZE * self.vitals['flesh_jaws'] * min(1.0, self.vitals['mass'] / other.vitals['mass'])
-        stored = other.energy * share
+        stored = other.energy * part
         other.energy -= stored
         # Being spiky hurts whoever is biting, and so does poison, unless the biter has as much itself or an antidote.
-        self.health -= strength * other.vitals['attack'] * BITE_STRENGTH / (1 + self.protection)
+        self.health -= strength * (other.vitals['attack'] + other.vitals['pricks']) * BITE_STRENGTH / (1 + self.protection)
         proof = self.vitals['poison'] + ANTIDOTE * self.vitals['antidote']
         self.health -= strength * max(0.0, other.vitals['poison'] - proof) * POISON_STRENGTH
         return other.build_cost * share + stored
@@ -639,7 +765,7 @@ class Creature:
 
     def fight(self, other, ticks=1):
         """Hurt an attacker without eating it. Works without a mouth, but spikes help a lot."""
-        strength = (self.vitals['bite'] * BITE_STRENGTH + self.vitals['attack'] * SPIKE_STRENGTH
+        strength = (self.vitals['bite'] * BITE_STRENGTH + (self.vitals['attack'] + self.vitals['scratches']) * SPIKE_STRENGTH
                     + self.vitals['mass'] * self.vitals['muscle_power'] * RAM_STRENGTH)
         other.health -= strength / (1 + other.protection) * ticks
         self.energy -= self.vitals['mass'] * self.vitals['muscle_power'] * FIGHT_COST * ticks
@@ -659,7 +785,7 @@ class Remains:
     It has just enough of a creature's attributes to be seen, smelled and bitten like one.
     """
     role = 'remains'
-    lives_on_light = held = False
+    lives_on_light = held = fruiting = False
     protection = 0.0
     above = 1.0
     stripped = False
@@ -681,8 +807,8 @@ class Remains:
         self.health = v['health'] * max(0.0, 1 - creature.lost)
         # Poison breaks down but wood stays wood. Nothing takes remains for family: no
         # living thing digests flesh this well.
-        self.vitals = {'health': v['health'], 'mass': v['mass'], 'leafiness': v['leafiness'],
-                       'woody': v['woody'], 'poison': 0.0, 'bitter': 0.0, 'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'digest_flesh': 9.0}
+        self.vitals = {'health': v['health'], 'mass': v['mass'], 'leafiness': v['leafiness'], 'green': v['green'],
+                       'woody': v['woody'], 'poison': 0.0, 'bitter': 0.0, 'light': 0.0, 'armor': 0.0, 'attack': 0.0, 'pricks': 0.0, 'guards': 0.0, 'digest_flesh': 9.0}
         self.lost = creature.lost
         self.bitten_by, self.bitten_at = None, 0
         # Whatever killed it, for it is no scavenger that eats what it hunted down, nor is its family.
@@ -705,13 +831,14 @@ class Remains:
     def add(self, other):
         """Pile another body onto this one."""
         mine, both = self.vitals, self.health + other.health
-        leafy = [1.0 if r.is_plant else r.vitals['leafiness'] for r in (self, other)]
+        leafy = [1.0 if r.is_plant else r.vitals['green'] for r in (self, other)]
         weights = [r.vitals['mass'] * r.left for r in (self, other)]
         mine['woody'] = sum(r.vitals['woody'] * w for r, w in zip((self, other), weights)) / (sum(weights) or 1)
         # What has already gone from either is left out, so the pile starts whole.
         self.build_cost = sum(r.build_cost * r.left for r in (self, other))
         mine['mass'] = sum(r.vitals['mass'] * r.left for r in (self, other))
         mine['leafiness'] = (leafy[0] * self.health + leafy[1] * other.health) / both
+        mine['green'] = mine['leafiness']
         self.is_plant = self.is_plant and other.is_plant
         self.radius = min(MAX_HEAP, math.hypot(self.radius, other.radius))
         self.energy += other.energy
@@ -721,10 +848,24 @@ class Remains:
     def left(self):
         return max(0.0, self.health / self.vitals['health'])
 
+    def stored_in(self, share):
+        """The part of its energy that goes with this share of the whole body, when some of that is gone already."""
+        return min(1.0, share / self.left) if self.left else 1.0
+
+    def pick(self, damage):
+        """Take the flesh out of a bite this big and leave the wood, which makes up more of what is left. Returns how much came off."""
+        woody = self.vitals['woody']
+        picked = damage * (1 - woody)
+        if woody and self.health > picked:
+            self.vitals['woody'] = min(1.0, woody * self.health / (self.health - picked))
+        return picked
+
     def rot(self, share):
         """Lose a share of the whole body, and return the energy that was in it."""
         share = min(share, self.health / self.vitals['health'])
-        rotted = self.build_cost * share + self.energy * share
-        self.health -= self.vitals['health'] * share
-        self.energy *= 1 - share
+        part = self.stored_in(share)
+        rotted = self.build_cost * share + self.energy * part
+        # A rounding error left over from the last of it would be a body with next to nothing in it that never quite goes away.
+        self.health = max(0.0, self.health - self.vitals['health'] * share) if part < 1 else 0.0
+        self.energy *= 1 - part
         return rotted
