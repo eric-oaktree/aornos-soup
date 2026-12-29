@@ -30,3 +30,25 @@ jobs:
           uv run world.py --ticks 500 --seed 1 --save
           uv run world.py --load latest --ticks 500 --save
           uv run chronicle.py > /dev/null
+
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]       # both must get the same results, to the last bit
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Carry the rules over from Python, which must change nothing
+        run: |
+          uv run engine/export.py
+          git diff --exit-code engine
+      - name: Check the engine
+        working-directory: engine
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test

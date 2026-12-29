@@ -1,6 +1,6 @@
 # 0.2.0: deep into one world, fast
 
-**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on.
+**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So is milestone 2, in [engine](../engine/README.md).
 
 ## Summary
 
@@ -253,7 +253,7 @@ Each can be merged by itself, and 0.1.x goes on working until the last.
 
 1. **Prove it.** *Done.* Sensing, thinking and moving only, on a real saved world, with the new layout and threads.
    *Go on if* the measurements make 600 ticks/s on one thread and 900 on all cores believable for a medium world. If not, rethink before porting the rest.
-2. **Bodies and DNA.** Genes, bodies, metabolism, nerves, mating and names. *Done when* every example matches.
+2. **Bodies and DNA.** *Done.* Genes, bodies, metabolism, nerves, mating and names. *Done when* every example matches.
 3. **The plain tick.** Terrain, the world, and reading 0.1 worlds for tests. *Done when* it matches tick by tick. The rules then move to Rust.
 4. **The parallel tick, `run` and `batch`.** *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
 5. **Only the mouth bites**, and rebalancing. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
