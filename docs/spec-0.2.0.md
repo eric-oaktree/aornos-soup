@@ -1,6 +1,6 @@
 # 0.2.0: deep into one world, fast
 
-**Status:** the main decisions are made (see the end). Nothing is built yet.
+**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on.
 
 ## Summary
 
@@ -48,7 +48,8 @@ Share of each tick in those two worlds (timed with extra measuring code, which e
 
 ## Goals
 
-These are targets, not predictions. Milestone 1 tests the first two before most of the work is done.
+These are targets, not predictions. Milestone 1 ran the largest part of the rules in Rust: 1,100 to 2,800 ticks/s on one thread, and up to 3,800 to 7,000 on several. With an
+estimate for the parts it left out, the first three look within reach.
 
 | | Now | Target |
 |---|---|---|
@@ -118,13 +119,19 @@ In 0.2.0 everyone decides at once from the same picture of the world, and then i
 | 1. World | Time, light, weather, tides, blooms | One thread, or by rows on big maps |
 | 2. Sort | Put creatures and remains in order of grid square, then id | In parallel |
 | 3. Light | Share out each square's light | In parallel, by square |
-| 4. Decide | Sense, think, and write down what to do. **Changes nothing that others can see** | In parallel, by creature |
-| 5. Live and move | Upkeep, breathing, healing, growing, drifting, swimming | In parallel, each only changes itself |
+| 4. Decide | Sense and think, from a snapshot of how everyone was when the tick began | In parallel, by creature |
+| 5. Live and move | Upkeep, breathing, healing, growing, drifting, swimming. Each only changes itself | In the same pass as step 4 |
 | 6. Settle | Bites, fights, feeding the young, broth, soil | In parallel, by who or what is affected |
 | 7. Breed | Choose mates, make children, pay for them, name them | Children in parallel, the rest in order of id |
 | 8. Die | Remains, fossils, samples | One thread |
 
-Step 4 is where thinking worlds spend most of their time, and it needs no locks at all.
+Steps 4 and 5 are where most of the time goes. As nobody can see what another is changing, they need no locks, and threads are waited for only once.
+
+**Threads must not make things worse.** In the speed test, four threads on a computer busy with other programs were several times slower than one, as each tick waits for
+whichever thread the system has paused. So the engine keeps timing itself, and uses fewer threads whenever that is faster. This can't change the results.
+
+**Sorting comes next.** It ran on one thread in the speed test, which limited medium worlds and held big ones to a gain of two. It has to be made parallel, or updated
+only for what has moved.
 
 ### Rules for when two things happen at once
 
@@ -171,6 +178,9 @@ Maps are made with the new dice too, so an old seed gives another world.
 
 - What most steps need (place, energy, health, size, flags) is kept in one plain array per value, sorted by grid square, so that neighbors
   in the world are neighbors in memory.
+- What a creature sees is kept as one short record per eye: where it points, how wide it sees, and how far for each color. Today's table for each creature takes 34 kB.
+- Senses that none of a creature's nerves listen to aren't worked out. With the records above and a quick test of distance before the costly one of direction, this made
+  the speed test up to 39% faster without changing what anyone does.
 - What rarely changes (DNA, parts, abilities, sight, wiring) is kept once per creature and worked out only at birth and at each step of growth.
 - Creatures refer to each other by id, not by pointer.
 - Numbers stay 64-bit at first, to compare with Python. Smaller ones may be faster, and can be tried once everything matches.
@@ -241,7 +251,7 @@ The 244 tests in Python are ported along with what they test. The plain version 
 
 Each can be merged by itself, and 0.1.x goes on working until the last.
 
-1. **Prove it.** Sensing, thinking and moving only, on a real saved world, with the new layout and threads.
+1. **Prove it.** *Done.* Sensing, thinking and moving only, on a real saved world, with the new layout and threads.
    *Go on if* the measurements make 600 ticks/s on one thread and 900 on all cores believable for a medium world. If not, rethink before porting the rest.
 2. **Bodies and DNA.** Genes, bodies, metabolism, nerves, mating and names. *Done when* every example matches.
 3. **The plain tick.** Terrain, the world, and reading 0.1 worlds for tests. *Done when* it matches tick by tick. The rules then move to Rust.
@@ -258,7 +268,8 @@ Milestones 5 and 6 don't depend on each other.
 |---|---|
 | Acting all at once changes who thrives, such as hunters, which were only just made to work | The comparison in step 3 above, with time set aside to rebalance in milestone 5 |
 | Biting only with the mouth starves the first eaters | Compare before and after over the same seeds, then the two remedies described above |
-| Threads gain little in medium worlds, which matter most | Milestone 1 measures it. Few waits per tick, and no more threads than help. If one thread is fast enough, that is fine too |
+| Threads gain little in medium worlds, which matter most | They gained 2 to 3.7 times in the speed test, and one thread may be enough by itself |
+| A busy computer makes several threads slower than one | The engine times itself and uses fewer |
 | `sin`, `exp` and others differ slightly between Python and Rust, and now and then flip a decision | Allow for tiny differences, and look into each decision that flips |
 | Python and Rust drift apart during the port | Fresh examples after each change, and a short time between milestones 2 and 3 |
 | Many creatures crowd into a few grid squares, so some threads do most of the work | Hand out work in small pieces, and measure with a crowded world too |
