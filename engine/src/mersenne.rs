@@ -2,6 +2,7 @@
 use crate::chance::Chance;
 use crate::maths::{cos, ln, sin, TAU};
 use serde::Deserialize;
+use sha2::{Digest, Sha512};
 
 const N: usize = 624;
 
@@ -24,16 +25,28 @@ impl From<(u32, Vec<u32>, Option<f64>)> for Mersenne {
 
 impl Mersenne {
     pub fn new(seed: u64) -> Self {
+        let key = [seed as u32, (seed >> 32) as u32];
+        Self::from_key(if key[1] == 0 { &key[..1] } else { &key })
+    }
+
+    /// `random.Random(text)`
+    pub fn from_text(text: &str) -> Self {
+        // The text and its digest, read as one big number, lowest word first.
+        let bytes = [text.as_bytes(), Sha512::digest(text).as_slice()].concat();
+        let word = |four: &[u8]| four.iter().fold(0, |word, byte| word << 8 | *byte as u32);
+        let key: Vec<u32> = bytes.rchunks(4).map(word).collect();
+        Self::from_key(&key)
+    }
+
+    fn from_key(key: &[u32]) -> Self {
         let mut s = vec![0u32; N];
         s[0] = 19_650_218;
         for i in 1..N {
             s[i] = 1_812_433_253u32.wrapping_mul(s[i - 1] ^ (s[i - 1] >> 30)).wrapping_add(i as u32);
         }
-        let key = [seed as u32, (seed >> 32) as u32];
-        let key = if key[1] == 0 { &key[..1] } else { &key };
         let (mut i, mut j) = (1, 0);
         let mixed = |s: &[u32], i: usize, by: u32| s[i] ^ (s[i - 1] ^ (s[i - 1] >> 30)).wrapping_mul(by);
-        for _ in 0..N {
+        for _ in 0..N.max(key.len()) {
             s[i] = mixed(&s, i, 1_664_525).wrapping_add(key[j]).wrapping_add(j as u32);
             i += 1;
             j = (j + 1) % key.len();

@@ -1,6 +1,6 @@
 # The 0.2.0 engine
 
-A port of the simulation to Rust, planned in [the spec](../docs/spec-0.2.0.md). It isn't used by the app yet. So far it does all that 0.1 does in a
+A port of the simulation to Rust, planned in [the spec](../docs/spec-0.2.0.md). It isn't used by the app yet. So far it does all that 0.1.4 does in a
 tick, one creature at a time, and gets exactly the same worlds. It leaves out what only watches: the family tree, the chronicle, and all of a fossil but its name.
 
     uv run engine/export.py     # from the main folder, first: the rules and examples from Python
@@ -24,9 +24,12 @@ about any that don't.
 **How worlds are compared.** `trace.py` runs worlds in Python and writes down a fingerprint of every number after each tick. `follow` runs them again in Rust and stops at
 the first tick where any differs, even in its last bit. That works because this engine can throw Python's own dice (`mersenne.rs`), and with `system-maths` takes its
 sines and powers from the same place. The standard set has young worlds of every sort, and two crowds of oddities, as stripes, echoes and traps are rare in young
-worlds. `trace.py` also takes a save, and `--dump` shows the numbers that differ.
+worlds. The crowds also start with ripe fruit, worn ground and vents on the move, which would take thousands of ticks to come about. After porting a rule, break it on
+purpose and see that a trace notices, or it isn't tested. `trace.py` also takes a save, and `--dump` shows the numbers that differ.
 
 On a Mac, `trace.py` turns off PyPy's compiler, which makes it slow. With it on, PyPy 8.0.1 sometimes got numbers wrong there, and differently from run to run. On Linux it
 didn't.
 
 **Kept for now:** in 0.1, a parent that bit its own young may defend them by ramming itself. So it does here, until the comparison is no longer needed.
+The same goes for two slips with things that 0.1 tells apart by which object they are: until a creature has seen something still, it also passes over moving things that it
+once found useless, and a root gene that has moved is compared with its copies after it has itself been changed.

@@ -8,6 +8,7 @@ use crate::mersenne::Mersenne;
 use crate::rules::Rules;
 use crate::settings::Settings;
 use serde::Deserialize;
+use std::f64::consts::PI;
 
 /// How much water crosses the left, right, top and bottom side of a tile.
 type Flow = [f64; 4];
@@ -52,6 +53,22 @@ impl Bloom {
     }
 }
 
+/// Something that wanders over the sea floor or through the water: a vent that broth wells up from, or a swarm of krill, which is what
+/// broth away from the vents gathers into.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(from = "[f64; 3]")]
+pub struct Drifter {
+    pub x: f64,
+    pub y: f64,
+    /// The way it goes, in radians.
+    pub way: f64,
+}
+impl From<[f64; 3]> for Drifter {
+    fn from([x, y, way]: [f64; 3]) -> Self {
+        Drifter { x, y, way }
+    }
+}
+
 /// The names are those of 0.1, which it can be read from.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -75,6 +92,10 @@ pub struct Terrain {
     pub storms: Vec<Storm>,
     pub most_blooms: f64,
     pub blooms: Vec<Bloom>,
+    /// Poison that never moves nor fades.
+    pub pools: Vec<Bloom>,
+    pub swarms: Vec<Drifter>,
+    pub vents: Vec<Drifter>,
     /// How high the ground is.
     #[serde(rename = "height")]
     pub ground: Vec<f64>,
@@ -117,6 +138,16 @@ fn speed(flow: &Flow) -> f64 {
 /// Python's `round(v, 4)`.
 fn round4(v: f64) -> f64 {
     format!("{v:.4}").parse().expect("it was just written")
+}
+
+/// Python's `repr` of a value from 0 to 1.
+fn repr(v: f64) -> String {
+    if v == 0.0 || v >= 1e-4 {
+        return format!("{v:?}");
+    }
+    let short = format!("{v:e}");
+    let (digits, power) = short.split_once("e-").expect("it is small");
+    format!("{digits}e-{power:0>2}")
 }
 
 /// Keeps a share between 0 and 1.
@@ -164,6 +195,10 @@ impl Terrain {
         t.rock = rough.iter().zip(&t.ground).map(rocky).collect();
         let soil = t.smooth_field(8, 2.0, rules, rng);
         t.fertility = soil.iter().zip(&t.rock).map(|(f, rock)| if *rock > 0.0 { f * 0.15 } else { *f }).collect();
+        // These dice are its own, so that the land is laid out as it would be without what follows.
+        let start: Vec<String> = t.ground.iter().take(9).map(|h| repr(*h)).collect();
+        let mut dice = Mersenne::from_text(&format!("[{}]", start.join(", ")));
+        t.grow_thickets(rules, &mut dice);
         t.natural = t.fertility.clone();
         t.rainfall = t.smooth_field(6, 2.0, rules, rng);
         for i in (0..tiles).filter(|i| t.depth[*i] > 0.0) {
@@ -182,14 +217,143 @@ impl Terrain {
         let calm = |i: &usize| t.currents[*i].map_or(0.0, |f| speed(&f)) < r.calm * r.current;
         let quiet: Vec<usize> = deep.iter().copied().filter(calm).collect();
         let deep = if quiet.is_empty() { deep } else { quiet };
-        let vents = if vents > 0.0 { (vents * area).round_ties_even().max(1.0) as usize } else { 0 };
-        for at in rng.sample(deep.len(), vents.min(deep.len())) {
-            let (row, column) = (deep[at] / columns, deep[at] % columns);
-            let (x, y) = ((column as f64 + 0.5) * r.tile, (row as f64 + 0.5) * r.tile);
-            t.wells.extend(t.tiles_near(x, y, r.vent_reach, rules).into_iter().filter(|i| t.depth[*i] > 0.0));
+        let count = if vents > 0.0 { (vents * area).round_ties_even().max(1.0) as usize } else { 0 };
+        for at in rng.sample(deep.len(), count.min(deep.len())) {
+            let (x, y) = t.middle(deep[at], rules);
+            t.vents.push(Drifter { x, y, way: 0.0 });
         }
+        t.well_up(rules);
         t.wells.iter().for_each(|i| t.broth[*i] = r.most_broth); // it has been welling up since long before there was life
+        if blooms > 0.0 {
+            t.set_pools(rules, &mut dice);
+        }
+        if vents > 0.0 {
+            let sea: Vec<usize> = (0..tiles).filter(|i| t.depth[*i] > 0.3).collect();
+            let count = (r.swarms * area).round_ties_even() as usize;
+            for at in dice.sample(sea.len(), count.min(sea.len())) {
+                let (x, y) = t.middle(sea[at], rules);
+                t.swarms.push(Drifter { x, y, way: dice.between(0.0, TAU) });
+            }
+        }
+        t.vents.iter_mut().for_each(|vent| vent.way = dice.between(0.0, TAU));
         t
+    }
+
+    fn middle(&self, tile: usize, rules: &Rules) -> (f64, f64) {
+        let size = rules.terrain.tile;
+        (((tile % self.columns) as f64 + 0.5) * size, ((tile / self.columns) as f64 + 0.5) * size)
+    }
+
+    /// Gather the same goodness into patches, with poor ground between.
+    fn grow_thickets(&mut self, rules: &Rules, dice: &mut Mersenne) {
+        let r = &rules.terrain;
+        let rough = self.smooth_field(16, 6.0, rules, dice);
+        let total: f64 = self.fertility.iter().sum();
+        for (f, rough) in self.fertility.iter_mut().zip(rough) {
+            *f *= if rough > 1.0 - r.thicket { 1.0 } else { r.bare };
+        }
+        for _ in 0..20 {
+            // As no place can be better than 1, what is over goes to the others.
+            let sum: f64 = self.fertility.iter().sum();
+            let more = total / if sum > 0.0 { sum } else { 1.0 };
+            self.fertility.iter_mut().for_each(|f| *f = (*f * more).min(1.0));
+        }
+    }
+
+    fn set_pools(&mut self, rules: &Rules, dice: &mut Mersenne) {
+        let r = &rules.terrain;
+        for _ in 0..(r.pools * self.area).round_ties_even() as usize {
+            for _ in 0..60 {
+                let (x, y) = (dice.between(0.0, self.width), dice.between(0.0, self.height));
+                let radius = dice.between(r.pool_sizes[0], r.pool_sizes[1]);
+                if !self.tiles_near(x, y, radius + r.pools_clear, rules).iter().any(|tile| self.wells.contains(tile)) {
+                    self.pools.push(Bloom { x, y, radius, across: 0.0, down: 0.0, age: r.bloom_fades, lasts: 1e12 });
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Work out which tiles broth wells up in, from where the vents are.
+    fn well_up(&mut self, rules: &Rules) {
+        let near = |vent: &Drifter| self.tiles_near(vent.x, vent.y, rules.terrain.vent_reach, rules);
+        self.wells = self.vents.iter().flat_map(near).filter(|i| self.depth[*i] > 0.0).collect();
+    }
+
+    /// Where something gets to by going this far, if that is within the world and in water deeper than this.
+    fn afloat(&self, it: &Drifter, step: (f64, f64), depth: f64, rules: &Rules) -> Option<(f64, f64)> {
+        let (mut x, mut y) = (it.x + step.0, it.y + step.1);
+        if self.wraps {
+            (x, y) = (wrap(x, self.width), wrap(y, self.height));
+        }
+        let inside = self.wraps || (0.0..self.width).contains(&x) && (0.0..self.height).contains(&y);
+        (inside && self.depth[self.tile(x, y, rules)] > depth).then_some((x, y))
+    }
+
+    /// Move the vents along, slowly enough for what lives on them to follow in a few generations, but not for anything to stay put.
+    fn creep(&mut self, rules: &Rules, rng: &mut Mersenne) {
+        let r = &rules.terrain;
+        let step = r.vent_speed * r.weather_every;
+        for i in 0..self.vents.len() {
+            let mut vent = self.vents[i];
+            vent.way += r.vent_turns * rng.bell();
+            match self.afloat(&vent, (cos(vent.way) * step, sin(vent.way) * step), 0.3, rules) {
+                Some((x, y)) if !self.by_pool(&vent, x, y, rules) => (vent.x, vent.y) = (x, y),
+                _ => vent.way += PI * rng.between(0.6, 1.4),
+            }
+            self.vents[i] = vent;
+        }
+        self.well_up(rules);
+    }
+
+    /// Whether going to a place would bring a vent closer to a poison pool that it is already next to.
+    fn by_pool(&self, vent: &Drifter, x: f64, y: f64, rules: &Rules) -> bool {
+        let apart = |pool: &Bloom, x: f64, y: f64| {
+            let (across, down) = ((pool.x - x).abs(), (pool.y - y).abs());
+            if self.wraps {
+                hypot(across.min(self.width - across), down.min(self.height - down))
+            } else {
+                hypot(across, down)
+            }
+        };
+        self.pools.iter().any(|pool| {
+            let far = apart(pool, x, y);
+            far < pool.radius + rules.terrain.pools_clear && far < apart(pool, vent.x, vent.y)
+        })
+    }
+
+    /// Move the swarms along, and gather what drifts elsewhere into them. There is no more broth for it, only in fewer places.
+    fn swarm(&mut self, rules: &Rules, rng: &mut Mersenne) {
+        let r = &rules.terrain;
+        let mut taken = vec![false; self.broth.len()];
+        let mut homes: Vec<(usize, f64)> = vec![];
+        for i in 0..self.swarms.len() {
+            let mut swarm = self.swarms[i];
+            swarm.way += r.swarm_turns * rng.bell();
+            let step = (cos(swarm.way) * r.swarm_speed * r.weather_every, sin(swarm.way) * r.swarm_speed * r.weather_every);
+            match self.afloat(&swarm, step, 0.15, rules) {
+                Some((x, y)) => (swarm.x, swarm.y) = (x, y),
+                None => swarm.way += PI * rng.between(0.6, 1.4), // back from the shore
+            }
+            self.swarms[i] = swarm;
+            for tile in self.tiles_near(swarm.x, swarm.y, r.swarm_reach, rules) {
+                if self.depth[tile] > 0.0 && !taken[tile] {
+                    taken[tile] = true;
+                    homes.push((tile, r.most_broth - self.broth[tile]));
+                }
+            }
+        }
+        let room: f64 = homes.iter().map(|(_, space)| space).sum();
+        self.wells.iter().for_each(|tile| taken[*tile] = true);
+        let loose: Vec<usize> = self.waters.iter().map(|(i, _)| *i).filter(|i| !taken[*i]).collect();
+        let total: f64 = loose.iter().map(|i| self.broth[*i]).sum();
+        let gathered = room.min(r.swarm_gathers * total);
+        if gathered <= 0.0 {
+            return;
+        }
+        let kept = 1.0 - gathered / total;
+        loose.iter().for_each(|i| self.broth[*i] *= kept);
+        homes.iter().for_each(|(i, space)| self.broth[*i] += gathered * space / room);
     }
 
     /// A random rolling landscape of whole waves only, so that the edges join up. Bigger maps get more hills, not bigger ones.
@@ -411,11 +575,17 @@ impl Terrain {
         let mut soil: Vec<f64> = self.fertility.iter().zip(&self.natural).map(|(f, usual)| f + (usual - f) * r.renewal).collect();
         self.spread(&self.fertility, &mut soil, rules);
         self.fertility = soil.into_iter().map(share).collect();
+        if !self.vents.is_empty() && r.vent_speed > 0.0 && self.updates * r.weather_every >= r.vents_wait {
+            self.creep(rules, rng);
+        }
         if !self.wells.is_empty() {
             let mut broth: Vec<f64> = self.broth.iter().map(|b| b * r.broth_lasts).collect();
             self.spread(&self.broth, &mut broth, rules);
             self.wells.iter().for_each(|i| broth[*i] += r.vent_yield);
             self.broth = broth.into_iter().map(|b| b.clamp(0.0, r.most_broth)).collect();
+            if !self.swarms.is_empty() {
+                self.swarm(rules, rng);
+            }
         }
         self.move_blooms(rules, rng);
         self.updates += 1.0;

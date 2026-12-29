@@ -2,9 +2,10 @@
 //!
 //! The first gene is always the root trunk, which points forward along x. Each later one attaches to a trunk or limb made by
 //! an earlier gene, and grows on every copy of it.
-use crate::genome::{is_metabolism, is_nerve, Gene, ANGLE, ATTACH, HUE, KIND, LENGTH, MIRROR, POSITION, REPEAT, WIDTH};
+use crate::genome::{is_metabolism, is_nerve, place, Gene, ANGLE, ATTACH, HUE, LENGTH, MIRROR, POSITION, REPEAT, WIDTH};
 use crate::maths::{cos, degrees, pow, sin, TAU};
 use crate::metabolism::Traits;
+use crate::partmap::{development, part_at};
 use crate::rules::Rules;
 use serde::Serialize;
 use std::ops::Range;
@@ -14,18 +15,31 @@ use std::ops::Range;
 #[rustfmt::skip]
 pub enum Kind {
     Trunk, Limb, Spike, Mouth, Eye, Armor, Leaf, Antenna, Fin, Claw, Gill, Root, Wood, Scales, Gland, Flagellum, Ear, Filter, Whisker,
+    Tentacle, Threads, Fruit, Holdfast,
 }
 use Kind::*;
 
 #[rustfmt::skip]
-pub const KINDS: [&str; 19] = [
+pub const KINDS: [&str; 23] = [
     "trunk", "limb", "spike", "mouth", "eye", "armor", "leaf", "antenna", "fin", "claw", "gill", "root", "wood", "scales", "gland",
-    "flagellum", "ear", "filter", "whisker",
+    "flagellum", "ear", "filter", "whisker", "tentacle", "threads", "fruit", "holdfast",
 ];
-/// The kinds by the value of a gene that makes them. Neighbors turn into each other by small mutations.
+/// What parts do besides their main job, much worse than the part that is made for it: water from damp soil or dew, goodness from the silt,
+/// broth, armor, spikes when biting and when bitten, scales, water kept, and currents felt.
+pub const SIDES: [&str; 9] = ["drinks", "feeds", "strains", "guards", "scratches", "pricks", "seals", "stores", "feels"];
+const DRINKS: usize = 0;
+const FEEDS: usize = 1;
+const STRAINS: usize = 2;
+const GUARDS: usize = 3;
+const SCRATCHES: usize = 4;
+const PRICKS: usize = 5;
+const SEALS: usize = 6;
+const STORES: usize = 7;
+const FEELS: usize = 8;
 #[rustfmt::skip]
-pub const KIND_ORDER: [Kind; 19] = [
-    Trunk, Limb, Flagellum, Whisker, Fin, Claw, Spike, Filter, Mouth, Gill, Eye, Ear, Antenna, Scales, Armor, Wood, Root, Leaf, Gland,
+const ALL: [Kind; KINDS.len()] = [
+    Trunk, Limb, Spike, Mouth, Eye, Armor, Leaf, Antenna, Fin, Claw, Gill, Root, Wood, Scales, Gland, Flagellum, Ear, Filter, Whisker,
+    Tentacle, Threads, Fruit, Holdfast,
 ];
 /// What a gland makes goes by its color.
 pub const SECRETIONS: [&str; 6] = ["lure", "mask", "antidote", "poison", "bitters", "stink"];
@@ -87,8 +101,9 @@ impl Part {
     }
 }
 
-pub fn kind_of(value: f64, rules: &Rules) -> Kind {
-    KIND_ORDER[rules.body.kind_limits.iter().position(|limit| value < *limit).expect("values are below 1")]
+/// The kind of part a gene makes, if it makes one. The first in DNA is a trunk whatever this says.
+pub fn kind_of(g: &Gene, rules: &Rules) -> Option<Kind> {
+    part_at(place(g), rules)
 }
 
 pub fn marking_of(value: f64, rules: &Rules) -> Option<Marking> {
@@ -119,10 +134,11 @@ pub fn grow(dna: &[Gene], rules: &Rules) -> Vec<Part> {
         if !root && (is_nerve(g, rules) || is_metabolism(g, rules)) {
             continue;
         }
-        let kind = if root { Trunk } else { kind_of(g[KIND], rules) };
+        let (kind, developed) =
+            if root { (Trunk, 1.0) } else { (kind_of(g, rules).expect("it is on the map"), development(place(g), rules)) };
         let [min_length, max_length, min_width, max_width] = r.sizes[kind as usize];
-        let length = min_length + g[LENGTH] * (max_length - min_length);
-        let width = min_width + g[WIDTH] * (max_width - min_width);
+        let length = (min_length + g[LENGTH] * (max_length - min_length)) * developed;
+        let width = (min_width + g[WIDTH] * (max_width - min_width)) * developed;
         // Squared so that single parts are common and long rows are rare.
         let count = 1 + (g[REPEAT] * g[REPEAT] * r.max_repeat) as usize;
         let part = Part { kind, x: 0.0, y: 0.0, angle: 0.0, length, width, hue: g[HUE], side: 1, gene: index as u8, marking: 0.5 };
@@ -255,11 +271,21 @@ pub struct Vitals {
     pub health: f64,
     pub speed: f64,
     pub swim: f64,
+    /// The share of its tissue that is stem and not flesh.
+    pub green: f64,
     pub grip: f64,
     pub breathe_air: f64,
     pub breathe_water: f64,
     pub attack: f64,
     pub bite: f64,
+    pub sting: f64,
+    /// What takes up the dead, wood and all.
+    pub threads: f64,
+    /// How far its spores go, compared with as far as any could, 0 to 1.
+    pub spores: f64,
+    /// The share of any movement that it keeps from happening, by holding fast.
+    pub hold: f64,
+    pub fruit: f64,
     pub flesh_jaws: f64,
     pub digest_leaf: f64,
     pub digest_flesh: f64,
@@ -267,9 +293,16 @@ pub struct Vitals {
     pub light: f64,
     /// The share of the body that is leaf.
     pub leafage: f64,
-    /// What it can take in from broth, if it has a filter and no jaws.
+    /// What it can take in from broth.
     pub soak: f64,
-    /// How well its leaves compete for light with those of plants that have no mouth.
+    pub filter: f64,
+    // What parts do besides their main job, with those made for it included in the first two.
+    pub drinks: f64,
+    pub feeds: f64,
+    pub guards: f64,
+    pub scratches: f64,
+    pub pricks: f64,
+    /// How well its leaves compete for light with those of plants that have no mouth and no threads.
     pub leaf_focus: f64,
     /// Near 1 for plants, 0 for most animals.
     pub leafiness: f64,
@@ -337,6 +370,10 @@ impl Vitals {
         let sum = |kind: Kind, what: fn(&Part) -> f64| of(kind).map(what).sum::<f64>().max(0.0); // an empty sum is -0
         let area = |kind: Kind| sum(kind, |p| p.length * p.width) / 50.0;
         let weight = |kind: Kind| of(kind).map(|p| p.mass(rules)).sum::<f64>().max(0.0);
+        let side = |what: usize, measure: &dyn Fn(Kind) -> f64| {
+            let total: f64 = r.sides[what].iter().map(|(kind, share)| share * measure(ALL[*kind])).sum();
+            r.side_uses * total
+        };
         let longest = |kind: Kind| of(kind).fold(0.0, |most: f64, p| most.max(p.length));
 
         let mut mass: f64 = parts.iter().map(|p| p.mass(rules)).sum();
@@ -349,16 +386,21 @@ impl Vitals {
         // One is enough to push straight ahead, wherever it grows, but it does nothing on land.
         let lashes = sum(Flagellum, |p| p.length);
         paddles += r.lash / (1.0 + pow(mass / r.lash_mass, 2.0)) * lashes / (1.0 + lashes / r.tangle);
+        // A leafy body is made of stem and not flesh: cheap to run and poor food, but too stiff to move well.
+        let leafiness = area(Leaf) / (area(Leaf) + mass);
+        let green = pow(leafiness, 2.0) / (pow(leafiness, 2.0) + pow(r.green_at, 2.0));
         let claws = sum(Claw, |p| p.length);
         let (leaves, gills) = (area(Leaf), area(Gill));
-        let drag = 10.0 + 2.0 * mass + r.leaf_drag * leaves;
+        let stings = area(Tentacle);
+        let drag = 10.0 + 2.0 * mass + r.leaf_drag * leaves + r.tentacle_drag * stings;
 
         // Gills take the place of lungs. Leaves make their own oxygen, but only a real plant has enough. Specks need neither:
         // enough soaks in through the skin, unless scales seal it.
         let gilled = gills / (gills + r.gill_half * mass);
         let leaf_air = 0.2 * leaves / mass;
         let (scales, wood) = (area(Scales), area(Wood));
-        let sealed = scales / (scales + r.scale_half * mass);
+        let sealing = scales + side(SEALS, &area);
+        let sealed = sealing / (sealing + r.scale_half * mass);
         let skin = r.skin / pow(mass.max(1.0), 2.0) * (1.0 - sealed);
 
         // Long narrow jaws suit flesh and short broad ones suit leaves.
@@ -366,42 +408,68 @@ impl Vitals {
         let jaw = if has_mouth { sum(Mouth, |m| m.length) / sum(Mouth, |m| m.length + m.width) } else { 0.5 };
         let flesh_eater = ((jaw - 0.3) / 0.4).clamp(0.0, 1.0);
         let jaws = area(Mouth);
+        let threads = area(Threads);
+        let holds = area(Holdfast) + threads;
 
         let mut glands = [0.0; SECRETIONS.len()];
         of(Gland).for_each(|p| glands[secretion(p.hue)] += p.length * p.width / 50.0);
         let effect = |amount: f64| amount / (amount + r.secreted * mass);
 
         let (filter, roots) = (area(Filter), weight(Root));
-        let whisker = longest(Whisker);
+        // Whatever gets in the way of a filter counts as so much more of it to fill.
+        let crowded = r.jaws_crowd * jaws * (1.0 + r.jaws_shut * jaws / r.gape) * (1.0 + (r.cutters_crowd - 1.0) * pow(flesh_eater, 2.0));
+        let filtered =
+            r.filtered * filter / (filter + r.stings_crowd * stings + r.threads_crowd * threads + crowded + r.filter_half * mass);
+        // Never more than its share, however large.
+        let strained = |kind: Kind| area(kind) / (area(kind) + mass) * if kind == Mouth { 1.0 - flesh_eater } else { 1.0 };
+        let whisker = r.sides[FEELS]
+            .iter()
+            .map(|(kind, share)| (ALL[*kind], share * r.side_uses))
+            .fold(longest(Whisker), |most, (kind, share)| most.max(of(kind).fold(0.0, |most: f64, p| most.max(p.length * share))));
         let scented = |p: &Part| color_match(p.hue, r.leaf_scent);
         Vitals {
             mass,
             health: weight(Trunk),
-            speed: limbs / drag,
-            swim: paddles / drag,
+            speed: limbs / drag * (1.0 - r.stiff * green),
+            swim: paddles / drag * (1.0 - r.stiff * green),
+            green,
             grip: claws / (claws + 15.0),
             breathe_air: (r.breath * (1.0 - gilled) + leaf_air + skin).min(1.0),
             breathe_water: (r.breath * gilled + leaf_air + skin).min(1.0),
             attack: sum(Spike, |p| p.length) / 10.0,
-            bite: jaws,
+            bite: r.gape * pow(jaws / r.gape, r.small_bites),
+            sting: stings,
+            threads,
+            spores: threads / (threads + r.spore_half * mass),
+            hold: holds / (holds + r.hold_half * mass),
+            fruit: if leaves > 0.0 { area(Fruit) } else { 0.0 },
             flesh_jaws: flesh_eater,
-            digest_leaf: 0.1 + 0.6 * (1.0 - pow(flesh_eater, r.gut_bend)),
-            digest_flesh: 0.1 + 0.8 * pow(flesh_eater, 1.0 / r.gut_bend),
+            // Every gut is the same. What a mouth can eat goes by how well its jaws prepare it: leaves have to be ground, and are poor food
+            // even then, while flesh is rich and needs little more than cutting up.
+            digest_leaf: r.leaf_food * (1.0 - pow(flesh_eater, r.gut_bend)) / (1.0 + pow(flesh_eater / r.cutters, r.cutters_cliff)),
+            digest_flesh: r.torn + (r.flesh_food - r.torn) * pow(flesh_eater, 1.0 / r.gut_bend),
             armor: area(Armor),
             light: leaves,
             leafage: weight(Leaf) / mass,
             // Food only seeps toward it so fast, which goes by its width and not its bulk, and it only reaches so deep, so this suits
             // the small. Leaves take up the surface it would come in by.
-            soak: if has_mouth {
-                0.0
+            soak: pow(mass, 1.0 / 3.0) / (1.0 + pow(mass / r.soak_depth, r.soak_cliff))
+                * (1.0 - sealed)
+                * (mass / (leaves + mass))
+                * (filtered + r.filtered * side(STRAINS, &strained)),
+            filter,
+            drinks: area(Root) + side(DRINKS, &area),
+            feeds: area(Root) + side(FEEDS, &area),
+            guards: side(GUARDS, &area),
+            scratches: side(SCRATCHES, &|kind| sum(kind, |p| p.length) / 10.0),
+            pricks: side(PRICKS, &area),
+            leaf_focus: if leaves > 0.0 {
+                let moldy = r.moldy * pow(threads, 2.0) / (pow(threads, 2.0) + pow(r.moldy_half * leaves, 2.0));
+                (1.0 - r.trap_shade * jaws / (jaws + r.trap_half * leaves)) * (1.0 - moldy)
             } else {
-                pow(mass, 1.0 / 3.0) / (1.0 + pow(mass / r.soak_depth, r.soak_cliff))
-                    * (1.0 - sealed)
-                    * (mass / (leaves + mass))
-                    * (r.filtered * filter / (filter + r.filter_half * mass))
+                1.0
             },
-            leaf_focus: if leaves > 0.0 { 1.0 - r.trap_shade * jaws / (jaws + r.trap_half * leaves) } else { 1.0 },
-            leafiness: leaves / (leaves + mass),
+            leafiness,
             roots: area(Root),
             buried: roots / (roots + r.buried_half * mass),
             height: wood / (wood + r.wood_half),
@@ -421,7 +489,7 @@ impl Vitals {
                 0.0
             },
             hearing: longest(Ear) * r.hears,
-            tank: weight(Trunk) * r.water_store,
+            tank: (weight(Trunk) + side(STORES, &weight)) * r.water_store,
             vision_range: of(Kind::Eye).fold(0.0, |far: f64, p| far.max(Eye::shape(p, rules).0)),
             vision_angle: sight.angle() as f64,
             // An antenna's length sets how far it smells, its width how strongly, and its color what: green for leaves, purple for flesh.
@@ -433,7 +501,11 @@ impl Vitals {
             upkeep: parts
                 .iter()
                 .map(|p| {
-                    let made = if p.kind == Gland { r.secretions[secretion(p.hue)] } else { 1.0 };
+                    let made = match p.kind {
+                        Gland => r.secretions[secretion(p.hue)],
+                        Trunk | Limb => 1.0 - r.stem_saves * green,
+                        _ => 1.0,
+                    };
                     p.mass(rules) * r.upkeep[p.kind as usize] * made
                 })
                 .sum::<f64>()
@@ -448,6 +520,8 @@ impl Vitals {
         let appetite = pow(traits.metabolic_pace, r.pace_feeds);
         v.bite *= appetite;
         v.soak *= appetite;
+        v.sting *= appetite;
+        v.threads *= appetite;
         let quick = pow(traits.metabolic_pace, r.pace_moves) * pow(traits.muscle_power, r.power_moves);
         v.speed *= quick;
         v.swim *= quick;
@@ -456,7 +530,7 @@ impl Vitals {
 
     /// Whether it is plant matter: mostly leaf, or at least with leaves and no mouth.
     pub fn is_plant(&self) -> bool {
-        self.leafiness > 0.5 || self.light > 0.0 && self.bite == 0.0
+        self.green > 0.75 || self.light > 0.0 && self.bite == 0.0
     }
 }
 

@@ -3,7 +3,7 @@
 //! What happens to it in the world will be kept apart from both, as it changes every tick.
 use crate::body::{self, bounds, grow, marking_of, plan, Kind, Marking, Part, Sight, Vitals, COLORS, KINDS};
 use crate::genome::{Dna, HUE, KIND, MIRROR, POSITION};
-use crate::maths::pow;
+use crate::maths::{cos, degrees, direction, hypot, pow, side, sin};
 use crate::metabolism::{traits, Traits};
 use crate::nerves::Nerves;
 use crate::rules::Rules;
@@ -93,6 +93,128 @@ pub struct Form {
     /// The share of that which goes to its leaves, and so is saved while they are gone.
     pub leaf_upkeep: f64,
     pub is_plant: bool,
+    pub layout: Layout,
+}
+
+/// Where the parts that feed it are, in world units from its middle, as if it faced along x.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    pub mouths: Vec<Jaws>,
+    pub stings: Vec<Line>,
+    pub threads: Vec<Line>,
+    /// How far out the farthest tip of either of those is.
+    pub span: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jaws {
+    pub x: f64,
+    pub y: f64,
+    /// Half its width.
+    pub gape: f64,
+    /// Its share of all the jaws of its body.
+    pub share: f64,
+    /// The way it points, in degrees.
+    pub points: f64,
+}
+
+/// From base to tip.
+pub type Line = [f64; 4];
+
+/// Something as seen from the middle of a body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub distance: f64,
+    /// In degrees, whichever way the body faces.
+    pub direction: f64,
+    pub radius: f64,
+}
+
+impl Spot {
+    /// Its place as if the body faced along x.
+    fn seen(self, facing: f64) -> (f64, f64) {
+        let turned = (self.direction - facing).to_radians();
+        (cos(turned) * self.distance, sin(turned) * self.distance)
+    }
+}
+
+/// How close to a part something has to be to touch it.
+fn within(from: (f64, f64), to: (f64, f64), reach: f64) -> bool {
+    hypot(from.0 - to.0, from.1 - to.1) <= reach
+}
+
+impl Layout {
+    fn new(parts: &[Part], x: f64, y: f64, scale: f64) -> Self {
+        let at = |spot: (f64, f64)| ((spot.0 - x) * scale, (spot.1 - y) * scale);
+        let mouths = || parts.iter().filter(|p| p.kind == Kind::Mouth);
+        let total: f64 = mouths().map(|p| p.length * p.width).sum();
+        let total = if total > 0.0 { total } else { 1.0 };
+        let jaws = |p: &Part| {
+            let (x, y) = at(p.along(1.0));
+            Jaws { x, y, gape: p.width * scale / 2.0, share: p.length * p.width / total, points: degrees(p.angle) }
+        };
+        let lines = |kind: Kind| -> Vec<Line> {
+            let line = |p: &Part| {
+                let (from, to) = (at((p.x, p.y)), at(p.along(1.0)));
+                [from.0, from.1, to.0, to.1]
+            };
+            parts.iter().filter(|p| p.kind == kind).map(line).collect()
+        };
+        let (stings, threads) = (lines(Kind::Tentacle), lines(Kind::Threads));
+        let span = stings.iter().chain(&threads).fold(0.0, |far: f64, l| far.max(hypot(l[2], l[3])));
+        Layout { mouths: mouths().map(jaws).collect(), stings, threads, span }
+    }
+
+    /// The share of its jaws that touch something.
+    pub fn mouthing(&self, spot: Spot, facing: f64, rules: &Rules) -> f64 {
+        if self.mouths.is_empty() {
+            return 0.0;
+        }
+        let at = spot.seen(facing);
+        let on = |m: &&Jaws| within(at, (m.x, m.y), spot.radius + m.gape + rules.creatures.touch);
+        self.mouths.iter().filter(on).fold(0.0, |total, m| total + m.share).min(1.0)
+    }
+
+    /// How far its nearest mouth is from something, as (gap, direction in degrees). The gap is 0 if a mouth is on it.
+    pub fn short_of(&self, spot: Spot, facing: f64, rules: &Rules) -> (f64, f64) {
+        let (x, y) = spot.seen(facing);
+        let mut nearest: Option<(f64, f64)> = None;
+        for m in &self.mouths {
+            let gap = (hypot(x - m.x, y - m.y) - spot.radius - m.gape - rules.creatures.touch).max(0.0);
+            let found = (gap, direction(x - m.x, y - m.y) + facing);
+            if nearest.is_none_or(|least| found < least) {
+                nearest = Some(found);
+            }
+        }
+        nearest.unwrap_or((0.0, spot.direction))
+    }
+
+    /// How far to turn, in degrees, to point the handiest mouth in this direction.
+    pub fn turn_to(&self, direction: f64, facing: f64) -> f64 {
+        let mut least: Option<f64> = None;
+        for turn in self.mouths.iter().map(|m| side(direction - facing - m.points)) {
+            if least.is_none_or(|l| turn.abs() < l.abs()) {
+                least = Some(turn);
+            }
+        }
+        least.unwrap_or(0.0)
+    }
+}
+
+/// The share of these parts that touch something.
+pub fn entangles(lines: &[Line], spot: Spot, facing: f64, rules: &Rules) -> f64 {
+    if lines.is_empty() {
+        return 0.0;
+    }
+    let (x, y) = spot.seen(facing);
+    let touches = |[from_x, from_y, to_x, to_y]: &&Line| {
+        let (across, up) = (to_x - from_x, to_y - from_y);
+        let long = across * across + up * up;
+        let along = ((x - from_x) * across + (y - from_y) * up) / if long != 0.0 { long } else { 1.0 };
+        let along = along.clamp(0.0, 1.0);
+        hypot(x - from_x - across * along, y - from_y - up * along) <= spot.radius + rules.creatures.touch
+    };
+    lines.iter().filter(touches).count() as f64 / lines.len() as f64
 }
 
 impl Form {
@@ -120,6 +242,7 @@ impl Form {
             upkeep,
             leaf_upkeep,
             is_plant: v.is_plant(),
+            layout: Layout::new(&parts, (left + right) / 2.0, (top + bottom) / 2.0, r.scale),
             sight,
             vitals: v,
         }

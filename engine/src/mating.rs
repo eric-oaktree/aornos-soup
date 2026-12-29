@@ -4,7 +4,7 @@
 //! and then crosses over to the other's, only where they match, so that a claw stays with its limb and a neuron with its wires.
 use crate::body::{kind_of, Kind};
 use crate::chance::Chance;
-use crate::genome::{is_metabolism, is_nerve, Dna, Gene, KIND};
+use crate::genome::{is_metabolism, is_nerve, Dna, Gene};
 use crate::maths::pow;
 use crate::nerves::{token, Token};
 use crate::rules::Rules;
@@ -23,7 +23,7 @@ fn jobs(genes: &[Gene], rules: &Rules) -> Vec<Job> {
         0 => Job::Root,
         _ if is_nerve(g, rules) => Job::Nerve(token(g, rules)),
         _ if is_metabolism(g, rules) => Job::Metabolism,
-        _ => Job::Part(kind_of(g[KIND], rules)),
+        _ => Job::Part(kind_of(g, rules).expect("it is on the map")),
     };
     genes.iter().enumerate().map(job).collect()
 }

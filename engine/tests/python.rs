@@ -1,9 +1,10 @@
 //! Checks the port against Python, on examples that `uv run engine/export.py` writes. Needed for as long as Python has the rules.
-use engine::body::{self, Kind, KINDS, KIND_ORDER, MARKINGS, SECRETIONS};
+use engine::body::{self, Kind, KINDS, MARKINGS, SECRETIONS, SIDES};
 use engine::chance::Chance;
 use engine::creature::{kinds, Design, Form};
 use engine::genome::{mutability, split, Dna, FIELDS};
 use engine::nerves::{first_wires, inherit, Nerves, ACTIONS, ACTIVATIONS, FEELS, SENSES, SLOTS};
+use engine::partmap::REGION_ORDER;
 use engine::rules::Rules;
 use engine::{mating, names};
 use serde_json::Value;
@@ -74,7 +75,8 @@ fn lists_are_in_the_same_order() {
     let same = |name: &str, mine: Vec<&str>| assert_eq!(lists[name], serde_json::json!(mine), "{name}");
     same("fields", FIELDS.to_vec());
     same("kinds", KINDS.to_vec());
-    same("kind_order", KIND_ORDER.iter().map(|k| KINDS[*k as usize]).collect());
+    same("sides", SIDES.to_vec());
+    same("region_order", REGION_ORDER.iter().map(|k| KINDS[*k as usize]).collect());
     same("secretions", SECRETIONS.to_vec());
     same("senses", SENSES.to_vec());
     same("actions", ACTIONS.to_vec());
@@ -149,6 +151,11 @@ fn bodies_are_the_same() {
             assert!(mine.as_object().unwrap().keys().all(|k| theirs.contains_key(k)));
             theirs.iter().for_each(|(what, v)| check.near(mine[what].as_f64().unwrap_or(f64::NAN), v, || of(what)));
 
+            let layout: Vec<f64> = (f.layout.mouths.iter().flat_map(|m| [m.x, m.y, m.gape, m.share, m.points]))
+                .chain(f.layout.stings.iter().chain(&f.layout.threads).flatten().copied())
+                .chain([f.layout.span])
+                .collect();
+            check.all(&layout, &sized["layout"], || of("layout"));
             check.is(f.sight.is_blind() == sized["sight"].is_null(), || of("blindness"));
             for (color, row) in sized["sight"].as_array().into_iter().flatten().enumerate() {
                 let far: Vec<f64> =

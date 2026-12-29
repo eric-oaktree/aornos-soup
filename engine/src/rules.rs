@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
+    pub partmap: Partmap,
     pub genome: Genome,
     pub body: Body,
     pub metabolism: Metabolism,
@@ -17,6 +18,25 @@ pub struct Rules {
     pub chronicle: Chronicle,
     pub starters: Starters,
     pub usual: crate::settings::Settings,
+    /// Worked out from `partmap`.
+    #[serde(skip)]
+    pub map: crate::partmap::Map,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "SCREAMING_SNAKE_CASE")]
+pub struct Partmap {
+    pub left: f64,
+    pub wide: f64,
+    pub high: f64,
+    /// How far in from the border, compared with the middle, a part is full size
+    pub full_from: f64,
+    /// The length and width of a part at the very border, compared with full size
+    pub rudiment: f64,
+    /// How far inside the border a new kind of part starts, which outlasts rounding in an address
+    pub edge: f64,
+    /// The region of each of `REGION_ORDER`: its site across and up, its weight, and its middle across and up.
+    pub regions: [[f64; 5]; 23],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,12 +49,18 @@ pub struct Genome {
     pub point_size: f64,
     /// Chance for each value to be replaced outright
     pub reset_rate: f64,
+    /// The same for each step on the map of parts, where nothing is ever moved outright
+    pub drift_rate: f64,
+    /// The same for each step on the map of parts, where nothing is ever moved outright
+    pub drift_size: f64,
     /// Genes whose 'kind' is below this build the nervous system instead of the body.
     pub nerve_below: f64,
     /// And those from there to here set how the body runs instead of adding to it (see metabolism.py).
     pub metabolism_below: f64,
     pub wiring_rate: f64,
     pub nerve_run_rate: f64,
+    /// How often a new mouth starts out at the front, where most animals have theirs. Mutation can still move it
+    pub front: f64,
     /// Chance per offspring that a run of genes is duplicated, deleted or moved, or that a new gene is inserted.
     pub structural_rates: [f64; 4],
 }
@@ -60,6 +86,18 @@ pub struct Body {
     pub skin: f64,
     /// How much a unit of leaf area slows a body, where a unit of mass is 2
     pub leaf_drag: f64,
+    /// Leafiness at which half of a body's tissue is stem and not flesh. A first leaf changes next to nothing
+    pub green_at: f64,
+    /// Share of its speed that a body all of stem loses
+    pub stiff: f64,
+    /// And of the upkeep of its trunks and limbs, which have no muscle to feed
+    pub stem_saves: f64,
+    /// And how much a unit of tentacle does, trailing in the water
+    pub tentacle_drag: f64,
+    /// Holdfast, per unit of mass, that keeps half of any movement from happening
+    pub hold_half: f64,
+    /// Threads, per unit of mass, that send spores half as far as any could
+    pub spore_half: f64,
     /// Water held per unit of trunk mass
     pub water_store: f64,
     pub max_steps_back: f64,
@@ -79,9 +117,17 @@ pub struct Body {
     pub scale_half: f64,
     /// Gland area, per unit of mass, that gives half the effect of most of them
     pub secreted: f64,
-    /// Broth takes a filter to feed on, and jaws leave no room for one: whatever turns its filter into a mouth has to live by biting. This is the filter, compared with the body's mass, that gets half as much as any could, and how much the largest gets.
+    /// Broth takes a filter to feed on, and jaws crowd it out, each unit of them as much as this many of filter. A first tiny mouth has to leave most of it working, or it starves its owner long before it is of any use.
+    pub jaws_crowd: f64,
+    /// How many times worse an ordinary full-grown mouth is at it for its size than the least of them
+    pub jaws_shut: f64,
+    /// And each unit of tentacles and threads
+    pub stings_crowd: f64,
+    /// And each unit of tentacles and threads
+    pub threads_crowd: f64,
+    /// This is the filter, compared with the body's mass, that gets half as much as any could, and how much the largest gets.
     pub filter_half: f64,
-    /// Broth takes a filter to feed on, and jaws leave no room for one: whatever turns its filter into a mouth has to live by biting. This is the filter, compared with the body's mass, that gets half as much as any could, and how much the largest gets.
+    /// This is the filter, compared with the body's mass, that gets half as much as any could, and how much the largest gets.
     pub filtered: f64,
     /// What a filter catches can't soak far into a body. Specks live on it, but past this mass it soon runs out: at twice it, about 1/17 is left. That keeps a place for the simplest life, which everything else feeds on in the end.
     pub soak_depth: f64,
@@ -91,16 +137,37 @@ pub struct Body {
     pub trap_shade: f64,
     /// Leaves that share a body with a mouth do worse at being leaves, as a flytrap's do. This is the most of its share of the light that a mouth can cost, and the mouth, compared with the leaves, that costs half as much.
     pub trap_half: f64,
+    /// Threads grow in the dark and damp, and overgrow the leaves of a body that has both. This is the most of its share of the light that they can cost, and the threads, compared with the leaves, that cost half as much. A first sliver costs next to nothing.
+    pub moldy: f64,
+    /// Threads grow in the dark and damp, and overgrow the leaves of a body that has both. This is the most of its share of the light that they can cost, and the threads, compared with the leaves, that cost half as much. A first sliver costs next to nothing.
+    pub moldy_half: f64,
     /// How much better jaws in between do than the average of the two extremes, which 1 would give them. It lets a grazer get by while its line turns to flesh. Much more, and a gut for everything would be good at both.
     pub gut_bend: f64,
+    /// Past this far from broad to narrow, jaws soon stop being any good at grinding leaves, so that a hunter has to live by hunting. Those of a grazer lose next to nothing. And how many times worse than broad ones the narrowest crowd out a filter: they strain nothing either.
+    pub cutters: f64,
+    /// Past this far from broad to narrow, jaws soon stop being any good at grinding leaves, so that a hunter has to live by hunting. Those of a grazer lose next to nothing. And how many times worse than broad ones the narrowest crowd out a filter: they strain nothing either.
+    pub cutters_cliff: f64,
+    pub cutters_crowd: f64,
+    /// The first bit of a mouth does the most good, and each more adds less: an eighth of the size has half the bite. An ordinary full-grown one, this big, bites as hard as it is large. Were the least of them as feeble as it is small, nothing would ever get as far as a bigger one.
+    pub gape: f64,
+    /// The first bit of a mouth does the most good, and each more adds less: an eighth of the size has half the bite. An ordinary full-grown one, this big, bites as hard as it is large. Were the least of them as feeble as it is small, nothing would ever get as far as a bigger one.
+    pub small_bites: f64,
+    /// What the best jaws for each get out of leaves and flesh
+    pub leaf_food: f64,
+    /// What the best jaws for each get out of leaves and flesh
+    pub flesh_food: f64,
+    /// And what jaws made for grinding get out of flesh. A kill is a feast for anything that manages one, so that animals take to it when they get the chance. The hard part is the killing, and that is what narrow jaws are for
+    pub torn: f64,
+    /// How much of all that counts
+    pub side_uses: f64,
     /// Least and most length, then width, of each of `KINDS`.
-    pub sizes: [[f64; 4]; 19],
+    pub sizes: [[f64; 4]; 23],
     /// How heavy each of `KINDS` is for its size.
-    pub density: [f64; 19],
+    pub density: [f64; 23],
     /// Energy each of `KINDS` uses per unit of mass, just to stay alive.
-    pub upkeep: [f64; 19],
-    /// A gene makes the first of `KIND_ORDER` whose limit is above its kind value.
-    pub kind_limits: [f64; 19],
+    pub upkeep: [f64; 23],
+    /// What parts do besides their main job: for each of `SIDES`, which of `KINDS`, and how well compared with the part made for it.
+    pub sides: [Vec<(usize, f64)>; 9],
     /// What each of `SECRETIONS` costs, compared with poison.
     pub secretions: [f64; 6],
     /// A root trunk has the first of `MARKINGS` whose limit is above its value.
@@ -206,6 +273,8 @@ pub struct Creatures {
     pub upkeep_rate: f64,
     /// Per nerve gene, so useless wiring has a small price. A speck pays about 0.02 in all
     pub nerve_upkeep: f64,
+    /// How fast everything moves by itself, compared with what its body allows. An experiment: 1 is the usual
+    pub all_speed: f64,
     /// Energy per unit of mass per unit moved, with ordinary muscles
     pub move_cost: f64,
     /// And whose ability to digest flesh is this close. Any looser, and the first of a line to turn to flesh take the grazers around them for family, and starve among them
@@ -225,6 +294,10 @@ pub struct Creatures {
     pub seized_for: f64,
     /// What a wound from the narrowest jaws goes on to bleed, compared with the bite that made it. Nothing heals meanwhile
     pub bleeds: f64,
+    /// How much faster than it swims an animal with the narrowest jaws shifts to get them onto live prey that touches it
+    pub lunge: f64,
+    /// How much more its own kill is worth to it than other dead meat, or it would leave most of it for the next live prey
+    pub finishes: f64,
     /// Share of its bleeding that stops per tick
     pub clots: f64,
     /// Harm per tick from each unit of poison that the narrowest jaws leave in a bite, in a body of mass 1
@@ -261,6 +334,8 @@ pub struct Creatures {
     pub childhood: f64,
     /// Ticks an attacker is remembered
     pub attack_memory: f64,
+    /// Share of wood above which the dead have nothing left worth picking out
+    pub bare_wood: f64,
     /// Radius of the largest pile of remains
     pub max_heap: f64,
     /// Share of a parent's energy it can pass on per tick
@@ -273,6 +348,26 @@ pub struct Creatures {
     pub full_child: f64,
     /// Ticks a creature still counts as moving after it stops
     pub motion_memory: f64,
+    /// Damage per tick from each unit of tentacle, to soft flesh that touches it in the water
+    pub sting_strength: f64,
+    /// How close to a part something has to be to count as touching it
+    pub touch: f64,
+    /// Share of its speed that prey no bigger than its captor loses in tentacles
+    pub stun: f64,
+    /// How well tentacles work on the dead, which don't set them off
+    pub scraps: f64,
+    /// Share of its catch that a body can keep with no jaws, only what tentacles pass to the skin
+    pub stung_kept: f64,
+    /// Share of what threads take up that feeds their owner
+    pub threads_keep: f64,
+    /// Energy in each unit of ripe fruit
+    pub fruit_holds: f64,
+    /// How ripe the fruit has to be, as a share of that, for anything to pick it
+    pub fruiting: f64,
+    /// Share of a fruit that any mouth gets the good of. It is made to be eaten
+    pub fruit_kept: f64,
+    /// How strongly each unit of energy in it smells, compared with a unit of mass
+    pub fruit_scent: f64,
     /// How fast a mouth feeds with no nerves to work it, compared with biting
     pub absorb: f64,
     /// Share of its leaves that no grazer can get at. Without any, a stripped plant could never earn enough to grow back
@@ -389,6 +484,12 @@ pub struct Terrain {
     pub storm_wets: f64,
     /// How far around a vent the broth wells up
     pub vent_reach: f64,
+    /// How far a vent creeps per tick. In the life of a speck that is about as far as it reaches
+    pub vent_speed: f64,
+    /// Ticks before they set off. The first cells can hardly swim, and would be left behind
+    pub vents_wait: f64,
+    /// How far it turns per update, in radians
+    pub vent_turns: f64,
     /// Energy it adds to each tile there per update
     pub vent_yield: f64,
     /// The most energy a tile can hold as broth
@@ -401,6 +502,24 @@ pub struct Terrain {
     pub bloom_speed: f64,
     /// Ticks it takes to come up, and to fade
     pub bloom_fades: f64,
+    /// Poison pools in a medium world, which stay where they are
+    pub pools: f64,
+    /// How far they keep from where broth wells up, or they would kill the first life
+    pub pools_clear: f64,
+    /// Share of the world where the ground is as good as it can be, in patches
+    pub thicket: f64,
+    /// And how good the rest is, compared with that
+    pub bare: f64,
+    /// Swarms of krill in a medium world, which is what broth away from the vents gathers into
+    pub swarms: f64,
+    /// Share of the broth elsewhere that joins them per update
+    pub swarm_gathers: f64,
+    /// How far one swims per tick, a little faster than the current
+    pub swarm_speed: f64,
+    /// Its radius
+    pub swarm_reach: f64,
+    /// How far it turns per update, in radians
+    pub swarm_turns: f64,
     /// How far the main current carries things per tick. A speck can swim a little faster
     pub current: f64,
     /// How strongly it keeps to one bed. At 0 it would fill the sea
@@ -421,6 +540,8 @@ pub struct Terrain {
     pub year_every: f64,
     /// Least and most radius of a poison bloom.
     pub bloom_sizes: [f64; 2],
+    /// Least and most radius of a poison pool.
+    pub pool_sizes: [f64; 2],
     /// Least and most ticks from when a bloom appears until it is gone.
     pub bloom_lasts: [f64; 2],
 }
@@ -434,6 +555,8 @@ pub struct World {
     pub light: f64,
     /// How well a newborn's leaves compete for light with those already there
     pub seedling: f64,
+    /// How much more light each leaf gets on a plant with more of them, which spread over those of its smaller neighbors
+    pub overtops: f64,
     /// Age at which they compete as equals
     pub established: f64,
     /// Leaf area that catches half the light in a square
@@ -464,6 +587,18 @@ pub struct World {
     pub strain_takes: f64,
     /// Ticks for a hard time to mostly tell, and to mostly get over one. It has to last, as nothing breeds until it has the energy, and by then the worst is over
     pub strain_lasts: f64,
+    /// Where one kind of creature stays, what ails it builds up in the ground and the water, as pests do under a tree of their own kind. Nothing else minds, so others can move in, and it gets away by moving on, thinning out or turning into something else. A kind is the first word of a name: there are hundreds of species at a time, and with a new one for every small mutation none would be around for long enough. ticks between checks on who has been where
+    pub wear_every: f64,
+    /// How wide each patch of ground is that is counted by itself
+    pub wear_patch: f64,
+    /// Ticks in which each creature on a patch adds 1 to the wear for its kind
+    pub wear_takes: f64,
+    /// Ticks that it takes to fade to about a third
+    pub wear_lasts: f64,
+    /// Wear that does no harm
+    pub wear_free: f64,
+    /// How much more it takes to stay alive, per unit of wear beyond that
+    pub wears: f64,
     /// Compared with the breeder; too high and good DNA decays faster than it spreads
     pub mutation_rate: f64,
     /// Share of its natural lifespan before a creature can breed
@@ -480,6 +615,8 @@ pub struct World {
     pub parch: f64,
     /// In a medium world. Keeps the simulation responsive
     pub max_population: f64,
+    /// Share of that which plants and broth feeders can fill. There are so many that they would leave no room for animals to breed
+    pub filled: f64,
     /// Share of full health regained per tick
     pub heal_rate: f64,
     /// No healing with less energy than this multiple of the build cost
@@ -540,14 +677,36 @@ pub struct World {
     pub fed_used: f64,
     /// How much of it, in multiples of its full build cost, makes up for half of what the soil lacks
     pub fed_half: f64,
+    /// A filter catches what the water brings through it, so it goes by how fast water passes: by swimming, or by holding fast in a current. what one that just hangs there gets, compared with a first cell going at its ease
+    pub still: f64,
+    /// How much more it could get if water shot through it
+    pub flow: f64,
+    /// Water going past, in units per tick, that brings half of that
+    pub flow_half: f64,
+    /// Energy per tick that each unit of fruit takes up until it is ripe
+    pub ripens: f64,
+    /// Energy that each unit of mouth picks per tick
+    pub picks: f64,
+    /// Places around the carrier that a seed may land in, before it falls by its parent like any other
+    pub seed_tries: f64,
+    /// Ticks that seeds stay with whatever ate the fruit
+    pub carried_for: f64,
+    /// Energy that each unit of threads takes from the dead per tick. Rotting is slow: jaws strip a body long before threads do, but not of its wood
+    pub decay: f64,
+    /// How fast something shifts sideways or back onto its food, compared with straight ahead
+    pub sideways: f64,
     /// Share of the broth around it a creature soaks up per tick, for a body of mass 1
     pub soak: f64,
+    /// Share of that which feeds it. It is thin fare, so there is something to gain by finding another way to live
+    pub soak_kept: f64,
     /// Share of what plants grow in water that leaks out as broth
     pub leak: f64,
     /// Share of what rots or is wasted in water that turns to broth
     pub crumbs: f64,
-    /// Share of a dead body that rots away per tick with nothing to eat it
+    /// Share of a dead body that rots away per tick with nothing to eat it. Flesh lasts 3,000 ticks, about two lifetimes, so a fresh kill is a feast but old ones don't lie about for long
     pub rot: f64,
+    /// How much slower dead wood rots than the rest. Only threads can live on it
+    pub wood_lingers: f64,
     /// Ticks between piling up remains that lie on the same tile
     pub heap_every: f64,
     /// Light that remains block, as leaf area per unit of mass
@@ -562,16 +721,30 @@ pub struct World {
     pub dazzle_crowd: f64,
     /// Degrees they are misjudged by then, typically
     pub dazzle_error: f64,
-    /// Degrees per tick
+    /// Degrees that nerves can ask to turn by
     pub max_turn: f64,
+    /// Degrees that the smallest body can turn per tick, and the mass that turns half as fast
+    pub nimble: f64,
+    /// Degrees that the smallest body can turn per tick, and the mass that turns half as fast
+    pub turn_mass: f64,
+    /// Ticks that an animal goes on after something it has lost sight of, as while it swings round past a gap between its eyes
+    pub attention: f64,
+    /// Ticks that it takes no notice of something still that it touched and found no use as food, and the least use
+    pub bored: f64,
+    /// Ticks that it takes no notice of something still that it touched and found no use as food, and the least use
+    pub useless: f64,
+    /// How near something else has to be, compared with that, to draw it away
+    pub distracts: f64,
     /// Amount of scent that smells half as strong as possible
     pub smell_half: f64,
     /// How strongly each unit of energy dissolved in the water smells, to what lives on it
     pub broth_smells: f64,
-    /// Share of full health an animal loses per tick in the thick of a poison bloom. Healing takes most of that back near the edge. Plants don't mind it
+    /// Share of full health an animal loses per tick in the thick of a poison bloom. Healing takes half of that back near the edge. Plants don't mind it
     pub bloom_harm: f64,
     /// Ticks between checks for whether one has. It has to be a multiple of ROOTED_EVERY
     pub sicken_every: f64,
+    /// And in the middle of a poison pool, which kills in about 35 ticks
+    pub pool_harm: f64,
     /// How foul one smells from up close, as an amount of scent
     pub bloom_stinks: f64,
     /// Ticks between population samples
@@ -612,7 +785,7 @@ pub struct Chronicle {
 pub struct Starters {
     /// The simplest thing that can live, and the ancestor of everything: a speck with a filter, a gill and a flagellum.
     pub soaker: Vec<f64>,
-    /// The same, with a metabolism that is ordinary in every way, but free to change.
+    /// The same, with the mind of a simple animal, and a metabolism that is ordinary in every way, but free to change.
     pub first_cells: Vec<f64>,
     /// The same speck with a leaf for its filter.
     pub germ: Vec<f64>,

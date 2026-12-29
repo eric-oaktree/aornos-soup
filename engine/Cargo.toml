@@ -11,6 +11,7 @@ system-maths = []
 [dependencies]
 libm = "0.2"            # sines and the like in plain Rust, so that every machine gets the same answer
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"           # Python seeds its dice from text by this
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [profile.release]

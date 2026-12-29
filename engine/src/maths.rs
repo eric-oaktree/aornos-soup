@@ -34,7 +34,8 @@ mod with {
         unsafe { c::log(v) }
     }
     pub fn pow(v: f64, by: f64) -> f64 {
-        unsafe { c::pow(v, by) }
+        // Otherwise a known `v` such as 4 makes the compiler use another function, whose last digit differs.
+        unsafe { c::pow(std::hint::black_box(v), by) }
     }
     pub fn sin(v: f64) -> f64 {
         unsafe { c::sin(v) }

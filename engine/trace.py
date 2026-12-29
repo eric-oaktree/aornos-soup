@@ -26,18 +26,20 @@ if sys.platform == 'darwin' and sys.implementation.name == 'pypy':
     pypyjit.set_param('off')
 # PyPy works this out in a way of its own, whose last digit differs. This means the same.
 math.hypot = lambda x, y: math.sqrt(x * x + y * y)
+import body
 import creatures
 import genome
 import museum
 import nerves
 import saves
+import terrain
 import world
 from settings import Settings
 
 PLAIN = ('id', 'x', 'y', 'facing', 'generation', 'age', 'children', 'lost', 'leafy_line', 'first_leaf', 'held', 'clinging', 'grows_at', 'dormant',
          'activity', 'rest_until', 'energy_then', 'earned', 'income', 'usual_income', 'last_moved', 'water', 'last_smell', 'fed', 'strain',
          'pace', 'calling', 'clicking', 'choking', 'bitten_at', 'health', 'last_health', 'ache', 'ordeal', 'energy', 'lifespan',
-         'next_breeding', 'bleeding', 'venom', 'seized', 'size', 'radius', 'upkeep', 'build_cost')
+         'next_breeding', 'bleeding', 'venom', 'seized', 'ripe', 'carried_at', 'worn', 'reeling', 'size', 'radius', 'upkeep', 'build_cost')
 WORLDS = {      # name: ticks and settings
     'origins': (900, 'seed=1'),
     'classic': (700, 'seed=2 start=classic'),
@@ -58,9 +60,9 @@ def oddity(rng):
     start = rng.choice((creatures.ANCESTOR, creatures.FISH, creatures.HUNTER, creatures.HUNTER, creatures.PLANT, creatures.WATER_PLANT, creatures.SOAKER))
     genes = genome.split(start)
     genes[0][genome.FIELDS.index('angle')] = rng.random()       # its pattern
-    # Trap, spikes, mouth, ear, antenna, scales, root, leaf, whisker, and twice the gland, whose hue says what it makes.
-    for kind in rng.sample((0.56, 0.44, 0.56, 0.765, 0.8, 0.83, 0.9, 0.94, 0.29, 0.98, 0.98), 5):
-        genes.append(genome.gene(kind=kind, attach=0.1, position=rng.random(), angle=rng.random(), length=rng.random(), width=rng.random(),
+    # Mouths, and glands, whose hue says what they make, are worth trying twice as often.
+    for part in rng.sample((*body.KINDS[2:], 'mouth', 'gland'), 7):
+        genes.append(genome.gene(part=part, attach=0.1, position=rng.random(), angle=rng.random(), length=rng.random(), width=rng.random(),
                                  mirror=0.8, repeat=0.2, hue=rng.random()))
     genes.append([rng.random() for _ in genes[0]])
     dna = genome.join(genes)
@@ -71,7 +73,7 @@ def oddity(rng):
 
 
 def stock(w, count):
-    """Fill a world with oddities of all ages, poison blooms and a full museum, all of which would take long to come about."""
+    """Fill a world with oddities of all ages, ripe fruit, worn ground, poison blooms, vents on the move and a full museum, all of which would take long to come about."""
     rng = random.Random(w.settings.seed)
     for _ in range(3000):
         if len(w.terrain.blooms) < 3:
@@ -80,6 +82,11 @@ def stock(w, count):
         first = w.add(oddity(rng))
         for c in (first, *(w.add(nerves.inherit(first.dna, rng)) for _ in range(2))):       # some family
             c.age = rng.randrange(int(c.longevity))
+            c.ripe = rng.random() * c.vitals['fruit'] * creatures.FRUIT_HOLDS
+    w.terrain.updates = max(w.terrain.updates, terrain.VENTS_WAIT // terrain.WEATHER_EVERY)
+    w.terrain.pools += [[x + 60, y, 50, 0.0, 0.0, terrain.BLOOM_FADES, 1e12] for x, y, _ in w.terrain.vents]      # which they shy away from
+    kinds = sorted({c.line.species.name.split()[0] for c in w.creatures})
+    w.wear = [{kind: rng.uniform(0, 9) for kind in kinds} for _ in w.wear]
     while len(w.museum.fossils) < museum.MAX_FOSSILS:
         c = rng.choice(w.creatures)
         line = museum.Line(creatures.Creature(c.dna).id, None, 0, 'the crowd')
@@ -90,20 +97,27 @@ def stock(w, count):
 def look(w):
     """{what: numbers}, for everything in a world that can change."""
     cs, rs, t = w.creatures, w.remains, w.terrain
+    who = {id(c): c.id for c in cs if c.alive} | {id(r): -1 - i for i, r in enumerate(rs)}     # what is gone by now counts as nobody
     found = {name: [getattr(c, name) for c in cs] for name in PLAIN}
     found['eaten'] = [v for c in cs for v in c.eaten.values()]
     found['memory'] = [v for c in cs for v in c.nerves.state]
     found['kin'] = [v for c in cs for v in (*c.parentage, -1, *(p.id for p in c.parents), -2, *(y.id for y in c.young), -3, *c.wounded_by, -4)]
+    found['minding'] = [v for c in cs for minded, seen in c.minding for v in ((who[id(minded)], seen) if id(minded) in who else (0, 0))]
+    found['bored'] = [v for c in cs for v in (*(v for thing, until in c.bored if id(thing) in who for v in (who[id(thing)], until)), 0)]
+    found['carrier'] = [who.get(id(c.carrier), 0) for c in cs]
     found['newborn dna'] = [v for c in cs if c.age == 0 for v in c.dna]
     found['species'] = [b for c in cs for b in c.line.species.name.encode()]
     found['role'] = [list(world.WAYS).index(c.role) for c in cs]
     found |= {f'dead {name}': [getattr(r, name) for r in rs] for name in DEAD}
-    found |= {f'dead {name}': [r.vitals[name] for r in rs] for name in ('mass', 'leafiness', 'woody')}
+    found |= {f'dead {name}': [r.vitals[name] for r in rs] for name in ('mass', 'leafiness', 'green', 'woody')}
     found['dead full health'] = [r.vitals['health'] for r in rs]
     found['hunters'] = [v for r in rs for v in (*r.hunters, -1)]
     found |= {name: getattr(t, name) for name in GROUND}
     found['storms'] = [v for s in t.storms for v in s]
     found['blooms'] = [v for b in t.blooms for v in b]
+    found |= {name: [v for thing in getattr(t, name) for v in thing] for name in ('pools', 'swarms', 'vents')}
+    found['wells'] = t.wells
+    found['wear'] = [v for i, patch in enumerate(w.wear) for kind in sorted(patch) for v in (i, patch[kind])]
     found['world'] = [w.tick, w.births, w.paired, w.lit, w.light_found or 0]
     found['fossils'] = [b for f in w.museum.fossils.values() for b in f['name'].encode()]
     for name, rng in (('dice', w.rng), ('museum dice', w.museum.rng)):
