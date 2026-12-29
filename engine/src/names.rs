@@ -140,6 +140,11 @@ impl Species {
         label
     }
 
+    /// For each body, the species with it.
+    pub fn known(&self) -> impl Iterator<Item = (&String, &Vec<(String, Dna)>)> {
+        self.0.iter()
+    }
+
     /// Put one back that was known in a saved world.
     pub fn remember(&mut self, body: &str, name: &str, first: Dna) {
         self.0.entry(body.to_string()).or_default().push((name.to_string(), first));

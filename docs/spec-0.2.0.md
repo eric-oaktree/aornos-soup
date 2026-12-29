@@ -1,7 +1,7 @@
 # 0.2.0: deep into one world, fast
 
 **Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So are milestones 2 and 3, in [engine](../engine/README.md), now with the
-rules of 0.1.4. Of milestone 4, the parallel tick is there, and `run` and `batch` are still to come.
+rules of 0.1.4. So is milestone 4, with the parallel tick, `run` and `batch`.
 
 ## Summary
 
@@ -206,22 +206,28 @@ One program, `aornos-soup`, replaces the Python scripts:
 | Command | Does | Replaces |
 |---|---|---|
 | `aornos-soup` | Opens the world in the browser | `viewer.py` |
-| `aornos-soup run` | Runs one world without a display, to a tick or `--until` something first happens, such as hunters | `world.py` |
-| `aornos-soup batch` | Runs many seeds, one per core, and writes a line of statistics for each every so often | Scripts written for each experiment |
-| `aornos-soup report` | Describes a run in words | `chronicle.py` |
+| `aornos-soup run` | Runs one world without a display, to a tick or `--until` something first happens, such as hunters. *Done.* | `world.py` |
+| `aornos-soup batch` | Runs many seeds, one per core, and writes a line of statistics for each every so often. *Done.* | Scripts written for each experiment |
+| `aornos-soup report` | Describes a run in words. *Done.* | `chronicle.py` |
 
 **Trying out balance changes.** `run` and `batch` take `--set name=value` for any number in the rules, with no need to rebuild. A save
 remembers which it used. The 0.1.x experiments worked by patching Python as it ran, which a compiled program can't do, so this has to be there from
-the start.
+the start. *Done.*
 
 **Going deep.** Speed alone isn't enough to follow a world for hundreds of thousands of ticks, so:
 
-- **Speed** gets a *Fastest* setting, which uses every core and redraws only now and then.
+- **Watching and skipping are apart.** A world that does 2,000 ticks/s is no good to look at. So *Speed* (1×, 2×, 10× and 30×) is for watching, at a steady
+  30 ticks/s for each 1× however fast the engine is. *Fast-forward* skips ahead by a number of ticks, to a certain tick, or until you stop it. It uses every
+  core, shows how far it is and how long it will take, and draws creatures as dots, about once a second. Then the world plays on from there at the speed that was chosen. A
+  fast-forward goes on with the page hidden or closed, but one without an end stops when no page has been open for five minutes. *Done.*
+- **Charts** show either the last 6,000 ticks or the whole run, as after a long skip the first says little about how things came to be. *Done.*
 - **Keep going with the page closed** is a switch, off at first. Now the world always pauses.
 - **Checkpoints.** The world is kept every 25,000 ticks, so that you can go back to any of them and look around, or take another path from there.
-  Saves are now 3 to 5 MB each, so a million ticks would take up to about 200 MB.
+  They are 5 to 6 MB each. At most 40 are kept of one world: past that, every other one goes, so older ones get farther apart. *Done.* For now going back always leads along the same
+  path. Releasing creatures after going back starts a run of its own.
 - **A longer memory.** The museum keeps 2,000 fossils, and after that each new one wears away an old one at random. One world had 1,573 by tick 276,513. It should keep at
-  least 10,000, and thin them so that every age stays represented.
+  least 10,000, and thin them so that every age stays represented. *Done.* When there are more than 10,000, one goes from the most crowded hundredth of history, and the first and last of a
+  species stay as long as there are others. As one page can't show that many, it starts with about 30 main branches, each of which can be opened. Pictures and measurements are worked out from DNA when a page asks for them, so 1,000 fossils add only about 7% to a save.
 
 **The code** goes in this repo, in two parts: `engine`, which only knows the simulation, and `app`, with the server, files and
 commands. Python is removed when 0.2.0 is released, and stays available under the last 0.1 tag.
@@ -249,7 +255,7 @@ keeps a one-line start: `uvx aornos-soup`.
 3. **World by world.** The parallel tick can't match number for number, as its rules differ. So it is compared with the plain Rust version over
    at least 30 seeds of 60,000 ticks each: when leaves, eyes, grazers and hunters take hold, how many live each way of life, and how many worlds die out.
    Any clear difference has to be explained by the table of rules above, or fixed. *First done on one thread:* over 30 seeds, none of about 30
-   measures differed clearly. Soakers were 13% fewer when all act at once, which may be luck (12%). A few seeds go on to 300,000 ticks, to see that life stays as varied.
+   measures differed clearly. Soakers were 13% fewer when all act at once, but 30 more seeds showed that to be luck: over all 60 they average 395 in turns and 393 together. A few seeds go on to 300,000 ticks, to see that life stays as varied.
 4. **Always, in CI.** The same seed on 1, 2, 7 and 16 threads, and on Mac and Linux, has to give the same world. So does stopping, saving and going on.
 
 The 244 tests in Python are ported along with what they test. The plain version of the tick is deleted once step 3 passes.

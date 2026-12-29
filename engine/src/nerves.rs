@@ -449,8 +449,9 @@ pub struct Nerves {
     pub neurons: Vec<Neuron>,
     /// (source, target, weight): innate ones, then those from genes whose ends exist.
     pub wires: Vec<(usize, usize, f64)>,
-    /// Whether any wires came from genes.
+    /// Whether any wires came from genes, and how many, which are the last ones.
     pub grown: bool,
+    pub own: usize,
     /// Whether those control the mouth, heed what it touches, and move it.
     pub bites: bool,
     pub touches: bool,
@@ -493,6 +494,7 @@ impl Nerves {
             neurons,
             outputs: wires.iter().copied().filter(|w| w.1 < ACTIONS.len()).collect(),
             grown: !grown.is_empty(),
+            own: grown.len(),
             bites,
             touches: bites || grown.iter().any(|w| TOUCHES.contains(&w.0)),
             steers: grown.iter().any(|w| MOVES.contains(&w.1)),

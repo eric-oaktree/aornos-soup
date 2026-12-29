@@ -2,14 +2,18 @@
 //! at once, on as many threads as `World::use_threads` allows.
 pub mod body;
 pub mod chance;
+pub mod chronicle;
 pub mod creature;
 pub mod genome;
+pub mod health;
+pub mod keep;
 pub mod living;
 pub mod look;
 pub mod maths;
 pub mod mating;
 pub mod mersenne;
 pub mod metabolism;
+pub mod museum;
 pub mod names;
 pub mod nerves;
 pub mod partmap;
@@ -18,6 +22,7 @@ pub mod saves;
 pub mod settings;
 pub mod terrain;
 pub mod threads;
+mod tuning;
 pub mod world;
 
 impl rules::Rules {

@@ -5,11 +5,11 @@ use crate::genome::Dna;
 use crate::maths::{cos, hypot, pow, sin, wrap};
 use crate::nerves::Memory;
 use crate::rules::Rules;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// How something makes its living.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Plant,
@@ -23,6 +23,22 @@ pub enum Role {
 }
 
 impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Plant => "plant",
+            Role::Mixed => "mixed",
+            Role::Grazer => "grazer",
+            Role::Hunter => "hunter",
+            Role::Scavenger => "scavenger",
+            Role::Soaker => "soaker",
+            Role::Fruiter => "fruiter",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        ROLES.into_iter().chain([Role::Mixed]).find(|role| role.name() == name)
+    }
+
     pub fn lives_on_light(self) -> bool {
         matches!(self, Role::Plant | Role::Mixed)
     }
@@ -42,7 +58,7 @@ pub enum Source {
 const ROLES: [Role; 6] = [Role::Plant, Role::Grazer, Role::Fruiter, Role::Hunter, Role::Scavenger, Role::Soaker];
 
 /// Another creature, which may be gone by now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
     /// Where it is kept, which something else may be by now.
     pub slot: usize,
@@ -50,7 +66,7 @@ pub struct Link {
 }
 
 /// Something that a creature remembers seeing, which may be gone by now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mark {
     Living(Link),
     /// The id of some remains.
@@ -908,7 +924,7 @@ impl Thing for Creature {
 }
 
 /// What is left of the dead: food that lies still, or drifts, until it is eaten or rots.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Remains {
     /// Its own, as its place changes.
     pub id: u64,

@@ -1,14 +1,14 @@
 //! Python's dice, so that whole worlds can be compared with its own. They can't be shared between threads, so 0.2.0 uses `Dice` instead.
 use crate::chance::Chance;
 use crate::maths::{cos, ln, sin, TAU};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 
 const N: usize = 624;
 
 /// The Mersenne Twister, by Makoto Matsumoto and Takuji Nishimura.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(from = "(u32, Vec<u32>, Option<f64>)")]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "(u32, Vec<u32>, Option<f64>)", into = "(u32, Vec<u32>, Option<f64>)")]
 pub struct Mersenne {
     state: Vec<u32>,
     at: usize,
@@ -20,6 +20,14 @@ impl From<(u32, Vec<u32>, Option<f64>)> for Mersenne {
     fn from((_, mut state, spare): (u32, Vec<u32>, Option<f64>)) -> Self {
         let at = state.pop().unwrap_or(0) as usize;
         Mersenne { state, at, spare }
+    }
+}
+
+impl From<Mersenne> for (u32, Vec<u32>, Option<f64>) {
+    /// As Python has it, with the number of its own version.
+    fn from(mut m: Mersenne) -> Self {
+        m.state.push(m.at as u32);
+        (3, m.state, m.spare)
     }
 }
 
