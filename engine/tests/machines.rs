@@ -49,3 +49,16 @@ fn every_machine_agrees_on_worlds() {
     });
     assert_eq!(prints, [1105952094, 1176312166]);
 }
+
+#[test]
+fn every_machine_agrees_when_all_act_at_once() {
+    let prints = [Start::Origins, Start::Classic].map(|start| {
+        let rules = Rules::usual();
+        let settings = Settings { seed: 7, start, ..rules.usual.clone() };
+        let mut w = World::new(settings, false, rules);
+        (0..400).for_each(|_| w.step_together());
+        let all: Vec<f64> = look(&w).into_iter().flat_map(|seen| seen.1).collect();
+        fingerprint(&all)
+    });
+    assert_eq!(prints, [3253754750, 1807058637]);
+}

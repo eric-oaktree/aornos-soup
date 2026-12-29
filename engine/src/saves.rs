@@ -9,7 +9,7 @@ use crate::terrain::Terrain;
 use crate::world::World;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Id, parent, when it was born, where it came from, and the place of its species.
 type Line = (u64, Option<usize>, i64, serde_json::Value, Option<usize>);
@@ -158,8 +158,8 @@ struct Flesh {
 /// The world in the JSON of a save, without its first line and once it is unpacked.
 pub fn read(json: &str, rules: Rules) -> Result<World, serde_json::Error> {
     let saved: Saved = serde_json::from_str(json)?;
-    let rules = Rc::new(rules);
-    let names: Vec<Rc<str>> = saved.species.iter().map(|s| s.0.as_str().into()).collect();
+    let rules = Arc::new(rules);
+    let names: Vec<Arc<str>> = saved.species.iter().map(|s| s.0.as_str().into()).collect();
     let kind = |line: usize| saved.lines[line].4.map_or("".into(), |s| names[s].clone());
     let mut w = World::bare(saved.settings, false, rules.clone(), saved.dice, saved.terrain);
     (w.births, w.paired, w.lit, w.light_found) = (saved.births, saved.paired, saved.lit, saved.light_found);

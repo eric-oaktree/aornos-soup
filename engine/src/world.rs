@@ -2,7 +2,7 @@
 //!
 //! This is what the tick that uses every core will be compared with. It leaves out what only watches: the family tree, the chronicle, and
 //! all of a fossil but its name.
-use crate::chance::Chance;
+use crate::chance::{Chance, Dice};
 use crate::creature::Spot;
 use crate::genome::{Dna, HUE};
 use crate::living::{Creature, Link, Mark, Remains, Role, Source, Thing};
@@ -14,9 +14,12 @@ use crate::nerves::{first_wires, inherit, innate_go, reflex, SENSES};
 use crate::rules::Rules;
 use crate::settings::{Settings, Start};
 use crate::terrain::Terrain;
+use crate::threads::{Pace, Pool};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
-use std::rc::Rc;
+use std::sync::Arc;
+
+mod together;
 
 /// Something in a square of the grid, by its place in `bodies` or `remains`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,10 +47,11 @@ impl Grid {
 }
 
 /// The latest of a way of life to raise two children: its role and whether it lives in water, its DNA and its species.
-pub type Niche = (Role, bool, Dna, Rc<str>);
+pub type Niche = (Role, bool, Dna, Arc<str>);
 
+#[derive(Clone)]
 pub struct World {
-    pub rules: Rc<Rules>,
+    pub rules: Arc<Rules>,
     pub settings: Settings,
     pub rng: Mersenne,
     /// Fossils have dice of their own, so that they don't change history.
@@ -67,10 +71,10 @@ pub struct World {
     pub next_id: u64,
     pub next_dead: u64,
     /// For each patch of ground, how much it is worn for each kind, by the first word of its name.
-    pub wear: Vec<BTreeMap<Rc<str>, f64>>,
+    pub wear: Vec<BTreeMap<Arc<str>, f64>>,
     pub species: Species,
     /// The names of the fossils there are, oldest first.
-    pub fossils: Vec<Rc<str>>,
+    pub fossils: Vec<Arc<str>>,
     pub niches: Vec<Niche>,
     // These follow from the settings and the tick.
     origins: bool,
@@ -89,6 +93,43 @@ pub struct World {
     grid: Grid,
     /// The places of the remains by their ids, during a tick.
     graves: HashMap<u64, usize>,
+    /// Whether each creature has dice of its own, as in 0.2.0, instead of all throwing the same ones in turn, as in 0.1.
+    pub own_dice: bool,
+    /// Those of the creature whose turn it is.
+    dice: Option<Dice>,
+    /// For tests: the id of the only creature that does anything.
+    pub only: Option<u64>,
+    /// What others can see of each creature, by its place in `bodies`, as things were when the tick began.
+    seen: Vec<together::Seen>,
+    pool: Arc<Pool>,
+    /// How many threads of the pool to use.
+    pace: Pace,
+}
+
+/// What dice are thrown for.
+#[derive(Clone, Copy)]
+enum Purpose {
+    Living,
+    Breeding,
+    Birth,
+}
+
+/// The dice of one creature, or else those that all share.
+struct Rolls<'a>(&'a mut Mersenne, &'a mut Option<Dice>);
+
+impl Chance for Rolls<'_> {
+    fn unit(&mut self) -> f64 {
+        self.1.as_mut().map_or_else(|| self.0.unit(), Chance::unit)
+    }
+    fn bell(&mut self) -> f64 {
+        self.1.as_mut().map_or_else(|| self.0.bell(), Chance::bell)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        match self.1 {
+            Some(dice) => dice.below(n),
+            None => self.0.below(n),
+        }
+    }
 }
 
 fn yes(v: bool) -> f64 {
@@ -126,7 +167,7 @@ const NOBODY: Found = Found { gap: f64::INFINITY, direction: 0.0, who: None };
 
 impl World {
     /// A world that has everything but life. `saves` fills in the rest for one that has gone on for a while.
-    pub fn bare(settings: Settings, plain: bool, rules: Rc<Rules>, rng: Mersenne, terrain: Terrain) -> Self {
+    pub fn bare(settings: Settings, plain: bool, rules: Arc<Rules>, rng: Mersenne, terrain: Terrain) -> Self {
         let r = &rules.world;
         let origins = settings.start != Start::Classic;
         let mut settings = settings;
@@ -166,6 +207,12 @@ impl World {
             light: 0.0,
             grid: Grid::default(),
             graves: HashMap::new(),
+            own_dice: false,
+            dice: None,
+            only: None,
+            seen: vec![],
+            pool: Arc::new(Pool::new(1)),
+            pace: Pace::new(1),
             settings,
             rules: rules.clone(),
         };
@@ -178,7 +225,7 @@ impl World {
     }
 
     pub fn new(settings: Settings, plain: bool, rules: Rules) -> Self {
-        let rules = Rc::new(rules);
+        let rules = Arc::new(rules);
         let mut rng = Mersenne::new(settings.seed);
         let terrain = Terrain::new(&settings, plain, &rules, &mut rng);
         let area = settings.width * settings.height / (rules.terrain.width * rules.terrain.height);
@@ -227,13 +274,26 @@ impl World {
         }
     }
 
+    /// The dice that a creature throws for one purpose in this tick. It doesn't matter when it gets to throw them.
+    fn dice_of(&self, id: u64, purpose: Purpose) -> Dice {
+        Dice::new(self.settings.seed, self.tick as u64, id, purpose as u64)
+    }
+
+    fn take_dice(&mut self, id: u64, purpose: Purpose) {
+        self.dice = self.own_dice.then(|| self.dice_of(id, purpose));
+    }
+
+    fn rolls(&mut self) -> Rolls<'_> {
+        Rolls(&mut self.rng, &mut self.dice)
+    }
+
     fn new_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id - 1
     }
 
     /// Place a new creature somewhere random that suits it, if there is anywhere.
-    pub fn add(&mut self, dna: Dna, parent: Option<Rc<str>>) -> usize {
+    pub fn add(&mut self, dna: Dna, parent: Option<Arc<str>>) -> usize {
         let rules = self.rules.clone();
         let mut c = Creature::new(self.new_id(), dna, Some(1.0), &rules);
         c.facing = self.rng.between(0.0, 360.0);
@@ -300,7 +360,11 @@ impl World {
     }
 
     fn welcome(&mut self, slot: usize) {
-        let r = &self.rules.world;
+        let rules = self.rules.clone();
+        let r = &rules.world;
+        self.take_dice(self.bodies[slot].id, Purpose::Birth);
+        let (lifespan, wait) = (self.rolls().between(0.6, 1.4), self.rolls().below(r.breed_wait as usize));
+        self.dice = None;
         let c = &mut self.bodies[slot];
         c.leafy_line |= c.vitals().light > 0.0;
         if c.leafy_line && !self.lit {
@@ -309,8 +373,8 @@ impl World {
                 self.light_found = Some(self.tick);
             }
         }
-        c.lifespan = c.design.longevity * self.rng.between(0.6, 1.4);
-        c.next_breeding = 1 + self.rng.below(r.breed_wait as usize) as i64 + (c.design.longevity * r.mature) as i64;
+        c.lifespan = c.design.longevity * lifespan;
+        c.next_breeding = 1 + wait as i64 + (c.design.longevity * r.mature) as i64;
         self.living.push(slot);
     }
 
@@ -361,9 +425,69 @@ impl World {
         }
     }
 
+    /// Let `step_together` use up to this many threads, or fewer whenever that is faster. It never changes what happens.
+    pub fn use_threads(&mut self, most: usize) {
+        (self.pool, self.pace) = (Arc::new(Pool::new(most.max(1))), Pace::new(most.max(1)));
+    }
+
+    /// The same with just so many threads, even if that is slower.
+    pub fn use_exactly(&mut self, threads: usize) {
+        (self.pool, self.pace) = (Arc::new(Pool::new(threads.max(1))), Pace::fixed(threads.max(1)));
+    }
+
     // --- one tick ---
 
+    /// One tick in which creatures take turns, as in 0.1.
     pub fn step(&mut self) {
+        let order = self.begin();
+        let rules = self.rules.clone();
+        let r = &rules.world;
+        let rooted_every = r.rooted_every as i64;
+        let mut newborns = vec![];
+        for turn in 0..self.living.len() {
+            let i = self.living[turn];
+            let id = self.bodies[i].id;
+            if !self.bodies[i].alive() || self.only.is_some_and(|only| only != id) {
+                continue; // eaten earlier this tick
+            }
+            self.bodies[i].age += 1;
+            let (held, age) = (self.bodies[i].held, self.bodies[i].age);
+            if !held || age % rooted_every == 0 {
+                self.take_dice(id, Purpose::Living);
+                self.live(i, if held { rooted_every } else { 1 });
+            }
+            if self.has_room(newborns.len(), i) && self.could_breed(i) {
+                self.take_dice(id, Purpose::Breeding);
+                if let Some(child) = self.breed(i) {
+                    self.count_birth(child);
+                    newborns.push(child);
+                }
+            }
+        }
+        self.dice = None;
+        self.end(order, newborns);
+    }
+
+    /// Whether there is room for a child of this one. Plants and soakers leave some for the rest.
+    fn has_room(&self, newborns: usize, i: usize) -> bool {
+        let c = &self.bodies[i];
+        let filler = c.vitals().light > 0.0 || c.role(&self.rules) == Role::Soaker;
+        let most = self.most as f64 * if filler { self.rules.world.filled } else { 1.0 };
+        ((self.living.len() + newborns) as f64) < most
+    }
+
+    fn could_breed(&self, i: usize) -> bool {
+        let c = &self.bodies[i];
+        fertile(c) && c.energy > c.form.build_cost * c.design.breed_at
+    }
+
+    fn count_birth(&mut self, child: usize) {
+        self.births += 1;
+        self.paired += (self.bodies[child].parentage.len() > 1) as i64;
+    }
+
+    /// All that happens in a tick before anyone acts. Returns the order that the remains are in from now on.
+    fn begin(&mut self) -> Vec<usize> {
         let rules = self.rules.clone();
         let r = &rules.world;
         self.tick += 1;
@@ -380,32 +504,13 @@ impl World {
             self.terrain.weather(&rules, &mut self.rng);
         }
         self.shine();
+        order
+    }
 
-        let rooted_every = r.rooted_every as i64;
-        let mut newborns = vec![];
-        for turn in 0..self.living.len() {
-            let i = self.living[turn];
-            if !self.bodies[i].alive() {
-                continue; // eaten earlier this tick
-            }
-            self.bodies[i].age += 1;
-            let (held, age) = (self.bodies[i].held, self.bodies[i].age);
-            if !held || age % rooted_every == 0 {
-                self.live(i, if held { rooted_every } else { 1 });
-            }
-            let c = &self.bodies[i];
-            let filler = c.vitals().light > 0.0 || c.role(&rules) == Role::Soaker;
-            let most = self.most as f64 * if filler { r.filled } else { 1.0 };
-            let room = ((self.living.len() + newborns.len()) as f64) < most;
-            if room && fertile(c) && c.energy > c.form.build_cost * c.design.breed_at {
-                if let Some(child) = self.breed(i) {
-                    newborns.push(child);
-                    self.births += 1;
-                    self.paired += (self.bodies[child].parentage.len() > 1) as i64;
-                }
-            }
-        }
-
+    /// All that happens in a tick once everyone has acted: the dead are laid out and the newborn join in.
+    fn end(&mut self, order: Vec<usize>, newborns: Vec<usize>) {
+        let rules = self.rules.clone();
+        let r = &rules.world;
         // Whatever is left of the dead stays, in the order that piling up left them.
         let mut kept: Vec<Remains> = vec![];
         let mut old: Vec<Option<Remains>> = std::mem::take(&mut self.remains).into_iter().map(Some).collect();
@@ -845,7 +950,8 @@ impl World {
         }
         let distance = d.go * c.top_speed(depth, rock, &rules);
         if d.tumble != 0.0 && c.age % (r.twitch_every as i64) < ticks {
-            c.reeling += self.rng.bell() * (r.tumble * d.tumble) * r.twitch_every.sqrt();
+            let tumble = Rolls(&mut self.rng, &mut self.dice).bell();
+            c.reeling += tumble * (r.tumble * d.tumble) * r.twitch_every.sqrt();
         }
         let (wanted, most) = (d.turn * r.max_turn + c.reeling, c.agility(&rules) * ticks as f64);
         let turned = wanted.min(most).max(-most);
@@ -1215,7 +1321,8 @@ impl World {
         let c = &self.bodies[i];
         let tile = self.tile(c.x, c.y);
         let (go, tumble) = reflex(gaining, pain, c.choking, &rules);
-        let turn = if tumble != 0.0 { self.rng.bell() * (rules.world.tumble * tumble) * every.sqrt() } else { 0.0 };
+        let turn =
+            if tumble != 0.0 { Rolls(&mut self.rng, &mut self.dice).bell() * (rules.world.tumble * tumble) * every.sqrt() } else { 0.0 };
         let depth = self.terrain.depth[tile];
         self.swim(i, c.facing + turn, go * c.top_speed(depth, self.terrain.rock[tile], &rules), depth);
     }
@@ -1394,11 +1501,11 @@ impl World {
         let mut danger = (0.0, 0.0);
         if self.poisoned() && (!sight.is_blind() || smell_range > 0.0) {
             let foul;
-            (danger, foul) = self.sense_blooms(i);
+            (danger, foul) = self.sense_blooms(c);
             scent -= foul;
         }
         if smell_range > 0.0 && v.filter > 0.0 {
-            let (broth, to_x, to_y) = self.smell_broth(i);
+            let (broth, to_x, to_y) = self.smell_broth(c);
             (scent, across, along) = (scent + broth, across + to_x, along + to_y);
         }
         let facing = c.facing;
@@ -1420,14 +1527,14 @@ impl World {
             Some(_) => ((1.0 - found.gap.sqrt() / far).max(0.0), side(found.direction + error - facing) / 180.0),
         };
         let heard = |heard: (f64, f64)| (heard.0, if heard.0 != 0.0 { side(heard.1 - facing) / 180.0 } else { 0.0 });
-        let current = self.feel_current(i);
+        let current = self.feel_current(c);
 
         // From here on things change, in the order that they do in Python.
         (self.bodies[i].bored, self.bodies[i].minding) = (bored, minding);
         if self.bodies[i].age % (r.twitch_every as i64) < ticks {
             self.bodies[i].last_smell = smell;
         }
-        let noise = self.rng.bell();
+        let noise = self.rolls().bell();
         let pain = self.bodies[i].pain(ticks, &rules);
         let errors = [still, moving, family].map(|found| match found.who {
             Some(Item::Living(target)) if found.who == moving.who && self.bodies[target].dazzles() => self.dazzle(i, target),
@@ -1449,8 +1556,7 @@ impl World {
     }
 
     /// How fast the water flows, and where it comes from, as whiskers feel it.
-    fn feel_current(&self, i: usize) -> (f64, f64) {
-        let c = &self.bodies[i];
+    fn feel_current(&self, c: &Creature) -> (f64, f64) {
         let (across, down) = self.terrain.current(c.x, c.y, &self.rules);
         if c.vitals().feels_current == 0.0 || across == 0.0 && down == 0.0 {
             return (0.0, 0.0);
@@ -1460,8 +1566,7 @@ impl World {
     }
 
     /// How strongly what lives on broth smells it around, and where from, as (strength, across, down).
-    fn smell_broth(&self, i: usize) -> (f64, f64, f64) {
-        let c = &self.bodies[i];
+    fn smell_broth(&self, c: &Creature) -> (f64, f64, f64) {
         let (v, reach) = (c.vitals(), c.vitals().smell_range / 2.0);
         let keen = (v.smell_leaf + v.smell_flesh) * self.rules.world.broth_smells / 4.0;
         let at = |dx: f64, dy: f64| keen * self.terrain.broth[self.tile(c.x + dx, c.y + dy)];
@@ -1470,8 +1575,7 @@ impl World {
     }
 
     /// The closeness and direction of the nearest poison bloom it can see, and how foul they smell to it.
-    fn sense_blooms(&self, i: usize) -> ((f64, f64), f64) {
-        let c = &self.bodies[i];
+    fn sense_blooms(&self, c: &Creature) -> ((f64, f64), f64) {
         let (mut near, mut way, mut foul) = (0.0, 0.0, 0.0);
         let (far, smells) = (c.vitals().vision_range * self.sight, c.vitals().smell_range);
         for bloom in self.terrain.blooms.iter().chain(&self.terrain.pools) {
@@ -1509,7 +1613,7 @@ impl World {
             return 0.0;
         }
         let error = r.dazzle_error * (crowd as f64 / r.dazzle_crowd).min(1.0);
-        self.rng.bell() * error
+        self.rolls().bell() * error
     }
 
     /// Whether anything living on light is within `gap` of here.
@@ -1556,11 +1660,12 @@ impl World {
     /// Have a child, with a mate if one is near enough and like enough, or else alone.
     fn breed(&mut self, i: usize) -> Option<usize> {
         let rules = self.rules.clone();
+        let mut rolls = Rolls(&mut self.rng, &mut self.dice);
         let c = &mut self.bodies[i];
         c.next_breeding = c.age + rules.world.breed_wait as i64;
         let rooted = c.role(&rules).lives_on_light();
         let mut throw = if rooted { c.design.seed_range } else { rules.creatures.scatter };
-        let (angle, mut distance) = (self.rng.between(0.0, TAU), self.rng.between(c.form.radius, throw));
+        let (angle, mut distance) = (rolls.between(0.0, TAU), rolls.between(c.form.radius, throw));
         if c.vitals().light == 0.0 {
             // Only leaves make seeds, and only threads make spores. Anything else has its young at its side.
             distance = c.form.radius + (distance - c.form.radius).max(0.0) * c.vitals().spores;
@@ -1591,7 +1696,7 @@ impl World {
         }
         let mate = self.find_mate(i).filter(|k| {
             let alike = likeness(&self.bodies[i].design.dna, &self.bodies[*k].design.dna, &rules);
-            self.rng.unit() < chance(alike, &rules)
+            self.rolls().unit() < chance(alike, &rules)
         });
         mate.and_then(|_| self.conceive(i, mate, x, y, throw)).or_else(|| self.conceive(i, None, x, y, throw))
     }
@@ -1604,19 +1709,21 @@ impl World {
         let parent = &self.bodies[i];
         let (mut dna, mut strain) = (parent.design.dna.clone(), parent.strain);
         if let Some(mate) = mate.map(|k| &self.bodies[k]) {
-            dna = mix(&dna, &mate.design.dna, &rules, &mut self.rng);
+            dna = mix(&dna, &mate.design.dna, &rules, &mut Rolls(&mut self.rng, &mut self.dice));
             strain = (parent.strain + mate.strain) / 2.0;
         }
         let ordeal = parents.iter().map(|p| self.bodies[*p].ordeal).fold(0.0, f64::max);
         let rate = r.mutation_rate * self.settings.mutation * (1.0 + (r.stress_mutates - 1.0) * strain);
-        dna = inherit(&dna, rate, ordeal > r.stressed, &rules, &mut self.rng);
+        dna = inherit(&dna, rate, ordeal > r.stressed, &rules, &mut Rolls(&mut self.rng, &mut self.dice));
         // A leafy child costs more than a bare parent usually has, so the lucky one saves up for it.
-        let lucky = self.origins && !self.lit && (parent.first_leaf || self.rng.unit() < r.find_light / self.terrain.area);
+        let lucky = self.origins
+            && !self.lit
+            && (parent.first_leaf || Rolls(&mut self.rng, &mut self.dice).unit() < r.find_light / self.terrain.area);
         self.bodies[i].first_leaf = lucky;
         if lucky {
             dna.splice(1..1, crate::genome::split(&rules.starters.first_leaf));
         }
-        let facing = self.rng.between(0.0, 360.0);
+        let facing = self.rolls().between(0.0, 360.0);
         let mut child = Creature::new(self.new_id(), dna, None, &rules);
         let parent = &self.bodies[i];
         (child.x, child.y, child.facing) = (x, y, facing);

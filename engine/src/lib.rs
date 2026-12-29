@@ -1,4 +1,5 @@
-//! The engine of 0.2.0. So far it does what 0.1 does, one creature at a time, to the last bit. What it runs on many threads comes next.
+//! The engine of 0.2.0. It has two ticks: `World::step` does what 0.1 does, one creature at a time, to the last bit, and `World::step_together` has everyone act
+//! at once, on as many threads as `World::use_threads` allows.
 pub mod body;
 pub mod chance;
 pub mod creature;
@@ -16,6 +17,7 @@ pub mod rules;
 pub mod saves;
 pub mod settings;
 pub mod terrain;
+pub mod threads;
 pub mod world;
 
 impl rules::Rules {
