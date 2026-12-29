@@ -200,7 +200,7 @@ def _slots(genes):
 
 
 def _organs(genes):
-    return {kind_of(g[_KIND]) for g in genes[1:] if not is_nerve(g)}
+    return {kind_of(g) for g in genes[1:]} - {None}
 
 
 def inherit(dna, rng=random, rate=1.0, stressed=False):
@@ -268,7 +268,7 @@ def _plug_in(before, genes, rng):
                 genes[i] = list(genes[i])
                 genes[i][_LENGTH] = max(genes[i][_LENGTH], 1 - genes[i][_LENGTH])
         else:
-            at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == 'eye')
+            at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g) == 'eye')
             genes.insert(at + 1, wire(SOURCES[rng.choice(toward)[0]], 'turn', rng.uniform(FIRST_WEIGHT, 2 * FIRST_WEIGHT)))
     for organ in SENSE_ORGANS:
         if organ not in has or len(genes) >= MAX_GENES:
@@ -282,7 +282,7 @@ def _plug_in(before, genes, rng):
         else:       # it can't act on what it feels, but its young might
             ends = FIRST_HEARING[-1] if organ == 'ear' else (rng.choice(FEELS[organ]), 'mood')
         new = wire(*ends, rng.choice((-1, 1)) * rng.uniform(FAINT, FIRST_WEIGHT))
-        at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g[_KIND]) == organ)
+        at = next(i for i, g in enumerate(genes) if i and not is_nerve(g) and kind_of(g) == organ)
         genes.insert(at + 1, new)       # next to the organ, so the two tend to be copied together
 
 

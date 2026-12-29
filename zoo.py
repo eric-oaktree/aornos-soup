@@ -10,11 +10,12 @@ import time
 from pathlib import Path
 
 from creatures import ANCESTOR, FISH, HUNTER, PLANT, SOAKER, WATER_PLANT
-from genome import GENE_SIZE, MAX_GENES
+from genome import GENE_SIZE, MAX_GENES, OLD_SIZE, modern
 from metabolism import metabolism
 
 FOLDER = Path(__file__).with_name('zoo')
 KEY = re.compile(r'[0-9a-f]{12}')
+FORMAT = 2          # the first had DNA from before there was a map of parts, and doesn't say
 LONGEST = 60        # letters in a name
 
 # Always there, so that an empty world can be filled before anything has been kept: key -> (name, about, DNA).
@@ -28,9 +29,9 @@ STARTERS = {
 }
 
 
-def _checked(dna):
+def _checked(dna, size=GENE_SIZE):
     """The same DNA, if it is any. Files can be edited or damaged."""
-    if (not isinstance(dna, (list, tuple)) or not dna or len(dna) % GENE_SIZE or len(dna) > GENE_SIZE * MAX_GENES
+    if (not isinstance(dna, (list, tuple)) or not dna or len(dna) % size or len(dna) > size * MAX_GENES
             or not all(type(v) in (int, float) and 0 <= v <= 1 for v in dna)):
         raise ValueError('that is not valid creature DNA')
     return list(dna)
@@ -51,7 +52,7 @@ def _write(key, record):
     FOLDER.mkdir(exist_ok=True)
     path = _path(key)
     partial = path.with_suffix('.partial')
-    partial.write_text(json.dumps(record), encoding='utf-8')
+    partial.write_text(json.dumps({'format': FORMAT, **record}), encoding='utf-8')
     os.replace(partial, path)   # so a crash can't leave half a creature behind
 
 
@@ -75,8 +76,9 @@ def read(key):
         return {'key': key, 'name': name, 'species': '', 'origin': about, 'kept': None, 'dna': list(dna)}
     try:
         record = json.loads(_path(key).read_text(encoding='utf-8'))
+        dna = _checked(record['dna']) if 'format' in record and record['format'] == FORMAT else modern(_checked(record['dna'], OLD_SIZE))
         return {'key': key, **{part: str(record[part]) for part in ('name', 'species', 'origin')},
-                'kept': float(record['kept']), 'dna': _checked(record['dna'])}
+                'kept': float(record['kept']), 'dna': dna}
     except FileNotFoundError:
         raise ValueError('there is no such creature in the zoo') from None
     except (OSError, ValueError, KeyError, TypeError) as error:

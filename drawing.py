@@ -4,10 +4,10 @@ import zlib
 
 from body import marking_of, secretion
 from creatures import bounds
-from genome import GENE_SIZE, MAX_GENES
+from genome import GENE_SIZE, MAX_GENES, OLD_SIZE, modern
 
-DRAW_ORDER = ('flagellum', 'root', 'wood', 'leaf', 'fin', 'claw', 'limb', 'spike', 'trunk', 'scales', 'gland', 'gill', 'armor',
-              'antenna', 'whisker', 'ear', 'filter', 'mouth', 'eye')
+DRAW_ORDER = ('flagellum', 'threads', 'root', 'holdfast', 'wood', 'leaf', 'fin', 'claw', 'limb', 'spike', 'fruit', 'trunk', 'scales', 'gland', 'gill', 'armor',
+              'tentacle', 'antenna', 'whisker', 'ear', 'filter', 'mouth', 'eye')
 
 
 GLANDS = {'lure': '#e58fb0', 'mask': '#9aa3ad', 'antidote': '#f2f2ea', 'poison': '#b8d432', 'bitters': '#e0a53a', 'stink': '#7a5a3a'}
@@ -45,16 +45,17 @@ def _paint(part):
 
 
 def encode(dna):
-    # Three digits per value, no separators, keeps the address short.
-    return ''.join(f'{min(int(v * 1000), 999):03d}' for v in dna)
+    # Three digits per value, no separators, keeps the address short. The letter tells it from those of before the map of parts.
+    return 'm' + ''.join(f'{min(int(v * 1000), 999):03d}' for v in dna)
 
 
 def decode(text):
     """Read DNA from an address. Raises ValueError if it isn't valid."""
-    longest = 3 * GENE_SIZE * MAX_GENES
-    if not text or len(text) % (3 * GENE_SIZE) or len(text) > longest or not (text.isascii() and text.isdigit()):
+    digits, size = text.removeprefix('m'), 3 * (GENE_SIZE if text.startswith('m') else OLD_SIZE)
+    if not digits or len(digits) % size or len(digits) > size * MAX_GENES or not (digits.isascii() and digits.isdigit()):
         raise ValueError('that is not valid creature DNA')
-    return [int(text[i:i + 3]) / 1000 for i in range(0, len(text), 3)]
+    dna = [int(digits[i:i + 3]) / 1000 for i in range(0, len(digits), 3)]
+    return dna if text.startswith('m') else modern(dna)
 
 
 def _shape(part):
@@ -138,6 +139,34 @@ def _shape(part):
         # A fine hair, bent by the flow.
         return (f'<path d="M{x:.1f} {y:.1f}Q{(x + tx) / 2 - ny * 4:.1f} {(y + ty) / 2 + nx * 4:.1f} {tx:.1f} {ty:.1f}" fill="none" '
                 f'stroke="#d9d2c0" stroke-width=".7" stroke-linecap="round"/>')
+    if part.kind == 'threads':
+        # A fine web that forks as it goes.
+        lines = [((x, y), (tx, ty))]
+        for t, s in ((.25, 1), (.45, -1), (.65, 1)):
+            fx, fy = part.along(t)
+            reach = part.length * .4
+            bend = part.angle + s * .6
+            lines.append(((fx, fy), (fx + math.cos(bend) * reach, fy + math.sin(bend) * reach)))
+        return ''.join(f'<line x1="{a:.1f}" y1="{b:.1f}" x2="{c:.1f}" y2="{d:.1f}" stroke="#cfc3a6" stroke-width="{max(.6, part.width * .5):.1f}" '
+                       f'stroke-linecap="round"/>' for (a, b), (c, d) in lines)
+    if part.kind == 'fruit':
+        # Round and bright, on a short stalk.
+        cx, cy, r = *part.along(0.6), (part.length + part.width) / 4
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{cx:.1f}" y2="{cy:.1f}" stroke="#5b7a33" stroke-width="1.2"/>'
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r:.1f}" fill="hsl({part.hue * 360:.0f} 75% 55%)" stroke="{dark}" stroke-width=".8"/>'
+                f'<circle cx="{cx - r * .3:.1f}" cy="{cy - r * .3:.1f}" r="{r * .22:.1f}" fill="#fff" fill-opacity=".7"/>')
+    if part.kind == 'holdfast':
+        # A stalk that ends in a sucker.
+        return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="#8c7a5e" stroke-width="{part.width * .4:.1f}"/>'
+                f'<line x1="{tx + nx:.1f}" y1="{ty + ny:.1f}" x2="{tx - nx:.1f}" y2="{ty - ny:.1f}" stroke="#6b5b43" '
+                f'stroke-width="{max(1.0, part.length * .25):.1f}" stroke-linecap="round"/>')
+    if part.kind == 'tentacle':
+        # A trailing arm, curled at the end and beaded with stings.
+        mx, my = part.along(0.6)
+        return (f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 5:.1f} {my + ny * 5:.1f} {tx:.1f} {ty:.1f}" fill="none" '
+                f'stroke="{fill}" stroke-width="{max(1.0, part.width * .6):.1f}" stroke-linecap="round"/>'
+                f'<path d="M{x:.1f} {y:.1f}Q{mx + nx * 5:.1f} {my + ny * 5:.1f} {tx:.1f} {ty:.1f}" fill="none" '
+                f'stroke="#f0c8dc" stroke-width="1" stroke-linecap="round" stroke-dasharray="0 3.5"/>')
     if part.kind == 'antenna':
         return (f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{tx:.1f}" y2="{ty:.1f}" stroke="{dark}" stroke-width="1.2"/>'
                 f'<circle cx="{tx:.1f}" cy="{ty:.1f}" r="{part.width * .7:.1f}" fill="{fill}" stroke="{dark}" stroke-width=".6"/>')
