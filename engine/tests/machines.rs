@@ -34,7 +34,7 @@ fn every_machine_agrees() {
         }
     }
     // This changes with the rules or the dice, and then the new one goes here. It must not differ between machines.
-    assert_eq!(format!("{hash:016x}"), "eb5a65ca20806ebf");
+    assert_eq!(format!("{hash:016x}"), "443c215ba81753a4");
 }
 
 #[test]
@@ -47,5 +47,5 @@ fn every_machine_agrees_on_worlds() {
         let all: Vec<f64> = look(&w).into_iter().flat_map(|seen| seen.1).collect();
         fingerprint(&all)
     });
-    assert_eq!(prints, [3830946329, 2067554277]);
+    assert_eq!(prints, [1105952094, 1176312166]);
 }

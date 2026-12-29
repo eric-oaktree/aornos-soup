@@ -187,12 +187,12 @@ fn slots(genes: &[Gene], rules: &Rules) -> u32 {
 }
 
 fn organs(genes: &[Gene], rules: &Rules) -> Kinds {
-    Kinds(genes.iter().skip(1).filter(|g| !is_nerve(g, rules)).fold(0, |set, g| set | 1 << kind_of(g[KIND], rules) as u32))
+    Kinds(genes.iter().skip(1).filter_map(|g| kind_of(g, rules)).fold(0, |set, kind| set | 1 << kind as u32))
 }
 
 /// Where the first gene is that makes this organ.
 fn first_of(organ: Kind, genes: &[Gene], rules: &Rules) -> usize {
-    let found = genes.iter().skip(1).position(|g| !is_nerve(g, rules) && kind_of(g[KIND], rules) == organ);
+    let found = genes.iter().skip(1).position(|g| kind_of(g, rules) == Some(organ));
     1 + found.expect("the body has this organ")
 }
 

@@ -1,6 +1,6 @@
 //! Reading the worlds that 0.1 saved, to compare what becomes of them. The app will never need this.
 use crate::genome::split;
-use crate::living::{Creature, Link, Remains, Role};
+use crate::living::{Creature, Link, Mark, Remains, Role};
 use crate::mersenne::Mersenne;
 use crate::nerves::Memory;
 use crate::rules::Rules;
@@ -23,6 +23,8 @@ struct Saved {
     light_found: Option<i64>,
     births: i64,
     paired: i64,
+    #[serde(default)]
+    wear: Vec<HashMap<String, f64>>,
     terrain: Terrain,
     creatures: Vec<Body>,
     remains: Vec<Dead>,
@@ -45,6 +47,8 @@ struct Fossil {
 struct Eaten {
     light: f64,
     plants: f64,
+    #[serde(default)]
+    fruit: f64,
     animals: f64,
     remains: f64,
     broth: f64,
@@ -103,7 +107,25 @@ struct Body {
     venom: f64,
     seized: f64,
     wounded_by: Vec<u64>,
+    #[serde(default)]
+    ripe: f64,
+    #[serde(default)]
+    carrier: Option<u64>,
+    #[serde(default)]
+    carried_at: i64,
+    #[serde(default)]
+    worn: f64,
+    #[serde(default)]
+    reeling: f64,
+    /// Each with its age when it last saw it.
+    #[serde(default)]
+    minding: [(Option<Place>, i64); 2],
+    #[serde(default)]
+    bored: Vec<(Place, i64)>,
 }
+
+/// 0 for a creature or 1 for remains, and its place in the list of those.
+type Place = (usize, usize);
 
 #[derive(Deserialize)]
 struct Dead {
@@ -128,6 +150,8 @@ struct Flesh {
     health: f64,
     mass: f64,
     leafiness: f64,
+    /// Which older saves lack.
+    green: Option<f64>,
     woody: f64,
 }
 
@@ -141,12 +165,17 @@ pub fn read(json: &str, rules: Rules) -> Result<World, serde_json::Error> {
     (w.births, w.paired, w.lit, w.light_found) = (saved.births, saved.paired, saved.lit, saved.light_found);
     w.tick = saved.tick;
     w.museum_rng = saved.museum_dice;
+    for (mine, patch) in w.wear.iter_mut().zip(saved.wear) {
+        mine.extend(patch.into_iter().map(|(kind, worn)| (kind.as_str().into(), worn)));
+    }
     // Those that the save has bodies for are grown first, and take as many ids.
     let top = saved.lines.iter().map(|l| l.0).max().unwrap_or(0);
     w.next_id = (saved.creatures.len() as u64 + 1).max(top + 1);
 
     let slots: HashMap<u64, usize> = saved.creatures.iter().enumerate().map(|(slot, b)| (b.id, slot)).collect();
     let links = |ids: &[u64]| ids.iter().filter_map(|id| slots.get(id).map(|slot| Link { slot: *slot, id: *id })).collect();
+    let ids: Vec<u64> = saved.creatures.iter().map(|b| b.id).collect();
+    let mark = |(sort, at): Place| if sort == 0 { Mark::Living(Link { slot: at, id: ids[at] }) } else { Mark::Dead(at as u64 + 1) };
     for b in saved.creatures {
         let mut memory = Memory::default();
         memory.copy_from_slice(&b.nerves);
@@ -161,7 +190,7 @@ pub fn read(json: &str, rules: Rules) -> Result<World, serde_json::Error> {
             generation: b.generation,
             age: b.age,
             children: b.children,
-            eaten: [b.eaten.light, b.eaten.plants, b.eaten.animals, b.eaten.remains, b.eaten.broth],
+            eaten: [b.eaten.light, b.eaten.plants, b.eaten.fruit, b.eaten.animals, b.eaten.remains, b.eaten.broth],
             lost: b.lost,
             leafy_line: b.leafy_line,
             first_leaf: b.first_leaf,
@@ -201,11 +230,20 @@ pub fn read(json: &str, rules: Rules) -> Result<World, serde_json::Error> {
             venom: b.venom,
             seized: b.seized,
             wounded_by: b.wounded_by,
+            ripe: b.ripe,
+            carrier: b.carrier.and_then(|id| links(&[id]).pop()),
+            carried_at: b.carried_at,
+            worn: b.worn,
+            reeling: b.reeling,
+            minding: b.minding.map(|(at, seen)| (at.map(mark), seen)),
+            bored: b.bored.into_iter().map(|(at, until)| (mark(at), until)).collect(),
             ..born
         });
     }
-    w.remains = (saved.remains.into_iter())
-        .map(|r| Remains {
+    w.next_dead = saved.remains.len() as u64 + 1;
+    w.remains = (saved.remains.into_iter().zip(1..))
+        .map(|(r, id)| Remains {
+            id,
             x: r.x,
             y: r.y,
             facing: r.facing,
@@ -220,6 +258,7 @@ pub fn read(json: &str, rules: Rules) -> Result<World, serde_json::Error> {
             full_health: r.vitals.health,
             mass: r.vitals.mass,
             leafiness: r.vitals.leafiness,
+            green: r.vitals.green.unwrap_or(r.vitals.leafiness),
             woody: r.vitals.woody,
             hunters: r.hunters,
         })

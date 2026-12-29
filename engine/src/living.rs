@@ -1,6 +1,6 @@
 //! A creature as it lives, and what is left of it afterwards.
 use crate::body::Vitals;
-use crate::creature::{Design, Form};
+use crate::creature::{entangles, Design, Form, Spot};
 use crate::genome::Dna;
 use crate::maths::{cos, hypot, pow, sin, wrap};
 use crate::nerves::Memory;
@@ -19,6 +19,7 @@ pub enum Role {
     Hunter,
     Scavenger,
     Soaker,
+    Fruiter,
 }
 
 impl Role {
@@ -32,12 +33,13 @@ impl Role {
 pub enum Source {
     Light,
     Plants,
+    Fruit,
     Animals,
     Remains,
     Broth,
 }
 /// What lives mainly on each.
-const ROLES: [Role; 5] = [Role::Plant, Role::Grazer, Role::Hunter, Role::Scavenger, Role::Soaker];
+const ROLES: [Role; 6] = [Role::Plant, Role::Grazer, Role::Fruiter, Role::Hunter, Role::Scavenger, Role::Soaker];
 
 /// Another creature, which may be gone by now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +47,14 @@ pub struct Link {
     /// Where it is kept, which something else may be by now.
     pub slot: usize,
     pub id: u64,
+}
+
+/// Something that a creature remembers seeing, which may be gone by now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Living(Link),
+    /// The id of some remains.
+    Dead(u64),
 }
 
 /// What the living and the dead have in common, for whoever sees, smells or bites them.
@@ -58,7 +68,8 @@ pub trait Thing {
     /// Whether there is anything to it still.
     fn alive(&self) -> bool;
     fn mass(&self) -> f64;
-    fn leafiness(&self) -> f64;
+    /// The share of its tissue that is stem and not flesh.
+    fn green(&self) -> f64;
     fn woody(&self) -> f64;
     /// The share of what grows above ground that is still there.
     fn above(&self) -> f64 {
@@ -72,6 +83,14 @@ pub trait Thing {
         9.0
     }
     fn moving(&self, _: &Rules) -> bool {
+        false
+    }
+    /// Whether it has fruit worth picking.
+    fn fruiting(&self, _: &Rules) -> bool {
+        false
+    }
+    /// Whether this is the body of something that the eater or its close kin hunted down.
+    fn killed_by(&self, _: &Creature) -> bool {
         false
     }
     fn dazzles(&self) -> bool {
@@ -117,7 +136,7 @@ pub struct Creature {
     pub age: i64,
     pub children: i64,
     /// All it has ever earned from each `Source`.
-    pub eaten: [f64; 5],
+    pub eaten: [f64; 6],
     /// The share of its body that has been eaten and not healed.
     pub lost: f64,
     /// Whether it or any ancestor had leaves.
@@ -178,6 +197,19 @@ pub struct Creature {
     pub seized: f64,
     /// The ids of what bit it last, and of the parents of that.
     pub wounded_by: Vec<u64>,
+    /// How much more it takes to live here, where its own kind has been for too long.
+    pub worn: f64,
+    /// The energy in its fruit.
+    pub ripe: f64,
+    /// What last ate some, and carries the seeds, and its age when that was.
+    pub carrier: Option<Link>,
+    pub carried_at: i64,
+    /// Degrees that it still has to turn to finish a tumble.
+    pub reeling: f64,
+    /// The still and the moving thing that it is after, each with its age when it last saw it.
+    pub minding: [(Option<Mark>, i64); 2],
+    /// Still things that it found to be no use as food, each with its age when it forgets that.
+    pub bored: Vec<(Mark, i64)>,
 }
 
 /// Python's `max(0.0, min(1.0, v))`.
@@ -200,7 +232,7 @@ impl Creature {
             generation: 0,
             age: 0,
             children: 0,
-            eaten: [0.0; 5],
+            eaten: [0.0; 6],
             lost: 0.0,
             leafy_line: false,
             first_leaf: false,
@@ -240,6 +272,13 @@ impl Creature {
             venom: 0.0,
             seized: 0.0,
             wounded_by: vec![],
+            worn: 0.0,
+            ripe: 0.0,
+            carrier: None,
+            carried_at: 0,
+            reeling: 0.0,
+            minding: [(None, 0); 2],
+            bored: vec![],
             design,
             form,
         };
@@ -306,6 +345,9 @@ impl Creature {
         match self.habit {
             Some(habit) => habit,
             None if self.form.is_plant => Role::Plant,
+            None if v.bite == 0.0 && v.filter > 0.0 => Role::Soaker,
+            None if v.bite == 0.0 && v.sting > 0.0 => Role::Hunter,
+            None if v.bite == 0.0 && v.threads > 0.0 => Role::Scavenger,
             None if v.bite == 0.0 => Role::Soaker,
             None if v.digest_flesh > v.digest_leaf => Role::Hunter,
             None => Role::Grazer,
@@ -407,7 +449,7 @@ impl Creature {
         let v = self.vitals();
         let land = v.speed * if rock > 0.0 { 0.2 + 0.8 * v.grip } else { 1.0 };
         let wet = (depth * 2.0).min(1.0);
-        (land * (1.0 - wet) + v.swim * wet) / self.load(rules)
+        rules.creatures.all_speed * (land * (1.0 - wet) + v.swim * wet) / self.load(rules)
     }
 
     /// How well it breathes here, 0 to 1. In the shallows it can still reach the air.
@@ -456,7 +498,7 @@ impl Creature {
         if size <= 1.0 {
             return 1.0;
         }
-        let leafy = other.leafiness();
+        let leafy = other.green();
         leafy + (1.0 - leafy) * pow(size, -rules.creatures.big_guard)
     }
 
@@ -467,13 +509,17 @@ impl Creature {
         }
         let r = &rules.creatures;
         let sharp = r.blunt + (r.keen - r.blunt) * self.vitals().flesh_jaws;
-        sharp.max(sharp + (1.0 - sharp) * other.tiny().max(other.leafiness()))
+        sharp.max(sharp + (1.0 - sharp) * other.tiny().max(other.green()))
     }
 
-    /// Whether it leaves live prey alone for now, being so full that it would waste most of a kill.
+    /// Whether it is so full that it would waste most of a kill.
+    pub fn sated(&self, rules: &Rules) -> bool {
+        self.energy >= self.form.build_cost * self.design.traits.energy_store * rules.creatures.sated
+    }
+
+    /// Whether it leaves live prey alone for now, being full. It may still graze, or pick at the dead.
     pub fn spares(&self, other: &dyn Thing, rules: &Rules) -> bool {
-        let full = self.form.build_cost * self.design.traits.energy_store * rules.creatures.sated;
-        self.energy >= full && !other.is_plant() && !other.is_dead()
+        self.sated(rules) && !other.is_plant() && !other.is_dead()
     }
 
     /// The share of its speed and healing that age has left it.
@@ -507,7 +553,7 @@ impl Creature {
     }
 
     pub fn protection(&self, rules: &Rules) -> f64 {
-        self.vitals().armor + self.vitals().scales * rules.creatures.scale_armor
+        self.vitals().armor + self.vitals().scales * rules.creatures.scale_armor + self.vitals().guards
     }
 
     /// How much poison it can take without harm.
@@ -521,21 +567,27 @@ impl Creature {
         if v.bite == 0.0 {
             return 0.0;
         }
-        let strength = v.bite * r.bite_strength + v.attack * r.spike_strength;
+        let strength = v.bite * r.bite_strength + (v.attack + v.scratches) * r.spike_strength;
         strength / (1.0 + protection) * self.hold(other, rules) * self.cuts(other, rules)
     }
 
     /// The share of something's energy that it could keep.
     pub fn digestion(&self, other: &dyn Thing, rules: &Rules) -> f64 {
+        if other.fruiting(rules) {
+            return self.gut_keeps(rules.creatures.fruit_kept, rules);
+        }
         if other.above() < 0.01 {
             return 0.0; // eaten to the ground
         }
         let (r, v) = (&rules.creatures, self.vitals());
         // A plant's stem and roots are plant food too, not flesh.
-        let leafy = if other.is_plant() { 1.0 } else { other.leafiness() };
+        let leafy = if other.is_plant() { 1.0 } else { other.green() };
         let mut gut = 1.0 - r.leafy_gut * v.leafiness;
         if !other.is_plant() || other.is_dead() {
-            gut *= 1.0 - other.woody(); // nothing digests wood
+            gut *= 1.0 - other.woody(); // nothing with a mouth digests wood
+            if other.woody() > r.bare_wood {
+                return 0.0;
+            }
         } else {
             let (left, leafage) = other.leaves();
             if left == 0.0 {
@@ -547,13 +599,111 @@ impl Creature {
         gut * (v.digest_leaf * leafy + v.digest_flesh * (1.0 - leafy))
     }
 
+    /// What it keeps of food that an ordinary gut keeps `usual` of.
+    pub fn gut_keeps(&self, usual: f64, rules: &Rules) -> f64 {
+        let (r, v) = (&rules.creatures, self.vitals());
+        usual * (1.0 - r.leafy_gut * v.leafiness) * (1.0 - r.tolerant_gut * v.tolerant_gut)
+    }
+
+    /// How much more it wants something than its use as food says. A hunter stays to finish what it killed.
+    pub fn relish(&self, other: &dyn Thing, rules: &Rules) -> f64 {
+        if other.killed_by(self) {
+            1.0 + (rules.creatures.finishes - 1.0) * self.vitals().flesh_jaws
+        } else {
+            1.0
+        }
+    }
+
+    /// The part of its energy that goes with this share of its whole body, when some of that may be gone already.
+    fn stored_in(&self, share: f64) -> f64 {
+        if share > 0.0 {
+            (share / share.max(1.0 - self.lost)).min(1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The share of its jaws that touch something.
+    pub fn mouthing(&self, spot: Spot, rules: &Rules) -> f64 {
+        self.form.layout.mouthing(spot, self.facing, rules)
+    }
+
+    /// The share of its tentacles, and of its threads, that touch something.
+    pub fn stings_on(&self, spot: Spot, rules: &Rules) -> f64 {
+        entangles(&self.form.layout.stings, spot, self.facing, rules)
+    }
+    pub fn threads_on(&self, spot: Spot, rules: &Rules) -> f64 {
+        entangles(&self.form.layout.threads, spot, self.facing, rules)
+    }
+
+    /// How many degrees it can turn in a tick. A big body takes longer to come about.
+    pub fn agility(&self, rules: &Rules) -> f64 {
+        rules.world.nimble / (1.0 + self.vitals().mass / rules.world.turn_mass)
+    }
+
+    /// Put some of its energy into fruit, if it has more than its body cost.
+    pub fn ripen(&mut self, ticks: i64, rules: &Rules) {
+        let (r, fruit) = (&rules.world, self.vitals().fruit);
+        let room = fruit * rules.creatures.fruit_holds - self.ripe;
+        let amount = (fruit * r.ripens * ticks as f64).min(room).min(self.energy - self.form.build_cost);
+        if amount > 0.0 {
+            self.energy -= amount;
+            self.ripe += amount;
+        }
+    }
+
+    /// How much of a sting tells, 0 to 1. Tentacles go off at whatever swims into them, but only small prey stays caught.
+    pub fn snares(&self, other: &dyn Thing, protection: f64, rules: &Rules) -> f64 {
+        if other.is_dead() {
+            rules.creatures.scraps * (1.0 - other.woody())
+        } else if other.is_plant() {
+            0.0
+        } else {
+            self.grip_on(other, rules) / (1.0 + protection)
+        }
+    }
+
+    pub fn sting_remains(&self, other: &mut Remains, strength: f64, rules: &Rules) -> f64 {
+        let r = &rules.creatures;
+        let picked = other.pick(self.vitals().sting * r.sting_strength * strength * r.scraps);
+        other.rot(picked / other.full_health)
+    }
+
+    /// Sting and hold live prey, and take in what comes off it. Returns the energy that was in that.
+    pub fn sting(&mut self, other: &mut Creature, link: Link, strength: f64, rules: &Rules) -> f64 {
+        let r = &rules.creatures;
+        let harm = self.vitals().sting * r.sting_strength * strength * self.snares(other, other.protection(rules), rules);
+        let share = harm.min(other.health.max(0.0)) / other.vitals().health;
+        let part = other.stored_in(share);
+        other.health -= share * other.vitals().health;
+        other.lost += share;
+        self.mark(other, link);
+        other.seized = r.stun * (self.vitals().mass / other.vitals().mass).min(1.0);
+        let stored = other.energy * part;
+        other.energy -= stored;
+        self.health -= strength * (other.vitals().poison - self.proof(rules)).max(0.0) * r.poison_strength;
+        other.form.build_cost * share + stored
+    }
+
+    /// Let something know what hurt it.
+    fn mark(&self, other: &mut Creature, link: Link) {
+        (other.bitten_by, other.bitten_at) = (Some(link), other.age);
+        if !other.form.is_plant {
+            other.wounded_by.clear();
+            other.wounded_by.push(self.id);
+            other.wounded_by.extend(&self.parentage);
+        }
+    }
+
     /// Take a bite of the dead, and return the energy in it.
     pub fn bite_remains(&mut self, other: &mut Remains, strength: f64, rules: &Rules) -> f64 {
         let damage = (self.bite_damage(other, 0.0, rules) * strength).min(other.health.max(0.0));
+        let damage = other.pick(damage);
         let share = damage / other.full_health;
+        let part = other.stored_in(share);
         other.health -= damage;
         other.lost += share;
-        let stored = other.energy * share;
+        let stored = other.energy * part;
         other.energy -= stored;
         other.build_cost * share + stored
     }
@@ -565,26 +715,24 @@ impl Creature {
         let safe = if other.held { other.vitals().buried * other.vitals().health } else { 0.0 };
         let damage = (self.bite_damage(other, other.protection(rules), rules) * strength).min((other.health - safe).max(0.0));
         let share = damage / other.vitals().health;
+        let part = other.stored_in(share);
         other.health -= damage;
         other.lost += share;
-        (other.bitten_by, other.bitten_at) = (Some(link), other.age);
+        self.mark(other, link);
         let jaws = self.vitals().flesh_jaws;
         if !other.form.is_plant {
             // A wound goes on doing harm, so that a hunter can let go and follow. It takes narrow jaws.
             other.bleeding += damage * jaws * r.bleeds * r.clots;
             let poison = (self.vitals().poison - other.proof(rules)).max(0.0);
             other.venom += poison * jaws * strength * r.venom * r.venom_fades / other.vitals().mass;
-            other.wounded_by.clear();
-            other.wounded_by.push(self.id);
-            other.wounded_by.extend(&self.parentage);
         }
         // What waits for its prey has a grip of its own.
         let waits = self.vitals().light > 0.0;
         other.seized = if waits { 0.0 } else { r.seize * jaws * (self.vitals().mass / other.vitals().mass).min(1.0) };
-        let stored = other.energy * share;
+        let stored = other.energy * part;
         other.energy -= stored;
         // Being spiky hurts whoever is biting, and so does poison, unless the biter has as much itself or an antidote.
-        self.health -= strength * other.vitals().attack * r.bite_strength / (1.0 + self.protection(rules));
+        self.health -= strength * (other.vitals().attack + other.vitals().pricks) * r.bite_strength / (1.0 + self.protection(rules));
         self.health -= strength * (other.vitals().poison - self.proof(rules)).max(0.0) * r.poison_strength;
         other.form.build_cost * share + stored
     }
@@ -603,7 +751,7 @@ impl Creature {
     /// Spend the energy to hit out for some ticks, without eating, and return how hard. Works without a mouth, but spikes help a lot.
     pub fn strike(&mut self, ticks: i64, rules: &Rules) -> f64 {
         let (r, v, power) = (&rules.creatures, self.vitals(), self.design.traits.muscle_power);
-        let strength = v.bite * r.bite_strength + v.attack * r.spike_strength + v.mass * power * r.ram_strength;
+        let strength = v.bite * r.bite_strength + (v.attack + v.scratches) * r.spike_strength + v.mass * power * r.ram_strength;
         self.energy -= self.vitals().mass * power * r.fight_cost * ticks as f64;
         strength
     }
@@ -680,8 +828,11 @@ impl Thing for Creature {
     fn mass(&self) -> f64 {
         self.vitals().mass
     }
-    fn leafiness(&self) -> f64 {
-        self.vitals().leafiness
+    fn green(&self) -> f64 {
+        self.vitals().green
+    }
+    fn fruiting(&self, rules: &Rules) -> bool {
+        self.ripe > rules.creatures.fruiting * rules.creatures.fruit_holds * self.vitals().fruit
     }
     fn woody(&self) -> f64 {
         self.vitals().woody
@@ -737,7 +888,8 @@ impl Thing for Creature {
         let mut strength = v.mass * near * (1.0 - v.masked) * (1.0 + r.scent_lure * v.lure + r.scent_stink * v.stink);
         strength *= 1.0 - r.foul * v.stink * near;
         if self.form.is_plant {
-            return (strength * if self.lost != 0.0 && v.leafage > 0.0 { self.foliage(rules) } else { 1.0 }, 0.0);
+            let leaves = if self.lost != 0.0 && v.leafage > 0.0 { self.foliage(rules) } else { 1.0 };
+            return (strength * leaves + r.fruit_scent * self.ripe * near, 0.0);
         }
         strength *= 1.0 + r.scent_blood * self.lost.min(1.0);
         (strength * v.lure, strength * (1.0 - v.lure))
@@ -747,6 +899,8 @@ impl Thing for Creature {
 /// What is left of the dead: food that lies still, or drifts, until it is eaten or rots.
 #[derive(Clone, Debug)]
 pub struct Remains {
+    /// Its own, as its place changes.
+    pub id: u64,
     pub x: f64,
     pub y: f64,
     pub facing: f64,
@@ -761,16 +915,18 @@ pub struct Remains {
     pub full_health: f64,
     pub mass: f64,
     pub leafiness: f64,
+    pub green: f64,
     pub woody: f64,
     /// Whatever killed it, for it is no scavenger that eats what it hunted down, nor is its family.
     pub hunters: Vec<u64>,
 }
 
 impl Remains {
-    pub fn new(c: &Creature, rules: &Rules) -> Self {
+    pub fn new(id: u64, c: &Creature, rules: &Rules) -> Self {
         let v = c.vitals();
         let hunted = c.health <= 0.0 && (c.age - c.bitten_at) as f64 <= rules.creatures.credit && !c.form.is_plant;
         Remains {
+            id,
             x: c.x,
             y: c.y,
             facing: c.facing,
@@ -785,6 +941,7 @@ impl Remains {
             full_health: v.health,
             mass: v.mass,
             leafiness: v.leafiness,
+            green: v.green,
             woody: v.woody,
             hunters: if hunted { c.wounded_by.clone() } else { vec![] },
         }
@@ -802,12 +959,13 @@ impl Remains {
     /// Pile another body onto this one. What has already gone from either is left out, so the pile starts whole.
     pub fn add(&mut self, other: &Remains, rules: &Rules) {
         let both = self.health + other.health;
-        let leafy = |r: &Remains| if r.is_plant { 1.0 } else { r.leafiness };
+        let leafy = |r: &Remains| if r.is_plant { 1.0 } else { r.green };
         let (mine, theirs) = (self.mass * self.left(), other.mass * other.left());
         let weight = if mine + theirs != 0.0 { mine + theirs } else { 1.0 };
         self.woody = (self.woody * mine + other.woody * theirs) / weight;
         self.build_cost = self.build_cost * self.left() + other.build_cost * other.left();
         self.leafiness = (leafy(self) * self.health + leafy(other) * other.health) / both;
+        self.green = self.leafiness;
         self.mass = mine + theirs;
         self.is_plant = self.is_plant && other.is_plant;
         self.radius = hypot(self.radius, other.radius).min(rules.creatures.max_heap);
@@ -818,10 +976,31 @@ impl Remains {
     /// Lose a share of the whole body, and return the energy that was in it.
     pub fn rot(&mut self, most: f64) -> f64 {
         let share = most.min(self.health / self.full_health);
-        let rotted = self.build_cost * share + self.energy * share;
-        self.health -= self.full_health * share;
-        self.energy *= 1.0 - share;
+        let part = self.stored_in(share);
+        let rotted = self.build_cost * share + self.energy * part;
+        // A rounding error left over from the last of it would be a body with next to nothing in it that never quite goes away.
+        self.health = if part < 1.0 { (self.health - self.full_health * share).max(0.0) } else { 0.0 };
+        self.energy *= 1.0 - part;
         rotted
+    }
+
+    /// The part of its energy that goes with this share of the whole body, when some of that is gone already.
+    fn stored_in(&self, share: f64) -> f64 {
+        let left = self.left();
+        if left != 0.0 {
+            (share / left).min(1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Take the flesh out of a bite this big and leave the wood, which makes up more of what is left. Returns how much came off.
+    fn pick(&mut self, damage: f64) -> f64 {
+        let picked = damage * (1.0 - self.woody);
+        if self.woody != 0.0 && self.health > picked {
+            self.woody = (self.woody * self.health / (self.health - picked)).min(1.0);
+        }
+        picked
     }
 }
 
@@ -850,8 +1029,11 @@ impl Thing for Remains {
     fn mass(&self) -> f64 {
         self.mass
     }
-    fn leafiness(&self) -> f64 {
-        self.leafiness
+    fn green(&self) -> f64 {
+        self.green
+    }
+    fn killed_by(&self, eater: &Creature) -> bool {
+        self.hunted_by(eater)
     }
     fn woody(&self) -> f64 {
         self.woody

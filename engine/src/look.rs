@@ -1,6 +1,7 @@
 //! Every value in a world that can change, by the names that `trace.py` gives them, to compare worlds with.
-use crate::living::{Creature, Link, Remains};
+use crate::living::{Creature, Link, Mark, Remains, Thing};
 use crate::world::World;
+use std::collections::HashMap;
 
 pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
     let cs: Vec<&Creature> = w.living.iter().map(|i| &w.bodies[*i]).collect();
@@ -47,6 +48,10 @@ pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
     one("bleeding", &|c| c.bleeding);
     one("venom", &|c| c.venom);
     one("seized", &|c| c.seized);
+    one("ripe", &|c| c.ripe);
+    one("carried_at", &|c| c.carried_at as f64);
+    one("worn", &|c| c.worn);
+    one("reeling", &|c| c.reeling);
     one("size", &|c| c.form.size);
     one("radius", &|c| c.form.radius);
     one("upkeep", &|c| c.form.upkeep);
@@ -59,6 +64,21 @@ pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
         [plain(&c.parentage), vec![-1.0], ids(&c.parents), vec![-2.0], ids(&c.young), vec![-3.0], plain(&c.wounded_by), vec![-4.0]].concat()
     };
     found.push(("kin", cs.iter().flat_map(kin).collect()));
+    // What is gone by now counts as nobody. The dead go by their places, below zero.
+    let graves: HashMap<u64, f64> = w.remains.iter().enumerate().map(|(i, r)| (r.id, -1.0 - i as f64)).collect();
+    let alive = |link: Link| Some(&w.bodies[link.slot]).filter(|c| c.id == link.id && c.alive()).map(|c| c.id as f64);
+    let who = |mark: Mark| match mark {
+        Mark::Living(link) => alive(link),
+        Mark::Dead(id) => graves.get(&id).copied(),
+    };
+    let minded = |(mark, seen): (Option<Mark>, i64)| mark.and_then(who).map_or([0.0, 0.0], |who| [who, seen as f64]);
+    found.push(("minding", cs.iter().flat_map(|c| c.minding).flat_map(minded).collect()));
+    let bored = |c: &&Creature| {
+        let known = c.bored.iter().filter_map(|(mark, until)| who(*mark).map(|who| [who, *until as f64]));
+        known.flatten().chain([0.0]).collect::<Vec<_>>()
+    };
+    found.push(("bored", cs.iter().flat_map(bored).collect()));
+    found.push(("carrier", cs.iter().map(|c| c.carrier.and_then(alive).unwrap_or(0.0)).collect()));
     found.push(("newborn dna", cs.iter().filter(|c| c.age == 0).flat_map(|c| c.design.dna.concat()).collect()));
     found.push(("species", cs.iter().flat_map(|c| c.species.bytes().map(f64::from)).collect()));
     found.push(("role", cs.iter().map(|c| c.role(&w.rules) as u8 as f64).collect()));
@@ -76,6 +96,7 @@ pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
     one("dead lost", &|r| r.lost);
     one("dead mass", &|r| r.mass);
     one("dead leafiness", &|r| r.leafiness);
+    one("dead green", &|r| r.green);
     one("dead woody", &|r| r.woody);
     one("dead full health", &|r| r.full_health);
     found.push(("hunters", w.remains.iter().flat_map(|r| [plain(&r.hunters), vec![-1.0]].concat()).collect()));
@@ -85,6 +106,14 @@ pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
     }
     found.push(("storms", t.storms.iter().flat_map(|s| [s.x, s.y, s.radius, s.left]).collect()));
     found.push(("blooms", t.blooms.iter().flat_map(|b| [b.x, b.y, b.radius, b.across, b.down, b.age, b.lasts]).collect()));
+    found.push(("pools", t.pools.iter().flat_map(|b| [b.x, b.y, b.radius, b.across, b.down, b.age, b.lasts]).collect()));
+    found.push(("swarms", t.swarms.iter().flat_map(|s| [s.x, s.y, s.way]).collect()));
+    found.push(("vents", t.vents.iter().flat_map(|v| [v.x, v.y, v.way]).collect()));
+    found.push(("wells", t.wells.iter().map(|i| *i as f64).collect()));
+    found.push((
+        "wear",
+        (w.wear.iter().enumerate()).flat_map(|(i, patch)| patch.values().flat_map(move |worn| [i as f64, *worn])).collect(),
+    ));
     found.push(("world", vec![w.tick as f64, w.births as f64, w.paired as f64, yes(w.lit), w.light_found.unwrap_or(0) as f64]));
     found.push(("fossils", w.fossils.iter().flat_map(|f| f.bytes().map(f64::from)).collect()));
     found.push(("dice", w.rng.state()));

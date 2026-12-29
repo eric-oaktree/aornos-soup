@@ -3,8 +3,9 @@
 //! This is what the tick that uses every core will be compared with. It leaves out what only watches: the family tree, the chronicle, and
 //! all of a fossil but its name.
 use crate::chance::Chance;
+use crate::creature::Spot;
 use crate::genome::{Dna, HUE};
-use crate::living::{Creature, Link, Remains, Role, Source, Thing};
+use crate::living::{Creature, Link, Mark, Remains, Role, Source, Thing};
 use crate::maths::{cos, direction, hypot, pow, side, sin, wrap, TAU};
 use crate::mating::{chance, likeness, mix};
 use crate::mersenne::Mersenne;
@@ -13,7 +14,7 @@ use crate::nerves::{first_wires, inherit, innate_go, reflex, SENSES};
 use crate::rules::Rules;
 use crate::settings::{Settings, Start};
 use crate::terrain::Terrain;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -64,6 +65,9 @@ pub struct World {
     pub free: Vec<usize>,
     pub remains: Vec<Remains>,
     pub next_id: u64,
+    pub next_dead: u64,
+    /// For each patch of ground, how much it is worn for each kind, by the first word of its name.
+    pub wear: Vec<BTreeMap<Rc<str>, f64>>,
     pub species: Species,
     /// The names of the fossils there are, oldest first.
     pub fossils: Vec<Rc<str>>,
@@ -83,6 +87,8 @@ pub struct World {
     sight: f64,
     light: f64,
     grid: Grid,
+    /// The places of the remains by their ids, during a tick.
+    graves: HashMap<u64, usize>,
 }
 
 fn yes(v: bool) -> f64 {
@@ -144,6 +150,8 @@ impl World {
             free: vec![],
             remains: vec![],
             next_id: 1,
+            next_dead: 1,
+            wear: vec![BTreeMap::new(); ((width / r.wear_patch).ceil() * (height / r.wear_patch).ceil()) as usize],
             species: Species::default(),
             fossils: vec![],
             niches: vec![],
@@ -157,6 +165,7 @@ impl World {
             sight: 1.0,
             light: 0.0,
             grid: Grid::default(),
+            graves: HashMap::new(),
             settings,
             rules: rules.clone(),
         };
@@ -287,7 +296,7 @@ impl World {
         if c.role(rules) == Role::Soaker && self.origins && self.terrain.broth[tile] < 1.0 {
             return false;
         }
-        c.breath(depth) > 0.95 && c.top_speed(depth, rock, rules) > 0.6 * v.speed.max(v.swim)
+        c.breath(depth) > 0.95 && c.top_speed(depth, rock, rules) > 0.6 * rules.creatures.all_speed * v.speed.max(v.swim)
     }
 
     fn welcome(&mut self, slot: usize) {
@@ -330,6 +339,21 @@ impl World {
         Some(&self.bodies[link.slot]).filter(|c| c.id == link.id && c.alive())
     }
 
+    fn mark(&self, item: Item) -> Mark {
+        match item {
+            Item::Living(i) => Mark::Living(self.link(i)),
+            Item::Dead(i) => Mark::Dead(self.remains[i].id),
+        }
+    }
+
+    /// Where something that a creature remembers is kept, if there is anything left of it.
+    fn recall(&self, mark: Mark) -> Option<Item> {
+        match mark {
+            Mark::Living(link) => self.follow(link).map(|_| Item::Living(link.slot)),
+            Mark::Dead(id) => self.graves.get(&id).filter(|i| self.remains[**i].alive()).map(|i| Item::Dead(*i)),
+        }
+    }
+
     fn thing(&self, item: Item) -> &dyn Thing {
         match item {
             Item::Living(i) => &self.bodies[i],
@@ -345,6 +369,9 @@ impl World {
         self.tick += 1;
         self.turn();
         self.fill_grid();
+        if self.origins && self.tick % r.wear_every as i64 == 0 {
+            self.wear_out();
+        }
         let mut order: Vec<usize> = (0..self.remains.len()).collect();
         if self.tick % r.heap_every as i64 == 0 {
             order = self.pile_up();
@@ -367,7 +394,9 @@ impl World {
                 self.live(i, if held { rooted_every } else { 1 });
             }
             let c = &self.bodies[i];
-            let room = self.living.len() + newborns.len() < self.most;
+            let filler = c.vitals().light > 0.0 || c.role(&rules) == Role::Soaker;
+            let most = self.most as f64 * if filler { r.filled } else { 1.0 };
+            let room = ((self.living.len() + newborns.len()) as f64) < most;
             if room && fertile(c) && c.energy > c.form.build_cost * c.design.breed_at {
                 if let Some(child) = self.breed(i) {
                     newborns.push(child);
@@ -386,7 +415,8 @@ impl World {
             if c.alive() && (c.age as f64) < c.lifespan {
                 self.living.push(i);
             } else {
-                kept.push(Remains::new(c, &rules));
+                kept.push(Remains::new(self.next_dead, c, &rules));
+                self.next_dead += 1;
                 self.bury(i);
                 self.die(i);
             }
@@ -410,17 +440,20 @@ impl World {
         let cell = rules.world.cell;
         let mut grid = std::mem::take(&mut self.grid);
         grid.squares.iter_mut().for_each(Vec::clear);
+        self.graves.clear();
+        self.graves.extend(self.remains.iter().enumerate().map(|(i, r)| (r.id, i)));
         let square = |x: f64, y: f64| (y / cell).floor() as usize * grid.columns + (x / cell).floor() as usize;
         for i in &self.living {
             let c = &self.bodies[*i];
             grid.squares[square(c.x, c.y)].push(Item::Living(*i));
         }
         for i in 0..self.remains.len() {
-            let rotted = self.remains[i].rot(rules.world.rot);
+            let rotted = &mut self.remains[i];
+            let rotted = rotted.rot(rules.world.rot * (1.0 - rules.world.wood_lingers * rotted.woody));
             let (x, y) = self.remains[i].at();
             self.waste(x, y, rotted);
             if self.origins && self.depth_at(x, y) > 0.0 {
-                if let Some((x, y, _, _)) = self.carried(x, y) {
+                if let Some((x, y, _, _)) = self.carried(x, y, 1.0) {
                     (self.remains[i].x, self.remains[i].y) = (x, y);
                 }
             }
@@ -428,6 +461,33 @@ impl World {
             grid.squares[square(x, y)].push(Item::Dead(i));
         }
         self.grid = grid;
+    }
+
+    /// Wear out the ground for the kinds that are on it, and let each creature feel how worn its place is.
+    fn wear_out(&mut self) {
+        let rules = self.rules.clone();
+        let r = &rules.world;
+        let lasts = 1.0 - r.wear_every / r.wear_lasts;
+        for patch in &mut self.wear {
+            patch.retain(|_, worn| {
+                *worn *= lasts;
+                *worn > 0.05
+            });
+        }
+        let count = |length: f64| (length / r.wear_patch).ceil() as usize;
+        let (columns, rows) = (count(self.settings.width), count(self.settings.height));
+        for i in &self.living {
+            let c = &mut self.bodies[*i];
+            let place = |at: f64, count: usize| ((at / r.wear_patch).floor() as usize).min(count - 1);
+            let patch = &mut self.wear[place(c.y, rows) * columns + place(c.x, columns)];
+            let kind = c.species.split(' ').next().unwrap_or_default();
+            let worn = patch.get(kind).copied().unwrap_or(0.0) + r.wear_every / r.wear_takes;
+            match patch.get_mut(kind) {
+                Some(known) => *known = worn,
+                None => _ = patch.insert(kind.into(), worn),
+            }
+            c.worn = r.wears * (worn - r.wear_free).max(0.0);
+        }
     }
 
     /// Merge remains lying on the same tile, the smaller onto the larger. Returns the order they are in from now on.
@@ -505,7 +565,7 @@ impl World {
             let leaves = c.form.leaf_upkeep;
             need = need * (1.0 - leaves) + c.foliage(&rules) * leaves;
         }
-        c.energy -= c.form.upkeep * c.activity * need * ticks as f64;
+        c.energy -= c.form.upkeep * c.activity * need * ticks as f64 * (1.0 + c.worn);
         let (x, y) = c.at();
         let tile = self.terrain.tile(x, y, &rules);
         self.breathe(i, tile, ticks);
@@ -513,7 +573,7 @@ impl World {
         if self.origins && !plant {
             self.dry(i, tile, ticks);
         }
-        if !self.terrain.blooms.is_empty() && self.bodies[i].age % (r.sicken_every as i64) < ticks && !plant {
+        if self.poisoned() && self.bodies[i].age % (r.sicken_every as i64) < ticks && !plant {
             self.sicken(i);
         }
         let c = &mut self.bodies[i];
@@ -552,6 +612,100 @@ impl World {
         if self.origins && c.vitals().bite > 0.0 && !c.dormant && !c.design.nerves.bites && c.age % r.sip_every as i64 == 0 {
             self.sip(i);
         }
+        let c = &mut self.bodies[i];
+        if c.vitals().fruit > 0.0 && c.grown() {
+            c.ripen(ticks, &rules);
+        }
+        let turn = c.age % (r.sip_every as i64) < ticks && !c.dormant;
+        if c.vitals().threads > 0.0 && turn {
+            self.decompose(i);
+        }
+        let c = &self.bodies[i];
+        if c.vitals().sting > 0.0 && turn && !c.sated(&rules) && self.depth_at(c.x, c.y) > 0.0 {
+            self.snare(i);
+        }
+    }
+
+    /// Whether there is poison about anywhere.
+    fn poisoned(&self) -> bool {
+        !self.terrain.blooms.is_empty() || !self.terrain.pools.is_empty()
+    }
+
+    /// Take up whatever dead matter its threads touch, wood included. It takes no mouth.
+    fn decompose(&mut self, i: usize) {
+        let rules = self.rules.clone();
+        let r = &rules.world;
+        let c = &self.bodies[i];
+        let most = c.vitals().threads * r.decay * r.sip_every;
+        let mut wants = most;
+        let near: Vec<Item> = self.near(c.at(), c.form.radius + 15.0).collect();
+        for item in near {
+            let Item::Dead(k) = item else { continue };
+            if wants <= 0.0 || !self.remains[k].alive() {
+                continue;
+            }
+            let (c, spot) = (&self.bodies[i], self.spot(i, &self.remains[k]));
+            if spot.distance > c.form.layout.span + spot.radius + r.reach {
+                continue;
+            }
+            let can = wants.min(most * c.threads_on(spot, &rules));
+            if can == 0.0 {
+                continue;
+            }
+            let other = &mut self.remains[k];
+            let worth = other.build_cost * other.left() + other.energy;
+            let taken = other.rot(if worth > can { other.left() * can / worth } else { 1.0 });
+            wants -= taken;
+            let keep = rules.creatures.threads_keep;
+            let c = &mut self.bodies[i];
+            c.earn(taken * keep, Source::Remains);
+            c.water = (c.water + taken * r.food_water).min(c.vitals().tank);
+            let (x, y) = c.at();
+            self.waste(x, y, taken * (1.0 - keep));
+        }
+    }
+
+    /// Let its tentacles sting the best prey that is touching them. The only family it spares are its parents, young, brothers and
+    /// sisters.
+    fn snare(&mut self, i: usize) {
+        let rules = self.rules.clone();
+        let r = &rules.world;
+        let c = &self.bodies[i];
+        let (mut best, mut richest, mut hold) = (None, 0.0, 0.0);
+        for item in self.near(c.at(), c.form.layout.span + 15.0) {
+            let other = self.thing(item);
+            if item == Item::Living(i) || !other.alive() || matches!(item, Item::Living(k) if c.close_kin(&self.bodies[k])) {
+                continue;
+            }
+            let spot = self.spot(i, other);
+            if spot.distance > c.form.layout.span + spot.radius + r.reach {
+                continue;
+            }
+            let protection = if let Item::Living(k) = item { self.bodies[k].protection(&rules) } else { 0.0 };
+            let caught = c.stings_on(spot, &rules);
+            let worth = caught * c.snares(other, protection, &rules) * c.willing(other);
+            if worth > richest {
+                (best, richest, hold) = (Some(item), worth, caught);
+            }
+        }
+        let Some(best) = best else { return };
+        let strength = r.sip_every * hold * c.willing(self.thing(best));
+        let (source, taken) = match best {
+            Item::Living(k) => {
+                let link = self.link(i);
+                let (c, other) = self.pair(i, k);
+                (Source::Animals, c.sting(other, link, strength, &rules))
+            }
+            Item::Dead(k) => {
+                let other = &mut self.remains[k];
+                (if other.hunted_by(c) { Source::Animals } else { Source::Remains }, c.sting_remains(other, strength, &rules))
+            }
+        };
+        let c = &mut self.bodies[i];
+        let kept = c.gut_keeps(rules.creatures.stung_kept, &rules);
+        c.earn(taken * kept, source);
+        let (x, y) = c.at();
+        self.waste(x, y, taken * (1.0 - kept));
     }
 
     /// Share each square's light by leaf area, so crowding means less for everyone. How much of its share a plant can use depends on the
@@ -578,7 +732,7 @@ impl World {
                         let settled = (r.seedling + (1.0 - r.seedling) * c.age as f64 / r.established).min(1.0);
                         let tall = if v.height > 0.0 && self.anchored(i) { 1.0 + r.tall * v.height } else { 1.0 };
                         leafy.push(i);
-                        claims.push(working * v.leaf_focus * settled * tall);
+                        claims.push(pow(working, 1.0 + r.overtops) * v.leaf_focus * settled * tall);
                     }
                     _ => {}
                 }
@@ -641,6 +795,10 @@ impl World {
         }
         let skin = pow(c.vitals().mass, 2.0 / 3.0) * (1.0 - c.vitals().sealed) * c.design.thirst * c.activity;
         c.water = (c.water - r.skin_thirst * skin * (1.0 - r.damp_saves * self.terrain.moisture[tile]) * ticks as f64).max(0.0);
+        let drinks = c.vitals().drinks;
+        if drinks > 0.0 {
+            c.water = (c.water + drinks * r.drink * self.terrain.moisture[tile] * ticks as f64).min(c.vitals().tank);
+        }
         if c.water == 0.0 {
             c.health -= r.parch * c.vitals().health * c.activity * ticks as f64;
         }
@@ -650,17 +808,18 @@ impl World {
     fn sicken(&mut self, i: usize) {
         let r = &self.rules.world;
         let mut worst = 0.0f64;
-        for bloom in &self.terrain.blooms {
+        let blooms = self.terrain.blooms.iter().map(|b| (b, r.bloom_harm));
+        for (bloom, harm) in blooms.chain(self.terrain.pools.iter().map(|p| (p, r.pool_harm))) {
             let c = &self.bodies[i];
             let (dx, dy) = self.gap((c.x, c.y), (bloom.x, bloom.y));
             let deep = 1.0 - (dx * dx + dy * dy) / (bloom.radius * bloom.radius);
             if deep > 0.0 {
-                worst = worst.max(deep * bloom.strength(&self.rules));
+                worst = worst.max(deep * bloom.strength(&self.rules) * harm);
             }
         }
         if worst != 0.0 {
             let c = &mut self.bodies[i];
-            let harm = r.bloom_harm * worst * (1.0 - c.vitals().tolerant_gut);
+            let harm = worst * (1.0 - c.vitals().tolerant_gut);
             c.health -= harm * c.vitals().health * c.activity * r.sicken_every;
         }
     }
@@ -679,16 +838,19 @@ impl World {
         (c.calling, c.clicking) = (d.call, d.click);
         c.energy -= (yes(d.call) + yes(d.click)) * rules.creatures.voice_cost * c.form.upkeep * ticks as f64;
         if anchored {
-            d.go = 0.0;
+            (d.turn, d.go, d.tumble, c.reeling) = (0.0, 0.0, 0.0, 0.0); // roots hold it fast, and facing one way
         } else if c.clinging {
             // It stays at a meal unless its own wiring drives it off.
             d.go = (d.go - innate_go(c.memory[0], &rules)).max(0.0);
         }
         let distance = d.go * c.top_speed(depth, rock, &rules);
-        let mut heading = c.facing + d.turn * r.max_turn;
         if d.tumble != 0.0 && c.age % (r.twitch_every as i64) < ticks {
-            heading += self.rng.bell() * (r.tumble * d.tumble) * r.twitch_every.sqrt();
+            c.reeling += self.rng.bell() * (r.tumble * d.tumble) * r.twitch_every.sqrt();
         }
+        let (wanted, most) = (d.turn * r.max_turn + c.reeling, c.agility(&rules) * ticks as f64);
+        let turned = wanted.min(most).max(-most);
+        c.reeling *= if wanted != 0.0 { 1.0 - turned / wanted } else { 0.0 }; // the rest of a tumble comes later
+        let heading = c.facing + turned;
         self.swim(i, heading, distance, depth);
 
         let target = match senses.touching {
@@ -699,7 +861,8 @@ impl World {
         if let Some(target) = target {
             let c = &self.bodies[i];
             if c.vitals().bite > 0.0 && !c.spares(self.thing(target), &rules) {
-                self.eat(i, target, ticks as f64);
+                self.close_in(i, target, ticks as f64);
+                self.eat(i, target, ticks as f64 * self.mouthing(i, target));
             }
         }
         if let Some(attacker) = attacker.filter(|a| d.defend && self.touching(i, &self.bodies[a.slot])) {
@@ -744,8 +907,18 @@ impl World {
     fn eat(&mut self, i: usize, target: Item, strength: f64) {
         let rules = self.rules.clone();
         let r = &rules.world;
+        if strength == 0.0 {
+            return; // no mouth of its is on it
+        }
         let (c, other) = (&self.bodies[i], self.thing(target));
         let mut kept = c.digestion(other, &rules);
+        if let Item::Living(k) = target {
+            if other.fruiting(&rules) {
+                return self.pick_fruit(i, k, kept, strength);
+            }
+        } else if kept != 0.0 {
+            kept /= 1.0 - other.woody(); // it picks out the flesh, so there is no wood in what it swallows
+        }
         let mut strength = strength;
         if self.waits(i) {
             strength *= c.grip_on(other, &rules);
@@ -778,6 +951,62 @@ impl World {
         self.waste(x, y, wasted);
     }
 
+    /// Pick the fruit and leave the plant alone, and carry the seeds away.
+    fn pick_fruit(&mut self, i: usize, plant: usize, kept: f64, strength: f64) {
+        let rules = self.rules.clone();
+        let link = self.link(i);
+        let (c, other) = self.pair(i, plant);
+        let taken = other.ripe.min(c.vitals().bite * rules.world.picks * strength);
+        other.ripe -= taken;
+        (other.carrier, other.carried_at) = (Some(link), other.age);
+        c.earn(taken * kept, Source::Fruit);
+        c.water = (c.water + taken * rules.world.food_water).min(c.vitals().tank);
+        let (x, y) = c.at();
+        self.waste(x, y, taken * (1.0 - kept));
+    }
+
+    /// How something lies from a creature.
+    fn spot(&self, i: usize, other: &dyn Thing) -> Spot {
+        let (dx, dy) = self.gap(self.bodies[i].at(), other.at());
+        Spot { distance: hypot(dx, dy), direction: direction(dx, dy), radius: other.radius() }
+    }
+
+    /// The share of its jaws that are on something.
+    fn mouthing(&self, i: usize, other: Item) -> f64 {
+        self.bodies[i].mouthing(self.spot(i, self.thing(other)), &self.rules)
+    }
+
+    /// Get its mouth to food that touches it elsewhere. Even with no nerves, whatever can move does this.
+    ///
+    /// It turns that way, and shifts over its food. That goes much faster straight ahead than sideways, so a mouth out in front is soon
+    /// there, and one on the side or under the body takes longer.
+    fn close_in(&mut self, i: usize, food: Item, ticks: f64) {
+        let rules = self.rules.clone();
+        let r = &rules.world;
+        let (c, other) = (&self.bodies[i], self.thing(food));
+        let v = c.vitals();
+        let able = (v.swim != 0.0 || v.speed != 0.0) && v.bite > 0.0 && !self.anchored(i);
+        if !able || c.spares(other, &rules) || self.mouthing(i, food) != 0.0 {
+            return;
+        }
+        let (spot, most) = (self.spot(i, other), r.max_turn.min(c.agility(&rules) * ticks));
+        let facing = wrap(c.facing + c.form.layout.turn_to(spot.direction, c.facing).min(most).max(-most), 360.0);
+        let (gap, way) = c.form.layout.short_of(spot, facing, &rules);
+        let here = self.tile(c.x, c.y);
+        let ahead = r.sideways + (1.0 - r.sideways) * cos((way - facing).to_radians()).max(0.0);
+        let lunge = if other.is_plant() || other.is_dead() { 1.0 } else { 1.0 + rules.creatures.lunge * v.flesh_jaws };
+        let speed = c.top_speed(self.terrain.depth[here], self.terrain.rock[here], &rules);
+        let step = gap.min(ticks * ahead * lunge * speed * c.freedom(&rules) * c.vigor(&rules) * (1.0 - v.hold));
+        let to = self.place(c.x + cos(way.to_radians()) * step, c.y + sin(way.to_radians()) * step);
+        let moves = step != 0.0 && (v.speed != 0.0 || self.depth_at(to.0, to.1) > 0.0); // fins can't push it onto dry land
+        let c = &mut self.bodies[i];
+        if moves {
+            c.go(way, step, &rules); // which has its cost, like any other
+            (c.x, c.y) = to;
+        }
+        c.facing = facing;
+    }
+
     /// Let food that nothing kept feed the ground, and the broth if this is water.
     fn waste(&mut self, x: f64, y: f64, energy: f64) {
         let tile = self.tile(x, y);
@@ -790,13 +1019,21 @@ impl World {
     /// Take in broth through the skin.
     fn soak(&mut self, i: usize, ticks: i64) {
         let tile = self.tile(self.bodies[i].x, self.bodies[i].y);
-        let c = &mut self.bodies[i];
-        let broth = &mut self.terrain.broth[tile];
-        if *broth != 0.0 && self.terrain.depth[tile] > 0.0 {
-            let share = (self.rules.world.soak * c.vitals().soak * c.activity).min(0.5);
+        let (r, c) = (&self.rules.world, &mut self.bodies[i]);
+        if self.terrain.broth[tile] != 0.0 && self.terrain.depth[tile] > 0.0 {
+            let mut past = c.pace; // the more water goes by, the more it strains
+            if c.vitals().hold > 0.0 {
+                let (across, down) = self.terrain.current(c.x, c.y, &self.rules);
+                past += c.vitals().hold * hypot(across, down);
+            }
+            let share = r.soak * c.vitals().soak * c.activity * (r.still + r.flow * past / (past + r.flow_half));
+            let share = share.min(0.5);
+            let broth = &mut self.terrain.broth[tile];
             let taken = *broth * if ticks == 1 { share } else { 1.0 - pow(1.0 - share, ticks as f64) };
             *broth -= taken;
-            c.earn(taken, Source::Broth);
+            c.earn(taken * r.soak_kept, Source::Broth);
+            let (wasted, (x, y)) = (taken * (1.0 - r.soak_kept), c.at());
+            self.waste(x, y, wasted);
         }
     }
 
@@ -807,7 +1044,7 @@ impl World {
         if self.depth_at(c.x, c.y) == 0.0 || c.clinging || self.anchored(i) {
             return;
         }
-        if let Some((x, y, across, down)) = self.carried(c.x, c.y) {
+        if let Some((x, y, across, down)) = self.carried(c.x, c.y, 1.0 - c.vitals().hold) {
             let c = &mut self.bodies[i];
             (c.x, c.y) = (x, y);
             if !c.design.can_act {
@@ -826,9 +1063,10 @@ impl World {
         }
     }
 
-    /// Where the current takes something, and which way that is.
-    fn carried(&self, x: f64, y: f64) -> Option<(f64, f64, f64, f64)> {
+    /// Where this share of the current takes something, and which way that is.
+    fn carried(&self, x: f64, y: f64, share: f64) -> Option<(f64, f64, f64, f64)> {
         let (across, down) = self.terrain.current(x, y, &self.rules);
+        let (across, down) = (across * share, down * share);
         let (x, y) = self.place(x + across, y + down);
         ((across != 0.0 || down != 0.0) && self.depth_at(x, y) > 0.0).then_some((x, y, across, down))
     }
@@ -863,8 +1101,12 @@ impl World {
                 continue;
             }
             let mut worth = c.digestion(other, &rules) * c.hold(other, &rules) * c.cuts(other, &rules) * c.willing(other);
+            worth *= c.relish(other, &rules);
             if waits {
                 worth *= c.grip_on(other, &rules);
+            }
+            if self.mouthing(i, item) == 0.0 {
+                worth /= 2.0; // it would have to turn first
             }
             if worth > richest {
                 (best, richest) = (Some(item), worth);
@@ -874,7 +1116,8 @@ impl World {
         let moves = c.vitals().swim != 0.0 || c.vitals().speed != 0.0;
         self.bodies[i].clinging = best.is_some_and(|item| !self.thing(item).stripped(&rules)) && moves;
         if let Some(item) = best {
-            self.eat(i, item, rules.creatures.absorb * rules.world.sip_every);
+            self.close_in(i, item, rules.world.sip_every);
+            self.eat(i, item, rules.creatures.absorb * rules.world.sip_every * self.mouthing(i, item));
         }
     }
 
@@ -981,7 +1224,7 @@ impl World {
     fn swim(&mut self, i: usize, heading: f64, distance: f64, depth: f64) {
         let rules = self.rules.clone();
         let c = &self.bodies[i];
-        let (mut heading, mut distance) = (heading, distance * (c.freedom(&rules) * c.vigor(&rules)));
+        let (mut heading, mut distance) = (heading, distance * (c.freedom(&rules) * c.vigor(&rules) * (1.0 - c.vitals().hold)));
         if depth > 0.0 && distance != 0.0 && c.vitals().speed == 0.0 {
             // It feels as far ahead as it would get in a few ticks. Any closer, and the tide leaves it on the beach.
             let (ahead, stride) = (heading.to_radians(), distance * rules.world.twitch_every);
@@ -1008,10 +1251,43 @@ impl World {
         (c.x, c.y) = to;
     }
 
+    /// What it minds of what it sees: what it already was after, or else the nearest. Also what to remember of that.
+    ///
+    /// It keeps to that for as long as it sees it and a little longer, unless something else is much nearer. Without this it would turn to
+    /// one thing, lose it in the gap between its eyes, turn back to another, and so on for good.
+    fn attend(&self, i: usize, moving: bool, nearest: Found, dull: &[Item]) -> (Found, (Option<Mark>, i64)) {
+        let (rules, c) = (&*self.rules, &self.bodies[i]);
+        let (minded, mut seen) = c.minding[moving as usize];
+        if let Some(item) = minded.and_then(|m| self.recall(m)).filter(|item| Some(*item) != nearest.who) {
+            let other = self.thing(item);
+            let spot = self.spot(i, other);
+            let far = spot.distance;
+            let still_there = !dull.contains(&item) && !other.stripped(rules) && other.above() >= rules.world.stump;
+            if still_there
+                && other.moving(rules) == moving
+                && far <= c.vitals().vision_range
+                && nearest.gap > pow(rules.world.distracts * far, 2.0)
+            {
+                let reach = c.form.sight.reach(other.color(), (spot.direction - c.facing) as i32);
+                if far / (other.visible(rules) * self.sight) <= reach {
+                    seen = c.age;
+                }
+                if (c.age - seen) as f64 <= rules.world.attention {
+                    return (Found { gap: far * far, direction: spot.direction, who: Some(item) }, (minded, seen));
+                }
+            }
+        }
+        (nearest, (nearest.who.map(|item| self.mark(item)), c.age))
+    }
+
     /// Everything its nerves could feel.
     fn sense(&mut self, i: usize, depth: f64, ticks: i64) -> Senses {
         let rules = self.rules.clone();
         let r = &rules.world;
+        // What it found to be no use, and where that is.
+        let mut bored = std::mem::take(&mut self.bodies[i].bored);
+        bored.retain(|(thing, until)| *until > self.bodies[i].age && self.recall(*thing).is_some());
+        let mut dull: Vec<Item> = bored.iter().filter_map(|(thing, _)| self.recall(*thing)).collect();
         let c = &self.bodies[i];
         let v = c.vitals();
         let (sight, smell_range, hearing) = (&c.form.sight, v.smell_range, v.hearing);
@@ -1040,7 +1316,15 @@ impl World {
                         (touched_family, family_gap) = (Some(item), gap);
                     }
                 } else {
-                    let worth = c.digestion(other, &rules) * c.hold(other, &rules) * c.cuts(other, &rules) * c.willing(other);
+                    let mut worth = c.digestion(other, &rules) * c.hold(other, &rules) * c.cuts(other, &rules) * c.willing(other);
+                    worth *= c.relish(other, &rules);
+                    if worth < r.useless && !sight.is_blind() && !other.moving(&rules) && !dull.contains(&item) {
+                        bored.push((self.mark(item), c.age + r.bored as i64));
+                        dull.push(item);
+                    }
+                    if worth != 0.0 && !c.form.layout.mouths.is_empty() && self.mouthing(i, item) == 0.0 {
+                        worth /= 2.0; // it would have to turn first
+                    }
                     if worth > taste {
                         (touched, taste, bitter) = (Some(item), worth, other.bitter());
                     }
@@ -1075,14 +1359,19 @@ impl World {
             if sight.is_blind() {
                 continue;
             }
+            let goes = other.moving(&rules);
+            // It passes over what is dull, but only among still things. In 0.1, that goes for the others too until it has seen one of
+            // each. That is a mistake, to be put right once this no longer has to match.
+            let unseen = still.who.is_none();
             let nearest = if kin {
                 &mut family
-            } else if other.moving(&rules) {
+            } else if goes {
                 &mut moving
             } else {
                 &mut still
             };
-            if gap >= nearest.gap || other.above() < r.stump || other.stripped(&rules) {
+            let picky = !kin && !goes || unseen && nearest.who.is_none();
+            if picky && dull.contains(&item) || gap >= nearest.gap || other.above() < r.stump || other.stripped(&rules) {
                 continue;
             }
             // Working out the direction is the dear part, so first rule out what is too far for its color in any direction.
@@ -1096,13 +1385,19 @@ impl World {
             }
         }
 
+        let mut minding = c.minding;
+        if !sight.is_blind() {
+            (still, minding[0]) = self.attend(i, false, still, &dull);
+            (moving, minding[1]) = self.attend(i, true, moving, &dull);
+        }
+
         let mut danger = (0.0, 0.0);
-        if !self.terrain.blooms.is_empty() && (!sight.is_blind() || smell_range > 0.0) {
+        if self.poisoned() && (!sight.is_blind() || smell_range > 0.0) {
             let foul;
             (danger, foul) = self.sense_blooms(i);
             scent -= foul;
         }
-        if smell_range > 0.0 && v.soak > 0.0 {
+        if smell_range > 0.0 && v.filter > 0.0 {
             let (broth, to_x, to_y) = self.smell_broth(i);
             (scent, across, along) = (scent + broth, across + to_x, along + to_y);
         }
@@ -1128,19 +1423,20 @@ impl World {
         let current = self.feel_current(i);
 
         // From here on things change, in the order that they do in Python.
+        (self.bodies[i].bored, self.bodies[i].minding) = (bored, minding);
         if self.bodies[i].age % (r.twitch_every as i64) < ticks {
             self.bodies[i].last_smell = smell;
         }
         let noise = self.rng.bell();
         let pain = self.bodies[i].pain(ticks, &rules);
-        let error = match moving.who {
-            Some(Item::Living(target)) if self.bodies[target].dazzles() => self.dazzle(i, target),
+        let errors = [still, moving, family].map(|found| match found.who {
+            Some(Item::Living(target)) if found.who == moving.who && self.bodies[target].dazzles() => self.dazzle(i, target),
             _ => 0.0,
-        };
+        });
         let kin = self.sense_kin(i);
         let c = &mut self.bodies[i];
         let gaining = c.gaining(ticks, &rules);
-        let pairs = [near(still, 0.0), near(moving, error), near(family, 0.0), heard(sound), heard(echo)];
+        let pairs = [near(still, errors[0]), near(moving, errors[1]), near(family, errors[2]), heard(sound), heard(echo)];
         let [still, moving, family, sound, echo] = pairs;
         #[rustfmt::skip]
         let values = [
@@ -1178,7 +1474,7 @@ impl World {
         let c = &self.bodies[i];
         let (mut near, mut way, mut foul) = (0.0, 0.0, 0.0);
         let (far, smells) = (c.vitals().vision_range * self.sight, c.vitals().smell_range);
-        for bloom in &self.terrain.blooms {
+        for bloom in self.terrain.blooms.iter().chain(&self.terrain.pools) {
             let (dx, dy) = self.gap(c.at(), (bloom.x, bloom.y));
             let distance = hypot(dx, dy);
             let edge = (distance - bloom.radius).max(0.0);
@@ -1263,14 +1559,34 @@ impl World {
         let c = &mut self.bodies[i];
         c.next_breeding = c.age + rules.world.breed_wait as i64;
         let rooted = c.role(&rules).lives_on_light();
-        let throw = if rooted { c.design.seed_range } else { rules.creatures.scatter };
+        let mut throw = if rooted { c.design.seed_range } else { rules.creatures.scatter };
         let (angle, mut distance) = (self.rng.between(0.0, TAU), self.rng.between(c.form.radius, throw));
         if c.vitals().light == 0.0 {
-            distance = c.form.radius; // only leaves make seeds. Anything else has its young at its side
+            // Only leaves make seeds, and only threads make spores. Anything else has its young at its side.
+            distance = c.form.radius + (distance - c.form.radius).max(0.0) * c.vitals().spores;
         }
         let ((from_x, from_y), spacing) = (c.at(), c.design.spacing);
-        let (x, y) = self.place(from_x + cos(angle) * distance, from_y + sin(angle) * distance);
-        if rooted && (self.crowded((x, y), spacing) || !self.terrain.seed_can_reach(self.tile(from_x, from_y), self.tile(x, y), &rules)) {
+        let (mut x, mut y) = self.place(from_x + cos(angle) * distance, from_y + sin(angle) * distance);
+        let c = &self.bodies[i];
+        let recent = (c.age - c.carried_at) as f64 <= rules.world.carried_for;
+        let carrier = c.carrier.filter(|link| recent && self.follow(*link).is_some());
+        self.bodies[i].carrier = carrier;
+        let grows_at = |w: &World, (x, y): (f64, f64)| {
+            !w.crowded((x, y), spacing) && w.terrain.seed_can_reach(w.tile(from_x, from_y), w.tile(x, y), &rules)
+        };
+        if let Some(carrier) = carrier.filter(|_| rooted).map(|link| &self.bodies[link.slot]) {
+            // Seeds that were eaten with the fruit come up wherever their carrier has got to, at no cost for throwing them.
+            for turn in 0..rules.world.seed_tries as usize {
+                let way = angle + turn as f64 * TAU / rules.world.seed_tries;
+                let far = carrier.form.radius + turn as f64 * spacing;
+                let spot = self.place(carrier.x + cos(way) * far, carrier.y + sin(way) * far);
+                if grows_at(self, spot) {
+                    ((x, y), throw) = (spot, 0.0);
+                    break;
+                }
+            }
+        }
+        if rooted && !grows_at(self, (x, y)) {
             return None;
         }
         let mate = self.find_mate(i).filter(|k| {
@@ -1313,6 +1629,8 @@ impl World {
         }
         if parent.role(&rules).lives_on_light() {
             price *= 1.0 + r.seed_cost * throw / rules.creatures.scatter;
+        } else {
+            price *= 1.0 + r.seed_cost * parent.vitals().spores;
         }
         // A speck simply divides, which takes no more than two parents would.
         let share = if mate.is_some() { price / 2.0 } else { price * (1.0 + (r.lone_cost - 1.0) * (1.0 - parent.design.tiny)) };
@@ -1365,14 +1683,14 @@ fn drink(c: &mut Creature, depth: f64, moisture: f64, ticks: f64, rules: &Rules)
         c.water = tank;
         return 1.0;
     }
-    let change = c.vitals().roots * r.drink * moisture - c.vitals().light * r.thirst * c.design.thirst * c.activity;
+    let change = c.vitals().drinks * r.drink * moisture - c.vitals().light * r.thirst * c.design.thirst * c.activity;
     c.water = (c.water + change * ticks).max(0.0).min(tank);
     (c.water / tank * 3.0).min(1.0)
 }
 
 /// The fertility a plant can get at. In the shallows, roots also reach the silt below, and prey makes up for poor soil.
 fn richness(c: &Creature, fertility: f64, depth: f64, rules: &Rules) -> f64 {
-    let (r, roots, mut fertility) = (&rules.world, c.vitals().roots, fertility);
+    let (r, roots, mut fertility) = (&rules.world, c.vitals().feeds, fertility);
     if c.fed != 0.0 {
         fertility += (1.0 - fertility) * c.fed / (c.fed + r.fed_half * c.design.adult_cost);
     }

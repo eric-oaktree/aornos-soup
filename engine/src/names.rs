@@ -13,7 +13,7 @@ pub const PREFIXES: [(&str, Test); 16] = [
     ("Dendro", |_, v| v.woody > 0.25),
     ("Toxo", |_, v| v.poison > 1.0),
     ("Theco", |_, v| v.armor > 2.0),
-    ("Lepido", |_, v| v.sealed > 0.25),
+    ("Lepido", |_, v| v.scales > 0.0 && v.sealed > 0.25),
     ("Acantho", |_, v| v.attack > 5.0),
     ("Onycho", |_, v| v.grip > 0.3),
     ("Kerato", |_, v| v.smell_range > 0.0),
@@ -27,7 +27,7 @@ pub const PREFIXES: [(&str, Test); 16] = [
     ("Micro", |_, v| v.mass < 4.0),
 ];
 /// The middle of a name lists its parts.
-pub const ORGANS: [(Kind, &str); 18] = [
+pub const ORGANS: [(Kind, &str); 22] = [
     (Kind::Flagellum, "flagell"),
     (Kind::Fin, "pinn"),
     (Kind::Limb, "ped"),
@@ -46,6 +46,10 @@ pub const ORGANS: [(Kind, &str); 18] = [
     (Kind::Armor, "loric"),
     (Kind::Ear, "aur"),
     (Kind::Whisker, "vibriss"),
+    (Kind::Tentacle, "tentacul"),
+    (Kind::Threads, "hyph"),
+    (Kind::Fruit, "carp"),
+    (Kind::Holdfast, "hapt"),
 ];
 /// A species comes in varieties, named for their color.
 pub const VARIETIES: [&str; 8] = ["ruber", "flavus", "viridis", "thalassinus", "caeruleus", "cyaneus", "violaceus", "roseus"];

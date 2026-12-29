@@ -11,6 +11,7 @@ pub mod mersenne;
 pub mod metabolism;
 pub mod names;
 pub mod nerves;
+pub mod partmap;
 pub mod rules;
 pub mod saves;
 pub mod settings;
@@ -20,7 +21,9 @@ pub mod world;
 impl rules::Rules {
     /// The rules as they are in Python.
     pub fn usual() -> Self {
-        serde_json::from_str(include_str!("../rules.json")).expect("rules.json was written by export.py")
+        let mut rules: Self = serde_json::from_str(include_str!("../rules.json")).expect("rules.json was written by export.py");
+        rules.map = partmap::Map::new(&rules.partmap);
+        rules
     }
 }
 
