@@ -557,12 +557,12 @@ impl Creature {
     }
 
     /// How much poison it can take without harm.
-    fn proof(&self, rules: &Rules) -> f64 {
+    pub(crate) fn proof(&self, rules: &Rules) -> f64 {
         self.vitals().poison + rules.creatures.antidote * self.vitals().antidote
     }
 
     /// Damage per tick. Spikes help, but it takes a mouth to eat.
-    fn bite_damage(&self, other: &dyn Thing, protection: f64, rules: &Rules) -> f64 {
+    pub(crate) fn bite_damage(&self, other: &dyn Thing, protection: f64, rules: &Rules) -> f64 {
         let (r, v) = (&rules.creatures, self.vitals());
         if v.bite == 0.0 {
             return 0.0;
@@ -615,7 +615,7 @@ impl Creature {
     }
 
     /// The part of its energy that goes with this share of its whole body, when some of that may be gone already.
-    fn stored_in(&self, share: f64) -> f64 {
+    pub(crate) fn stored_in(&self, share: f64) -> f64 {
         if share > 0.0 {
             (share / share.max(1.0 - self.lost)).min(1.0)
         } else {
@@ -750,10 +750,16 @@ impl Creature {
 
     /// Spend the energy to hit out for some ticks, without eating, and return how hard. Works without a mouth, but spikes help a lot.
     pub fn strike(&mut self, ticks: i64, rules: &Rules) -> f64 {
+        let (strength, effort) = self.blow(ticks, rules);
+        self.energy -= effort;
+        strength
+    }
+
+    /// How hard it hits out for some ticks, and the energy that takes.
+    pub fn blow(&self, ticks: i64, rules: &Rules) -> (f64, f64) {
         let (r, v, power) = (&rules.creatures, self.vitals(), self.design.traits.muscle_power);
         let strength = v.bite * r.bite_strength + (v.attack + v.scratches) * r.spike_strength + v.mass * power * r.ram_strength;
-        self.energy -= self.vitals().mass * power * r.fight_cost * ticks as f64;
-        strength
+        (strength, v.mass * power * r.fight_cost * ticks as f64)
     }
 
     pub fn struck(&mut self, strength: f64, ticks: i64, rules: &Rules) {
@@ -801,6 +807,13 @@ impl Creature {
             0.0
         }
     }
+}
+
+/// How far off something can be heard, compared with an ordinary noise.
+pub fn loudness(pace: f64, mass: f64, calling: bool, clicking: bool, rules: &Rules) -> f64 {
+    let r = &rules.creatures;
+    let steps = pace / r.noisy_pace * pow(mass / r.noisy_mass, 1.0 / 3.0); // creeping is quiet
+    (steps + r.call_noise * calling as u8 as f64 + r.click_noise * clicking as u8 as f64).min(r.loudest)
 }
 
 impl Thing for Creature {
@@ -866,9 +879,7 @@ impl Thing for Creature {
         }
     }
     fn loudness(&self, rules: &Rules) -> f64 {
-        let r = &rules.creatures;
-        let steps = self.pace / r.noisy_pace * pow(self.vitals().mass / r.noisy_mass, 1.0 / 3.0); // creeping is quiet
-        (steps + r.call_noise * self.calling as u8 as f64 + r.click_noise * self.clicking as u8 as f64).min(r.loudest)
+        loudness(self.pace, self.vitals().mass, self.calling, self.clicking, rules)
     }
     /// Whether it is a plant that has too few leaves left to be worth staying at. Specks are eaten whole.
     fn stripped(&self, rules: &Rules) -> bool {
@@ -985,7 +996,7 @@ impl Remains {
     }
 
     /// The part of its energy that goes with this share of the whole body, when some of that is gone already.
-    fn stored_in(&self, share: f64) -> f64 {
+    pub(crate) fn stored_in(&self, share: f64) -> f64 {
         let left = self.left();
         if left != 0.0 {
             (share / left).min(1.0)

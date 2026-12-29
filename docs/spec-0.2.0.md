@@ -1,6 +1,7 @@
 # 0.2.0: deep into one world, fast
 
-**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So are milestones 2 and 3, in [engine](../engine/README.md).
+**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So are milestones 2 and 3, in [engine](../engine/README.md), now with the
+rules of 0.1.4. Milestone 4 has begun.
 
 ## Summary
 
@@ -12,7 +13,7 @@ getting there now takes hours.
   creature acts on what the one before it just did, and no language can run that in parallel.
 - **Port first, then make it parallel.** A plain copy of today's rules is checked against Python number by number. Only
   then does the tick change, so a bug in the port can't be mistaken for a change in how life evolves.
-- **Balance changes can go on in Python** until the copy matches. Then the rules move to Rust for good.
+- **The rules have moved to Rust for good,** now that the copy matches. The microbiome, once planned for 0.1.5, will be written in Rust after the parallel tick.
 - **Bites come only from the mouth.** A creature that faces away can't bite back.
 - **Nothing from 0.1 has to open in 0.2.0**, be it worlds, museum runs or zoo creatures.
 
@@ -140,12 +141,21 @@ These are the real changes to the simulation:
 | When | Today | In 0.2.0 |
 |---|---|---|
 | Several bite one victim | First come, first served | If they would take more than there is, each gets a share in proportion to its bite |
+| Several pick the same fruit | First come, first served | Split in proportion to their bites. Whoever takes the most carries the seeds, or the lower id if they take the same |
+| Stings and bites on one victim | Each in turn, and the last one sets how far it is slowed | They share what there is as bites do. The strongest hold sets how far it is slowed, and whoever does the most harm gets the credit |
+| Mouths and threads on the same remains | First come, first served | Flesh and wood are shared out separately, each in proportion, as only threads take wood |
+| Mouths shift onto their food | Toward where it is by then | Toward where it was when the tick began. Then touching is judged |
+| Two parents feed one child | The second fills what room is left | They share that room in proportion |
 | Several soak up the same broth | Each takes a share of what the last one left | The same total is taken, split in proportion to how well each soaks |
 | Two animals bite each other | The first may kill the other before it bites back | Both bites count, if each has its mouth on the other |
 | Prey moves as it is bitten | Depends on whose turn came first | Touching is judged after everyone has moved |
 | Hearing, and seeing what moves | Sometimes this tick's, sometimes the last one's | Always the last tick's |
 | Two want the same mate | First come, first served | The lower id chooses first. Whoever loses out breeds alone |
+| Two seeds land in the same spot | Both sprout, as neither sees the other yet | The lower id gets it |
 | The world is nearly full | Older ones breed first | The same |
+| A parent has bitten its own young | It may ram itself to defend them | It doesn't count as an attacker |
+
+Worn ground, vents, swarms, pools and the weather need no such rules, as they change before anyone acts.
 
 Shared amounts are always added up in order of id. Adding decimals in another order gives a slightly different
 answer, and that would be enough to send two runs of one seed apart.
@@ -172,7 +182,8 @@ One stream of random numbers forces everyone to take turns. Instead, each roll i
 creature's id, what the roll is for, and how many such rolls it has made this tick**. Any thread can work out any roll, in any
 order, and saves no longer need to hold the state of the dice.
 
-Maps are made with the new dice too, so an old seed gives another world.
+Maps are made with the new dice too, so an old seed gives another world. That waits until the two ticks have been compared, for which it helps that
+both start from the same maps.
 
 ### How data is laid out
 
@@ -234,17 +245,18 @@ keeps a one-line start: `uvx aornos-soup`.
    long runs can be compared too. Twelve worlds, four of them saved ones, agreed over 40,200 ticks and 2.8 billion numbers.
 3. **World by world.** The parallel tick can't match number for number, as its rules differ. So it is compared with the plain Rust version over
    at least 30 seeds of 60,000 ticks each: when leaves, eyes, grazers and hunters take hold, how many live each way of life, and how many worlds die out.
-   Any clear difference has to be explained by the table of rules above, or fixed. A few seeds go on to 300,000 ticks, to see that life stays as varied.
+   Any clear difference has to be explained by the table of rules above, or fixed. *First done on one thread:* over 30 seeds, none of about 30
+   measures differed clearly. Soakers were 13% fewer when all act at once, which may be luck (12%). A few seeds go on to 300,000 ticks, to see that life stays as varied.
 4. **Always, in CI.** The same seed on 1, 2, 7 and 16 threads, and on Mac and Linux, has to give the same world. So does stopping, saving and going on.
 
 The 244 tests in Python are ported along with what they test. The plain version of the tick is deleted once step 3 passes.
 
 ## Balance changes in the meantime
 
-- **Until milestone 3 passes, Python is where the rules live.** Change them there as usual.
-- **Numbers** carry over by themselves. A script writes all of the nearly 300 constants to one file, which Rust reads.
-- **Logic** has to be ported by hand. The examples are written out afresh after each change, so a Rust test fails until it has been.
-- **After that the rules are frozen in Python**, and changes are made only in Rust. Testing one should then take minutes, not an hour, so anything
+- **The rules are frozen in Python** since milestone 3 passed with those of 0.1.4, and changes are made only in Rust. Only bugs that spoil a world are still fixed in Python, and
+  then ported: numbers by `export.py`, logic by hand.
+- **The microbiome** (AOR-116) comes after the parallel tick, in Rust.
+- Testing one should then take minutes, not an hour, so anything
   that isn't urgent is better left until then. AOR-84 and AOR-101 are likely to be.
 
 ## Milestones
@@ -256,7 +268,7 @@ Each can be merged by itself, and 0.1.x goes on working until the last.
 2. **Bodies and DNA.** *Done.* Genes, bodies, metabolism, nerves, mating and names. *Done when* every example matches.
 3. **The plain tick.** *Done.* Terrain, the world, and reading 0.1 worlds for tests. *Done when* it matches tick by tick. The rules then move to Rust.
 4. **The parallel tick, `run` and `batch`.** *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
-5. **Only the mouth bites**, and rebalancing. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
+5. **Only the mouth bites**, and rebalancing. 0.1.4 already asks for a mouth to be on the food, so what is left is that it has to be in front of its jaws. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
 6. **The app.** Server, pages, museum, breeder, zoo, saves, checkpoints and reports. *Done when* everything in the README works, and a world can be followed to tick 300,000.
 7. **Release.** Programs to download, README with new timings, Python removed.
 
