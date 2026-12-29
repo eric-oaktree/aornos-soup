@@ -16,34 +16,63 @@ Every world is different, and some never get far.
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/) and a browser. There is nothing else to install: uv fetches the right
-Python the first time.
+Download the program for your computer from the [latest release](https://github.com/eric-oaktree/aornos-soup/releases/latest) and unpack it. It is one file, with
+nothing to install.
+
+| Computer | Download |
+|---|---|
+| Mac with an M chip | `aornos-soup-mac-apple-silicon.tar.gz` |
+| Mac with an Intel chip | `aornos-soup-mac-intel.tar.gz` |
+| Windows | `aornos-soup-windows-x64.zip` |
+| Linux | `aornos-soup-linux-x64.tar.gz`, or `aornos-soup-linux-arm64.tar.gz` for ARM |
+
+Then run it in a terminal, from the folder you unpacked:
+
+    ./aornos-soup
+
+The programs aren't signed, so a Mac refuses to open one that a browser downloaded until you run `xattr -d com.apple.quarantine aornos-soup` in that folder. Windows may
+warn you too: choose **More info**, then **Run anyway**.
+
+**Or build it yourself.** You need [Rust](https://rustup.rs):
 
     git clone https://github.com/eric-oaktree/aornos-soup.git
-    cd aornos-soup
-    uv run viewer.py
+    cd aornos-soup/app
+    cargo run --release
 
-This opens http://127.0.0.1:8017/world. Set **Speed** to 30× and give it a few minutes, because the beginning is slow.
-The world only runs while its page is open.
+With this, write `cargo run --release --` wherever it says `./aornos-soup` below.
+
+Either way, http://127.0.0.1:8017/world opens in your browser. The beginning is slow, so press **Fast-forward…** and skip the first 20,000 ticks or so.
+The world waits while no page is open on it, unless it is skipping ahead.
 
 Stop it with **Ctrl+C** in the terminal. That saves the world, and you can go on with it later:
 
-    uv run viewer.py --load latest
+    ./aornos-soup --load latest
 
 If port 8017 is taken, the next free one is used. The terminal says which.
+
+### Watching and skipping ahead
+
+**Speed** is 1×, 2×, 10× or 30×, for watching. **Fast-forward…** (S) runs as fast as your computer can, by a number of ticks, to a certain tick or until you stop it, and
+then plays on at the speed you chose. Life gets more interesting after tens or hundreds of thousands of ticks, and these are the times for a new medium world:
+
+| Computer | To tick 300,000 |
+|---|---|
+| MacBook with an M5 | 2 min 21 s |
+| Linux desktop (i5-12600KF), at the lowest priority | 4 min 39 s |
 
 ### Saving, loading and sharing worlds
 
 - **New world…** opens a pop-up where you can pick a seed and change the land, the light and how fast life mutates.
   The map can be small (half of medium), medium, large (twice medium) or any size you type in. Bigger worlds hold more
   life and run slower.
-  The same seed and settings always give the same world, so you can share one by sharing those. Releasing your own
+  The same seed and settings always give the same world, on any computer, so you can share one by sharing those. Releasing your own
   creatures into it changes what follows.
   A world can also start with nothing alive, for you to fill from the zoo and the breeder.
 - **Save** keeps the world as it is at that moment. Going on from there never overwrites it.
-- **Load…** lists your saves. The world you leave is kept too, as it is every 5,000 ticks and when you stop the viewer.
+- **Load…** lists your saves. Every world is saved once a minute and when you leave it, and has a checkpoint every 25,000 ticks to go back to. You can also delete
+  worlds and checkpoints there.
 
-A save only opens in a version of the simulation that can go on with it exactly, so a big update may turn old ones away.
+A save only opens in a version of the simulation that can go on with it exactly, so a big update may turn old ones away. Nothing kept in 0.1 opens in 0.2.
 
 ## Finding your way around
 
@@ -70,7 +99,7 @@ A save only opens in a version of the simulation that can go on with it exactly,
 
 **The museum** is the family tree, worked out from fossils. Only a few of the dead become fossils, so it has gaps, as a
 real fossil record does. Choose **Species as bars** for the clearest picture, and click anything to see what
-changed. You can also open past runs here.
+changed. It starts with the main branches: open one to see what is in it. You can also open past runs here, and save a report in words.
 
 ![The museum: species as bars through layers of rock, with tags such as "First hunters"](docs/museum.png)
 
@@ -89,7 +118,7 @@ something that lives on light or broth, as the rest need something to eat.
 ## What to look for
 
 Time is counted in ticks, and the first creatures live about 1,500. The ranges below show when each thing took hold,
-meaning ten or more alive at once, in five runs made during development. The rules have changed since, so they are only
+meaning ten or more alive at once, in five runs made while 0.1 was being developed. The rules have changed since, so they are only
 a rough guide.
 
 | Watch for | Took hold at tick | How to spot it |
@@ -144,8 +173,7 @@ within a species, and each color has a variety name, such as *viridis* for green
   The trunk is near the middle, with ways out on every side, and the edges join up, so whatever goes off one side comes back on the other.
   A part is full size around the middle of its region and next to nothing at the border. So a gill can't become a whisker at a stroke: it
   has to dwindle first, and whatever it turns into starts tiny and cheap. A mouth borders eyes, antennae, whiskers, tentacles, flagella, spikes,
-  claws and roots. Genes for nerves and metabolism are walled off, and never turn into parts or each other. Worlds, zoo creatures and
-  addresses from before the map still open, with the same bodies.
+  claws and roots. Genes for nerves and metabolism are walled off, and never turn into parts or each other.
 - **Bodies** decide abilities. Fins swim, limbs walk, gills breathe water,
   a flagellum pushes a speck along but a bunch of them gets tangled, and a mouth's shape decides what it digests.
 - **Growing up.** Young are born small, weak and cheap. They have to earn the energy to grow, in steps, and can't breed
@@ -263,19 +291,18 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
 
 ## More commands
 
-    uv run chronicle.py                       # report on the latest saved run, for a person or an LLM to read
-    uv run world.py --ticks 20000 --save      # run a world without a display, and keep it
-    uv run world.py --load latest --save      # go on with it for another 5,000 ticks
-    uv run python -m unittest test_evolution  # run the tests
+    ./aornos-soup report > world.md                  # describe the last world in words, for a person or an LLM to read
+    ./aornos-soup run --to 300000                    # run a world without a display, and keep it
+    ./aornos-soup run --until hunter                 # or until something first happens
+    ./aornos-soup batch --seeds 1-10 --to 60000 --out usual    # run many side by side, and compare them
+    ./aornos-soup rules upkeep                       # list numbers in the rules, to change with --set
+    ./aornos-soup --help                             # everything else
 
-Both `viewer.py` and `world.py` take `--seed N`, `--load NAME` and `--classic` (start with ready-made plants and
-animals, for testing). `viewer.py` also takes `--blank` (start with nothing alive), `--port N` and `--no-open` (don't open a browser), and `world.py` takes
-every setting in the pop-up, such as `--water 0.6`,
-`--size large`, `--size 1200x800` or `--no-wrap`. Ctrl+C stops `world.py` early, and `--save` still saves.
+The [app's README](app/README.md) tells more about each, and where your worlds and zoo are kept. The [engine's](engine/README.md) is about the simulation itself, and
+[the spec](docs/spec-0.2.0.md) about why it was built this way.
 
-Fossils of past runs are files in the `museum` folder, saved worlds in the `worlds` folder, and creatures you kept in the `zoo` folder. Delete any you don't want. If you closed the terminal with the viewer still running, stop it on macOS or Linux with:
-
-    kill -INT $(lsof -ti tcp:8017 -sTCP:LISTEN)
+**The old version** in Python, 0.1.4, is still here while the two are being compared. With [uv](https://docs.astral.sh/uv/), `uv run viewer.py` starts it. It is many times slower,
+keeps its worlds in this folder, and gets no new features.
 
 ## License
 

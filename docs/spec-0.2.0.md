@@ -276,7 +276,8 @@ Each can be merged by itself, and 0.1.x goes on working until the last.
 4. **The parallel tick, `run` and `batch`.** *Done.* *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
 5. **Rebalancing** under the parallel tick, mainly so that hunters last. Biting only with the mouth, once part of this, came with 0.1.4. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
 6. **The app.** *Done.* Server, pages, museum, breeder, zoo, saves, checkpoints and reports. *Done when* everything in the README works, and a world can be followed to tick 300,000.
-7. **Release.** Programs to download, README with new timings, Python removed.
+7. **Release.** Programs to download and a README with new timings came with 0.2.0. Left for later: `uvx aornos-soup`, and removing Python.
+   The rebalance (milestone 5) also comes after 0.2.0.
 
 Milestones 5 and 6 don't depend on each other.
 
