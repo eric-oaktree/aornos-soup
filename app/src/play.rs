@@ -61,6 +61,8 @@ pub struct Play {
     /// The name of the folder that its saves go in.
     pub run: String,
     keeper: Keeper,
+    /// Whether it is saved at all.
+    pub saving: bool,
     /// When it was last saved by itself, and at which tick.
     kept: (Instant, i64),
     /// Tells pages that this is another world, where ids start afresh.
@@ -87,7 +89,12 @@ pub struct Play {
 
 impl Play {
     pub fn new(settings: Settings, keeper: Keeper) -> Self {
-        let world = World::new(settings, false, Rules::usual());
+        Play::under(Rules::usual(), settings, keeper)
+    }
+
+    /// A new world with rules of its own.
+    pub fn under(rules: Rules, settings: Settings, keeper: Keeper) -> Self {
+        let world = World::new(settings, false, rules);
         let every = world.rules.world.sample_every as i64;
         let mut play = Play::go_on_with(Saved { run: new_run(&world.settings), world, recent: vec![], whole: vec![], every }, keeper);
         play.sample();
@@ -103,6 +110,7 @@ impl Play {
         Play {
             run,
             keeper,
+            saving: true,
             kept: (now, world.tick),
             epoch: format!("{epoch:x}"),
             speed: 1.0,
@@ -123,6 +131,9 @@ impl Play {
 
     /// Save it as it is now. It is written in the background.
     pub fn save(&self, why: Why) {
+        if !self.saving {
+            return;
+        }
         let (run, world) = (self.run.clone(), self.world.clone());
         self.keeper.save(Saved { run, world, recent: self.recent.clone(), whole: self.whole.clone(), every: self.every }, why);
     }
@@ -133,6 +144,19 @@ impl Play {
             self.save(Why::Latest);
         }
         self.kept = (Instant::now(), self.world.tick);
+    }
+
+    /// Save the latest state, however young the world is.
+    pub fn keep_all(&mut self) {
+        self.save(Why::Latest);
+        self.kept = (Instant::now(), self.world.tick);
+    }
+
+    /// Bring the counts up to this tick, if they aren't.
+    pub fn sample_now(&mut self) {
+        if self.recent.last().is_none_or(|s| s[0] != self.world.tick) {
+            self.sample();
+        }
     }
 
     /// Add copies of a creature to the world. After going back to an earlier point, what happened next in the saves is no longer what will, so
@@ -184,7 +208,7 @@ impl Play {
         }
     }
 
-    fn step(&mut self) {
+    pub fn step(&mut self) {
         self.world.step_together();
         if self.world.tick % self.world.rules.world.sample_every as i64 == 0 {
             self.sample();

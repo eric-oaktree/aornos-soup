@@ -32,6 +32,18 @@ const RANGES: [Range; 8] = [
         about: "How often children differ from their parents. Lines still evolve rates of their own." },
 ];
 
+/// What `make` knows, but for the size and the walls.
+pub const NAMES: [&str; 10] = ["seed", "start", "water", "tide", "vents", "blooms", "light", "seasons", "nights", "mutation"];
+
+/// The width and height that a name or something like `1200x800` stands for.
+pub fn size(text: &str) -> Result<[String; 2], String> {
+    if let Some((_, [width, height])) = SIZES.iter().find(|(name, _)| *name == text) {
+        return Ok([width.to_string(), height.to_string()]);
+    }
+    let (width, height) = text.split_once('x').ok_or("the size has to be small, medium, large, or a width and height such as 1200x800")?;
+    Ok([width.into(), height.into()])
+}
+
 fn slot<'a>(s: &'a mut Settings, name: &str) -> &'a mut f64 {
     match name {
         "water" => &mut s.water,
@@ -114,6 +126,11 @@ mod tests {
 
     fn from(pairs: &[(&str, &str)]) -> Result<Settings, String> {
         make(&pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), &Rules::usual().usual)
+    }
+
+    #[test]
+    fn every_range_has_a_name() {
+        assert_eq!(RANGES.map(|r| r.name), NAMES[2..]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 # 0.2.0: deep into one world, fast
 
 **Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So are milestones 2 and 3, in [engine](../engine/README.md), now with the
-rules of 0.1.4. Of milestone 4, the parallel tick is there, and `run` and `batch` are still to come.
+rules of 0.1.4. So is milestone 4, with the parallel tick, `run` and `batch`.
 
 ## Summary
 
@@ -206,13 +206,13 @@ One program, `aornos-soup`, replaces the Python scripts:
 | Command | Does | Replaces |
 |---|---|---|
 | `aornos-soup` | Opens the world in the browser | `viewer.py` |
-| `aornos-soup run` | Runs one world without a display, to a tick or `--until` something first happens, such as hunters | `world.py` |
-| `aornos-soup batch` | Runs many seeds, one per core, and writes a line of statistics for each every so often | Scripts written for each experiment |
+| `aornos-soup run` | Runs one world without a display, to a tick or `--until` something first happens, such as hunters. *Done.* | `world.py` |
+| `aornos-soup batch` | Runs many seeds, one per core, and writes a line of statistics for each every so often. *Done.* | Scripts written for each experiment |
 | `aornos-soup report` | Describes a run in words. *Done.* | `chronicle.py` |
 
 **Trying out balance changes.** `run` and `batch` take `--set name=value` for any number in the rules, with no need to rebuild. A save
 remembers which it used. The 0.1.x experiments worked by patching Python as it ran, which a compiled program can't do, so this has to be there from
-the start.
+the start. *Done.*
 
 **Going deep.** Speed alone isn't enough to follow a world for hundreds of thousands of ticks, so:
 
@@ -224,7 +224,7 @@ the start.
 - **Keep going with the page closed** is a switch, off at first. Now the world always pauses.
 - **Checkpoints.** The world is kept every 25,000 ticks, so that you can go back to any of them and look around, or take another path from there.
   They are 5 to 6 MB each. At most 40 are kept of one world: past that, every other one goes, so older ones get farther apart. *Done.* For now going back always leads along the same
-  path. Once creatures can be released into a world, doing that after going back has to start a run of its own.
+  path. Releasing creatures after going back starts a run of its own.
 - **A longer memory.** The museum keeps 2,000 fossils, and after that each new one wears away an old one at random. One world had 1,573 by tick 276,513. It should keep at
   least 10,000, and thin them so that every age stays represented. *Done.* When there are more than 10,000, one goes from the most crowded hundredth of history, and the first and last of a
   species stay as long as there are others. As one page can't show that many, it starts with about 30 main branches, each of which can be opened. Pictures and measurements are worked out from DNA when a page asks for them, so 1,000 fossils add only about 7% to a save.

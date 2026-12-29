@@ -44,6 +44,25 @@ last while, the others by what is alive now. Most worlds need 20,000 ticks befor
 **What changed?** compares the creature you picked with its last ancestor of another species, or with a typical one of any living species: why it has another name, and everything else that differs.
 In worlds saved before 0.2.0 kept those ancestors, it can only do the second for species that are older than that.
 
+**Without a display**, `run` follows one world and keeps it, checkpoints and all, so you can open it in the browser afterwards. Ctrl+C stops it and keeps what there is:
+
+    cargo run --release -- run --to 300000
+    cargo run --release -- run --until hunter           # or "10 hunters", for the first 10 at once
+    cargo run --release -- run --load latest --ticks 50000
+
+**Many worlds**, one on each core, are what it takes to tell a change from luck:
+
+    cargo run --release -- batch --seeds 1-30 --to 60000 --out usual
+    cargo run --release -- batch --seeds 1-30 --to 60000 --out dear-leaves --set body.upkeep.leaf=4
+
+Every world writes `seed-N.jsonl`: a line of statistics every 1,000 ticks and a last one with how it did, from the averages to the signs of a healthy world. Worlds are judged from tick 20,000, or by
+their second half if they are to end before 40,000. If you stop a batch, the same command goes on with the worlds that weren't finished. A folder only takes worlds of the same build, rules and
+settings, so results can't get mixed up. On a computer that others use too, start it with `nice` and fewer `--jobs`. That may cost
+little: on a desktop with 20 MB of shared cache, four worlds at a time got as much done as ten.
+
+**Changing the rules.** `--set` changes any number in the rules for that world, without building anything again, and saves remember it. `rules` lists them all, or those with a word in their name, as in
+`rules upkeep`. What each means is in [`rules.rs`](../engine/src/rules.rs). `--help` tells the rest.
+
 **How it works.** The world runs on a thread of its own (`src/play.rs`), and pages ask how it looks when they are ready for it, so a slow page doesn't hold it back. While it
 skips, creatures are dots. After that their drawings are filled in a few at a time, as thousands at once would hold up the page.
 

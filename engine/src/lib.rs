@@ -22,6 +22,7 @@ pub mod saves;
 pub mod settings;
 pub mod terrain;
 pub mod threads;
+mod tuning;
 pub mod world;
 
 impl rules::Rules {

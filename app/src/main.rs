@@ -1,5 +1,6 @@
 //! Watch a world evolve in the browser.
 mod breeder;
+mod command;
 mod compare;
 mod drawing;
 mod museum;
@@ -51,7 +52,7 @@ fn describe(mut args: impl Iterator<Item = String>) {
         match arg.as_str() {
             "--fossils" => truth = false,
             "--worlds" => folder = Some(args.next().unwrap_or_else(|| fail("--worlds needs a value")).into()),
-            _ if arg.starts_with('-') => fail(&format!("I don't know {arg}.\n\n{HELP}")),
+            _ if arg.starts_with('-') => fail(&format!("I don't know {arg}. See --help.")),
             _ => run = arg,
         }
     }
@@ -75,8 +76,16 @@ fn new_settings(chosen: &HashMap<String, String>) -> Settings {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("report") {
-        return describe(std::env::args().skip(2));
+    let rest = std::env::args().skip(2);
+    if std::env::args().any(|arg| arg == "--help" || arg == "-h") {
+        return println!("{HELP}\n\n{}", command::HELP);
+    }
+    match std::env::args().nth(1).as_deref() {
+        Some("report") => return describe(rest),
+        Some("run") => return command::run(rest),
+        Some("batch") => return command::batch(rest),
+        Some("rules") => return command::rules(rest),
+        _ => {}
     }
     let (mut port, mut open, mut chosen, mut loaded) = (8017u16, true, HashMap::new(), None);
     let (mut folder, mut zoo) = (saves::usual_folder("worlds"), saves::usual_folder("zoo"));
@@ -90,8 +99,7 @@ fn main() {
             "--worlds" => folder = Some(value().into()),
             "--zoo" => zoo = Some(value().into()),
             "--no-open" => open = false,
-            "--help" | "-h" => return println!("{HELP}"),
-            _ => fail(&format!("I don't know {arg}.\n\n{HELP}")),
+            _ => fail(&format!("I don't know {arg}. See --help.")),
         }
     }
     let keeper = Keeper::new(folder.unwrap_or_else(|| fail(NOWHERE)));
