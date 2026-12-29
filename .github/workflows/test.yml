@@ -57,3 +57,11 @@ jobs:
           uv run engine/trace.py --all
           cd engine
           cargo run --release --features system-maths --example follow -- target/traces/*
+      - name: Draw bodies in Python, for the app to compare its own with
+        run: uv run app/export.py
+      - name: Check the app
+        working-directory: app
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test

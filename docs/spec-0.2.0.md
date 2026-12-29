@@ -216,7 +216,11 @@ the start.
 
 **Going deep.** Speed alone isn't enough to follow a world for hundreds of thousands of ticks, so:
 
-- **Speed** gets a *Fastest* setting, which uses every core and redraws only now and then.
+- **Watching and skipping are apart.** A world that does 2,000 ticks/s is no good to look at. So *Speed* (1×, 2×, 10× and 30×) is for watching, at a steady
+  30 ticks/s for each 1× however fast the engine is. *Fast-forward* skips ahead by a number of ticks, to a certain tick, or until you stop it. It uses every
+  core, shows how far it is and how long it will take, and draws creatures as dots, about once a second. Then the world plays on from there at the speed that was chosen. A
+  fast-forward goes on with the page hidden or closed, but one without an end stops when no page has been open for five minutes. *Done.*
+- **Charts** show either the last 6,000 ticks or the whole run, as after a long skip the first says little about how things came to be. *Done.*
 - **Keep going with the page closed** is a switch, off at first. Now the world always pauses.
 - **Checkpoints.** The world is kept every 25,000 ticks, so that you can go back to any of them and look around, or take another path from there.
   Saves are now 3 to 5 MB each, so a million ticks would take up to about 200 MB.
@@ -249,7 +253,7 @@ keeps a one-line start: `uvx aornos-soup`.
 3. **World by world.** The parallel tick can't match number for number, as its rules differ. So it is compared with the plain Rust version over
    at least 30 seeds of 60,000 ticks each: when leaves, eyes, grazers and hunters take hold, how many live each way of life, and how many worlds die out.
    Any clear difference has to be explained by the table of rules above, or fixed. *First done on one thread:* over 30 seeds, none of about 30
-   measures differed clearly. Soakers were 13% fewer when all act at once, which may be luck (12%). A few seeds go on to 300,000 ticks, to see that life stays as varied.
+   measures differed clearly. Soakers were 13% fewer when all act at once, but 30 more seeds showed that to be luck: over all 60 they average 395 in turns and 393 together. A few seeds go on to 300,000 ticks, to see that life stays as varied.
 4. **Always, in CI.** The same seed on 1, 2, 7 and 16 threads, and on Mac and Linux, has to give the same world. So does stopping, saving and going on.
 
 The 244 tests in Python are ported along with what they test. The plain version of the tick is deleted once step 3 passes.

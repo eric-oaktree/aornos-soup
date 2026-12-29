@@ -425,6 +425,11 @@ impl World {
         }
     }
 
+    /// From 0, the darkest a night gets, to 1.
+    pub fn daylight(&self) -> f64 {
+        self.daylight
+    }
+
     /// Let `step_together` use up to this many threads, or fewer whenever that is faster. It never changes what happens.
     pub fn use_threads(&mut self, most: usize) {
         (self.pool, self.pace) = (Arc::new(Pool::new(most.max(1))), Pace::new(most.max(1)));

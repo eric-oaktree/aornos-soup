@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>World · Aornos Soup</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/aornos.css">
+<style>
+:root { --series:var(--go) }
+body { padding:16px 20px }
+header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-bottom:12px }
+h2 { font-size:14px; font-weight:600; margin:0 }
+/* The map and the sidebar both fit in the window, whatever its shape. The script sets --top, where they start. */
+main { --room:max(400px, calc(100dvh - var(--top, 64px) - 16px)); display:grid; gap:16px; align-items:start;
+  grid-template-columns:minmax(0, calc(var(--room) * var(--shape, 1.4))) minmax(270px, 1fr) }
+#map { position:relative }
+#world { display:block; width:100%; aspect-ratio:var(--shape, 1.4); background:var(--raised); border:1px solid var(--line); border-radius:8px; cursor:pointer; touch-action:none }
+#world.dragging { cursor:grabbing }
+#zoom { position:absolute; right:10px; bottom:10px; display:flex; gap:4px }
+#zoom button { min-width:32px }
+aside { position:relative; height:var(--room); max-width:420px }
+#counts { display:grid; gap:10px; align-content:start; max-height:100%; overflow:auto; scrollbar-width:thin }
+.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px }
+.head { display:flex; justify-content:space-between; align-items:baseline }
+.head b { font-size:18px }
+#charts > div + div { margin-top:8px; padding-top:8px; border-top:1px solid var(--line) }
+.plot { display:block; width:100%; height:32px; margin-top:2px; overflow:visible }
+.foot { display:flex; justify-content:space-between; align-items:center; min-height:22px }
+.foot button { padding:0 6px; margin-right:-6px; border-color:transparent; background:none; color:var(--go); font-size:12px }
+.species { list-style:none; margin:2px 0 0; padding:0; max-height:210px; overflow:auto; scrollbar-width:thin }
+.species button { display:flex; align-items:center; gap:8px; width:100%; padding:2px 6px; border-color:transparent; background:none; text-align:left }
+.species button:hover, .species button:focus-visible { background:var(--bg) }
+.species img { width:24px; height:24px } .species i { flex:1; overflow-wrap:anywhere } .species b { font-weight:400; font-variant-numeric:tabular-nums }
+#popup { position:absolute; inset:0; display:flex; flex-direction:column; padding:0; box-shadow:0 6px 24px #0004 }
+#popup[hidden] { display:none }
+#popup header { align-items:flex-start; gap:6px; margin:0; padding:10px; border-bottom:1px solid var(--line) }
+#popup header h2 { flex:1; min-width:0; overflow-wrap:anywhere; font-style:italic; font-size:16px } #popup header div { display:flex; flex-wrap:wrap; gap:6px; width:100% }
+#picked { flex:1; overflow:auto; padding:10px; scrollbar-width:thin }
+#fate { padding:6px 10px; background:var(--bg); font-size:12px }
+#charts[hidden], #hint[hidden] { display:none }
+/* With the panel hidden the map has the window to itself, and a creature you pick shows on top of it. */
+main.bare { grid-template-columns:minmax(0,1fr) } main.bare #map { width:min(100%, calc(var(--room) * var(--shape, 1.4))); margin:auto }
+main.bare aside { position:absolute; width:0; height:0 } main.bare #counts { display:none }
+main.bare #popup { position:fixed; inset:calc(var(--top, 64px) + 10px) 20px auto auto; width:min(340px, calc(100vw - 40px)); max-height:calc(var(--room) - 70px) }
+@media (max-width:820px) {
+  main.bare #popup { inset:auto 0 0; width:auto; height:50dvh }
+  main { grid-template-columns:1fr } aside { height:auto; max-width:none }
+  #popup { position:fixed; inset:auto 0 0; height:50dvh }
+}
+#picked > svg:first-child { display:block; width:120px; height:120px; margin:auto }
+table { width:100%; border-collapse:collapse } td { border-top:1px solid var(--line); padding:2px 0 }
+td:last-child { text-align:right; font-variant-numeric:tabular-nums }
+h3 { font-size:14px; margin:10px 0 2px }
+#problem { color:var(--danger) }
+dialog { width:min(560px, calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; padding:16px 18px; background:var(--card); color:inherit; border:1px solid var(--edge); border-radius:10px }
+dialog::backdrop { background:#0008 }
+dialog h2 { font:400 20px/1.2 var(--display); margin:0 0 8px } dialog h2 + p { margin-top:0 }
+dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1px solid var(--line) }
+.setting { display:grid; grid-template-columns:110px 1fr 48px; gap:0 10px; align-items:center; margin-top:10px }
+.setting input[type=range] { width:100%; accent-color:var(--go) } .setting output { text-align:right; font-variant-numeric:tabular-nums }
+.setting .dim { grid-column:2 / -1 }
+.setting input[type=text] { font:inherit; width:100%; padding:4px 10px; border:1px solid var(--edge); border-radius:6px; background:var(--bg); color:inherit }
+.setting input[type=number] { font:inherit; width:90px; padding:4px 8px; border:1px solid var(--edge); border-radius:6px; background:var(--bg); color:inherit }
+.setting .sides { grid-column:2 / -1; display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:6px } .setting .sides[hidden] { display:none }
+.setting .wide { grid-column:2 / -1; display:flex; gap:6px } .setting .wide > :first-child { flex:1; min-width:0 }
+.choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px } .choices .main { background:var(--go); border-color:var(--go); color:var(--on-go) }
+.choices .main:hover { background:var(--go-hover) }
+#saved { list-style:none; margin:0; padding:0 } #saved li + li { margin-top:6px } #saved button { width:100%; text-align:left }
+#view { width:132px } #panel { width:96px }
+#progress { position:absolute; left:50%; top:12px; transform:translateX(-50%); width:min(420px, calc(100% - 24px)); padding:10px 12px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px #0004 }
+#progress[hidden] { display:none } #progress .head { align-items:center; gap:12px } #progress .head b { font-size:14px; font-variant-numeric:tabular-nums }
+#progress progress { display:block; width:100%; height:8px; margin:8px 0 6px; accent-color:var(--go) } #rate { font-variant-numeric:tabular-nums }
+#saying { position:absolute; left:50%; top:12px; transform:translateX(-50%); padding:8px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px #0004 } #saying:empty { display:none }
+.span { display:block; margin-bottom:8px }
+#unskipped { color:var(--danger); margin:10px 0 0 } #unskipped:empty { display:none }
+#refused { color:var(--danger); margin:10px 0 0 } #refused:empty { display:none }
+</style>
+<header>
+  <div class="brand"><img src="/static/logo.svg" alt=""><h1><span>Aornos Soup</span>World</h1></div>
+  <button id="pause" title="Space">Pause</button>
+  <label>Speed <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="10">10×</option><option value="30">30×</option></select></label>
+  <button id="ahead" title="Skip ahead as fast as this computer can, then watch from there (S)">Fast-forward…</button>
+  <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="currents">Currents</option><option value="broth">Broth (dissolved food)</option><option value="rainfall">Rainfall</option></select></label>
+  <label title="H shows or hides it">Panel <select id="panel"><option value="counts">Counts</option><option value="none">Hidden, map only</option></select></label>
+  <button id="new">New world…</button>
+  <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
+  <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+</header>
+<main>
+  <div id="map">
+    <canvas id="world" width="2100" height="1500" tabindex="0" aria-label="Map of living creatures. Click one to inspect it. Scroll or press plus and minus to zoom, and drag or use the arrow keys to move."></canvas>
+    <div id="saying" role="status"></div>
+    <div id="progress" hidden>
+      <div class="head"><b id="heading"></b><button id="stop" title="Space">Stop here</button></div>
+      <progress id="done" aria-labelledby="heading"></progress>
+      <div class="dim" id="rate"></div>
+    </div>
+    <div id="zoom"><button id="closer" aria-label="Zoom in">+</button><button id="further" aria-label="Zoom out">−</button><button id="whole">Whole map</button><button id="follow" aria-pressed="false" title="Keep the creature you picked in the middle (F)" disabled>Follow</button></div>
+  </div>
+  <aside>
+    <div id="counts">
+      <div class="dim" id="hint">Click a creature on the map to inspect it, or pick a species below to visit one.</div>
+      <div class="card" id="empty" hidden>Nothing lives here.</div>
+      <div class="card" id="charts"><label class="span dim">Show <select id="span"><option value="recent">lately</option><option value="whole">the whole run</option></select></label></div>
+      <div class="dim" id="news"></div>
+    </div>
+    <section class="card" id="popup" aria-label="The creature you picked" hidden>
+      <header><h2 id="name"></h2><button id="close" aria-label="Close" title="Close (Esc)">✕</button>
+        <div><button id="another">Another like it</button></div></header>
+      <div id="fate" role="status" hidden>This creature has died.</div>
+      <div id="picked"></div>
+    </section>
+  </aside>
+</main>
+<dialog id="setup" aria-labelledby="setup-title">
+  <form method="dialog" id="settings">
+    <h2 id="setup-title">New world</h2>
+    <p class="dim">This ends the world you are in. The same seed and settings always give the same world, so you can start it again.</p>
+    <div class="setting"><label for="seed">Seed</label><div class="wide"><input type="text" id="seed" inputmode="numeric" pattern="[0-9]*" maxlength="16" placeholder="Random"><button type="button" id="same" title="Fill in the seed and settings of the world you are in">Use this world’s</button></div></div>
+    <div class="setting"><label for="start">Starts from</label><div class="wide"><select id="start"><option value="origins">The first cells</option><option value="blank">Nothing: you add the life</option><option value="classic">Ready-made plants and animals (for testing)</option></select></div></div>
+    <div class="setting"><label for="size">Map size</label><div class="wide"><select id="size"></select></div>
+      <div class="sides" id="sides" hidden><label>Width <input type="number" id="width" required></label> <label>Height <input type="number" id="height" required></label></div>
+      <span class="dim" id="about-size"></span></div>
+    <div class="setting"><label for="wrap">Edges wrap</label><div class="wide"><span><input type="checkbox" id="wrap" checked aria-describedby="about-wrap"></span></div><span class="dim" id="about-wrap">What leaves by one side comes back in by the other. Otherwise there are walls.</span></div>
+    <div id="sliders"></div>
+    <p id="refused" role="alert"></p>
+    <div class="choices"><button class="main" value="begin">Start this world</button><button type="button" id="usual">Usual settings</button><button type="button" class="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="skip" aria-labelledby="skip-title">
+  <form method="dialog" id="skipping">
+    <h2 id="skip-title">Fast-forward</h2>
+    <p class="dim">The world runs as fast as this computer can. Then it plays on from there at the speed you have chosen. You can stop it anywhere on the way.</p>
+    <div class="choices" id="jumps"></div>
+    <div class="setting"><label for="target">To tick</label><div class="wide"><input type="number" id="target" step="1" required><button value="go">Go</button></div></div>
+    <p id="unskipped" role="alert"></p>
+    <div class="choices"><button type="button" id="endless">Until I stop it</button><button type="button" class="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<script>
+let WIDTH = 1400, HEIGHT = 1000     // of the world, until the page hears how big it is
+const MEDIUM = 1400, SHARPNESS = 2100 * 1500      // canvas pixels, whatever the shape
+// What the canvas shows: its top left corner in world units, and how many times closer than the whole map.
+const eye = {x: 0, y: 0, zoom: 1}
+const nearness = () => eye.zoom * MEDIUM / WIDTH      // the zoom at which a medium world would look this close
+const scale = () => canvas.width / WIDTH * eye.zoom   // canvas pixels per world unit
+const canvas = document.getElementById('world'), pen = canvas.getContext('2d')
+const el = id => document.getElementById(id)
+let painted = 0             // how many times a sprite or the ground has been painted
+const sprites = new Map()   // creature id -> {image, side}
+let epoch = '', daylight = 1, newest = 0, creatures = [], paused = false, picked = null, history = [], remains = [], busy = false
+
+// Bodies that still have to be turned into sprites. After a fast-forward everyone is new, and doing all at once would hold up the page, so
+// a few are done at a time. Until its turn comes, a creature is a dot.
+const undrawn = new Map()   // creature id -> its body
+let drawing = 0
+function drawSome() {
+  for (const [id, body] of undrawn) {
+    if (drawing >= 40) return
+    undrawn.delete(id)
+    addSprite(body)
+  }
+}
+
+// Drawing an SVG every frame is slow, so each body is painted to a small canvas, and again only
+// when the view is close enough to need it sharper.
+function addSprite({id, svg, side}) {
+  // One that is sent again, as it was grazed or grew back, shows its old look until the new one is ready.
+  const {image: old = null, source = null, sharp = 0} = sprites.get(id) ?? {}
+  const sprite = {side, image: old, source, sharp}
+  sprites.set(id, sprite)
+  const image = new Image()
+  drawing++
+  image.onload = () => { drawing--; sprite.source = image; paintSprite(sprite) }
+  image.onerror = () => { drawing-- }
+  image.src = 'data:image/svg+xml,' + encodeURIComponent(svg)
+}
+
+function paintSprite(sprite) {
+  sprite.sharp = 1.5 * 2 ** Math.max(0, Math.ceil(Math.log2(scale() / 1.5)))
+  const c = document.createElement('canvas'), size = Math.min(1024, Math.max(8, Math.ceil(sprite.side * sprite.sharp)))
+  c.width = c.height = size
+  c.getContext('2d').drawImage(sprite.source, 0, 0, size, size)
+  sprite.image = c
+  painted++
+}
+
+// The simulation's tiles are coarse. Here heights and soil are blended between their centers, FINE
+// pixels to a tile, so that shores and rocks have smooth, sharp edges.
+let FINE = 10
+let ground = null, sea = null, wet = '', rich = '', broth = '', storms = [], blooms = [], pools = [], fetching = false, blend = null
+const soil = document.createElement('canvas'), soilPen = soil.getContext('2d')
+
+function prepareBlend() {
+  const {columns, rows, wraps} = ground
+  FINE = clamp(Math.floor(10 * Math.sqrt(4480 / (columns * rows))), 4, 10)      // a huge map is too slow to paint finely
+  const beyond = (i, count) => wraps ? (i + count) % count : clamp(i, 0, count - 1)
+  const wide = columns * FINE, high = rows * FINE
+  // For each pixel of a row or column: the tiles before and after it, and how far between them it is.
+  const steps = (count, size) => Array.from({length: size}, (_, i) => {
+    const at = (i + .5) / FINE - .5, before = Math.floor(at)
+    return [before, beyond(before, count), beyond(before + 1, count), at - before]
+  })
+  const across = steps(columns, wide), down = steps(rows, high)
+  const spread = (values, out) => {
+    let p = 0
+    for (const [, top, bottom, v] of down) for (const [, left, right, u] of across) {
+      const a = values[top * columns + left], b = values[top * columns + right]
+      const c = values[bottom * columns + left], d = values[bottom * columns + right]
+      const upper = a + (b - a) * u
+      out[p++] = upper + (c + (d - c) * u - upper) * v
+    }
+    return out
+  }
+  const field = values => spread(values, new Float32Array(wide * high))
+  // The same with curves instead of straight lines, for the outlines: `weigh` gives the shares of four tiles in a row.
+  const curved = (values, weigh) => {
+    const reach = (steps, count) => steps.map(([before, , , t]) => [[-1, 0, 1, 2].map(k => beyond(before + k, count)), weigh(t)])
+    const rowwise = new Float32Array(wide * rows), out = new Float32Array(wide * high)
+    const acrossTiles = reach(across, columns), downTiles = reach(down, rows)
+    for (let y = 0; y < rows; y++) for (let x = 0; x < wide; x++) {
+      const [tiles, share] = acrossTiles[x]
+      for (let k = 0; k < 4; k++) rowwise[y * wide + x] += values[y * columns + tiles[k]] * share[k]
+    }
+    for (let y = 0; y < high; y++) {
+      const [tiles, share] = downTiles[y]
+      for (let k = 0; k < 4; k++) for (let x = 0; x < wide; x++) out[y * wide + x] += rowwise[tiles[k] * wide + x] * share[k]
+    }
+    return out
+  }
+  const through = t => [(-t + 2 * t ** 2 - t ** 3) / 2, (2 - 5 * t ** 2 + 3 * t ** 3) / 2, (t + 4 * t ** 2 - 3 * t ** 3) / 2, (t ** 3 - t ** 2) / 2]
+  const rounded = t => [(1 - t) ** 3 / 6, (4 - 6 * t ** 2 + 3 * t ** 3) / 6, (1 + 3 * t + 3 * t ** 2 - 3 * t ** 3) / 6, t ** 3 / 6]
+  // A little grain, fixed to the ground, so that it doesn't look like fog up close.
+  const grain = new Float32Array(wide * high)
+  let seed = 1
+  for (let i = 0; i < grain.length; i++) { seed = seed * 16807 % 2147483647; grain[i] = (seed / 2147483647 - .5) * 9 }
+  soil.width = wide; soil.height = high
+  const fastest = Math.max(1e-9, ...ground.paces)
+  blend = {spread, grain, paces: field(ground.paces.map(v => v / fastest)), image: soilPen.createImageData(wide, high), wide,
+           heights: curved(ground.heights, through), rock: curved(ground.rock, rounded),
+           rainfall: field(ground.rainfall), wet: field([...wet].map(Number)), rich: field([...rich].map(Number)), broth: field([...broth].map(Number))}
+}
+
+const COLORS = {sand: [196, 178, 128], loam: [92, 116, 62], mud: [48, 62, 40], stone: [140, 136, 130], wetStone: [104, 104, 106],
+  shallow: [92, 158, 178], deep: [28, 66, 112], algae: [40, 120, 84], low: [226, 214, 180], high: [38, 92, 150], still: [20, 34, 60], swift: [64, 178, 190],
+  poorWater: [176, 206, 226], richWater: [16, 98, 92], richLand: [66, 92, 38],
+  thin: [30, 52, 84], thick: [240, 168, 72]}
+
+// The color of a bit of ground into `out`. Rich water is greener. Poor soil is sandy and rich soil is dark green;
+// rain darkens both.
+function groundColor(out, view, wetPart, stony, depth, fertile, damp, rain, grain, broth, pace) {
+  const C = COLORS
+  let from, to, t, over = null, much = 0, rough = 0
+  if (view === 'fertility') { from = wetPart ? C.poorWater : C.low; to = wetPart ? C.richWater : C.richLand; t = fertile }
+  else if (view === 'broth') { from = wetPart ? C.thin : C.low; to = wetPart ? C.thick : C.low; t = Math.sqrt(broth) }
+  else if (view === 'currents') { from = wetPart ? C.still : C.low; to = wetPart ? C.swift : C.low; t = pace }
+  else if (wetPart) { from = C.shallow; to = C.deep; t = depth; over = C.algae; much = fertile * .4 }
+  else if (view !== 'land') { from = C.low; to = C.high; t = view === 'moisture' ? damp : rain }
+  else if (stony) { from = C.stone; to = C.wetStone; t = damp; rough = grain * 1.6 }
+  else { from = C.sand; to = C.loam; t = fertile; over = C.mud; much = damp * .55; rough = grain }
+  for (let k = 0; k < 3; k++) {
+    let v = from[k] + (to[k] - from[k]) * t
+    if (over) v += (over[k] - v) * much
+    out[k] = v + rough
+  }
+}
+
+function paintGround() {
+  if (!ground || !wet) return
+  if (!blend) prepareBlend()
+  const view = el('view').value, {heights, rock, grain, image, rainfall, wide} = blend, data = image.data
+  const size = heights.length, color = [0, 0, 0], other = [0, 0, 0]
+  // How much of a pixel is past an edge that `values` crosses at `level`, so that outlines aren't jagged.
+  const past = (values, i, level) => {
+    const slope = Math.abs(values[(i + 1) % size] - values[i]) + Math.abs(values[(i + wide) % size] - values[i]) + 1e-6
+    return Math.min(1, Math.max(0, .5 + (values[i] - level) / slope / 1.5))
+  }
+  for (let i = 0, p = 0; i < size; i++, p += 4) {
+    const fertile = blend.rich[i] / 9, damp = blend.wet[i] / 9, h = heights[i]
+    // The tide moves the shore, so depth is worked out as in terrain.py.
+    const depth = h < sea ? Math.min(1, 1.6 * (sea - h) / ground.water) : 0
+    const land = Math.abs(h - sea) > .06 ? +(h > sea) : past(heights, i, sea)
+    const stone = land && rock[i] > .1 ? past(rock, i, .5) : 0
+    groundColor(color, view, land < .5, stone >= .5, depth, fertile, damp, rainfall[i], grain[i], blend.broth[i] / 9, blend.paces[i])
+    if (land > 0 && land < 1 || stone > 0 && stone < 1) {
+      const shore = land < 1, share = shore ? Math.min(land, 1 - land) : Math.min(stone, 1 - stone)
+      groundColor(other, view, shore && land >= .5, shore ? stone >= .5 : stone < .5, depth, fertile, damp, rainfall[i], grain[i], blend.broth[i] / 9, blend.paces[i])
+      for (let k = 0; k < 3; k++) color[k] += (other[k] - color[k]) * share
+    }
+    data[p] = color[0]; data[p + 1] = color[1]; data[p + 2] = color[2]; data[p + 3] = 255
+  }
+  soilPen.putImageData(image, 0, 0)
+  painted++
+}
+
+// Shape the canvas like the world.
+function fitMap() {
+  if (WIDTH === ground.width && HEIGHT === ground.height) return
+  WIDTH = ground.width; HEIGHT = ground.height
+  const k = Math.sqrt(SHARPNESS / (WIDTH * HEIGHT))
+  canvas.width = Math.round(WIDTH * k); canvas.height = Math.round(HEIGHT * k)
+  document.documentElement.style.setProperty('--shape', WIDTH / HEIGHT)
+  flight = null; eye.zoom = 1; moveTo(0, 0)
+}
+
+async function loadGround() {
+  if (fetching) return
+  fetching = true
+  try { ground = await ask('/world/ground'); blend = null; fitMap(); paintGround() } finally { fetching = false }
+}
+el('view').onchange = paintGround
+
+// Set the pen to draw in world units, with the origin at (x, y).
+function placePen(x = 0, y = 0) {
+  const k = scale()
+  pen.setTransform(k, 0, 0, k, (x - eye.x) * k, (y - eye.y) * k)
+}
+
+// Faint streaks that move with the currents. Each goes a little way, fading in and out.
+const STREAK = 36
+let tick = 0, drawn = 0     // the latest, and the latest for which bodies were sent
+function drawCurrents() {
+  if (!ground?.currents) return
+  placePen()
+  const plain = el('view').value === 'currents'      // on their own map they stand out
+  pen.lineWidth = plain ? 1.8 : 1.2; pen.lineCap = 'round'
+  // In a few groups that take turns, so that they don't all blink at once.
+  for (let group = 0; group < 4; group++) {
+    const along = (tick / STREAK / 4 + group / 4) % 1
+    pen.strokeStyle = `rgba(215,235,255,${((plain ? .85 : .25) * Math.sin(Math.PI * along)).toFixed(3)})`
+    pen.beginPath()
+    ground.currents.forEach(([x, y, dx, dy], i) => {
+      if (i * 7 % 4 !== group) return
+      const at = (along - .5) * STREAK * 4
+      pen.moveTo(x + dx * at, y + dy * at); pen.lineTo(x + dx * (at + 36), y + dy * (at + 36))
+    })
+    pen.stroke()
+  }
+}
+
+// Poison pools and blooms, once more on each side they reach across the edge to.
+function drawBlooms() {
+  placePen()
+  const shifts = ground?.wraps === false ? [0] : [-1, 0, 1]
+  for (const [x, y, radius] of pools) for (const across of shifts) for (const down of shifts) {
+    const at = x + across * WIDTH, on = y + down * HEIGHT
+    if (at + radius < 0 || at - radius > WIDTH || on + radius < 0 || on - radius > HEIGHT) continue
+    const pool = pen.createRadialGradient(at, on, 0, at, on, radius)
+    pool.addColorStop(0, 'rgba(196,178,24,.7)'); pool.addColorStop(.85, 'rgba(196,178,24,.35)'); pool.addColorStop(1, 'rgba(196,178,24,.12)')
+    pen.fillStyle = pool
+    pen.beginPath(); pen.arc(at, on, radius, 0, Math.PI * 2); pen.fill()
+  }
+  for (const [x, y, radius, strength] of blooms) for (const across of shifts) for (const down of shifts) {
+    const at = x + across * WIDTH, on = y + down * HEIGHT
+    if (at + radius < 0 || at - radius > WIDTH || on + radius < 0 || on - radius > HEIGHT) continue
+    const cloud = pen.createRadialGradient(at, on, 0, at, on, radius)
+    cloud.addColorStop(0, `rgba(150,40,150,${.55 * strength})`); cloud.addColorStop(.7, `rgba(150,40,150,${.3 * strength})`)
+    cloud.addColorStop(1, 'rgba(150,40,150,0)')
+    pen.fillStyle = cloud
+    pen.fillRect(at - radius, on - radius, radius * 2, radius * 2)
+  }
+}
+
+function drawStorms() {
+  placePen()
+  for (const [x, y, radius] of storms) {
+    const cloud = pen.createRadialGradient(x, y, 0, x, y, radius)
+    cloud.addColorStop(0, 'rgba(205,220,240,.38)'); cloud.addColorStop(1, 'rgba(205,220,240,0)')
+    pen.fillStyle = cloud
+    pen.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+  }
+}
+
+// Whether the map would look any different from when this was last asked. Drawing thousands of creatures is slow, and
+// it holds up the next update.
+let shown = []
+function changed() {
+  const now = [creatures, remains, storms, blooms, pools, species, ground, pointed, picked, following, painted, daylight, play.speed,
+               eye.x, eye.y, eye.zoom, canvas.width, canvas.height]
+  const same = !flight && now.every((value, i) => value === shown[i])
+  shown = now
+  return !same
+}
+
+function draw() {
+  const found = following && creatures.find(c => c[0] === picked)
+  if (flight) fly(found)
+  else if (found) lookAt(found[1], found[2])
+  pen.setTransform(1, 0, 0, 1, 0, 0)
+  pen.clearRect(0, 0, canvas.width, canvas.height)
+  placePen()
+  if (ground) pen.drawImage(soil, 0, 0, WIDTH, HEIGHT)
+  drawCurrents()
+  const right = eye.x + WIDTH / eye.zoom, bottom = eye.y + HEIGHT / eye.zoom
+  const hidden = (x, y, r) => x + r < eye.x || x - r > right || y + r < eye.y || y - r > bottom
+  pen.fillStyle = 'rgba(150,112,78,.55)'
+  for (const [x, y, radius, woody] of remains) {
+    if (hidden(x, y, radius)) continue
+    const r = Math.max(1, radius * .6)
+    if (woody >= .5) {      // mostly dead wood: two crossed logs
+      pen.save(); pen.translate(x, y); pen.rotate(x + y)
+      pen.fillStyle = '#6b4a2e'; pen.fillRect(-r * 1.4, -r * .35, r * 2.8, r * .7)
+      pen.rotate(1); pen.fillStyle = '#7d5a3a'; pen.fillRect(-r * 1.4, -r * .3, r * 2.8, r * .6)
+      pen.restore()
+      continue
+    }
+    pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill()
+  }
+  if (pointed) {    // ring every member of the species under the pointer in the list
+    const members = new Set(speciesNamed(pointed))
+    pen.strokeStyle = '#fff'
+    pen.lineWidth = 2.5 / scale()
+    for (const [id, x, y] of creatures) {
+      const r = Math.max(8 / nearness(), (sprites.get(id)?.side ?? 0) / 2)
+      if (!members.has(id) || hidden(x, y, r)) continue
+      pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.stroke()
+    }
+  }
+  let repaints = 60      // sharpen a few at a time, so that zooming stays smooth
+  for (const [id, x, y, facing, size, hue, radius] of creatures) {
+    const s = sprites.get(id)
+    if (!s?.image) {
+      if (hidden(x, y, radius)) continue
+      placePen()
+      pen.fillStyle = `hsl(${hue} 45% 60%)`
+      pen.beginPath(); pen.arc(x, y, radius * .7, 0, 7); pen.fill()
+      continue
+    }
+    if (hidden(x, y, s.side)) continue
+    const side = s.side * size      // the young are smaller
+    if (s.sharp < scale() && repaints-- > 0) paintSprite(s)
+    placePen(x, y)
+    if (id === picked) {
+      pen.beginPath(); pen.arc(0, 0, Math.max(8 / nearness(), side / 2), 0, 7)
+      // White with a dark edge, to show on any ground.
+      for (const [color, width] of [['rgba(0,0,0,.5)', 6], ['#fff', 3]]) {
+        pen.strokeStyle = color
+        pen.lineWidth = width / scale()
+        pen.stroke()
+      }
+    }
+    pen.rotate(facing * Math.PI / 180)
+    pen.drawImage(s.image, -side / 2, -side / 2, side, side)
+  }
+  // Nights are only shown at the slowest speed. At the others they would flicker.
+  if (play.speed === 1 && !play.skip && daylight < 1) {
+    pen.setTransform(1, 0, 0, 1, 0, 0)
+    pen.fillStyle = `rgba(8,14,44,${.42 * (1 - daylight)})`
+    pen.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  drawBlooms()
+  drawStorms()
+}
+
+// One small chart per group: plants far outnumber hunters, so a shared scale would hide them.
+const charts = []
+const makeCharts = names => names.forEach((name, i) => {
+  const box = document.createElement('div')
+  box.innerHTML = `<div class="head"><h2>${name}</h2><b></b></div>
+    <svg class="plot" viewBox="0 0 240 44" preserveAspectRatio="none" role="img" aria-label="${name} over time">
+      <line x1="0" x2="240" y1="43" y2="43" stroke="var(--line)" vector-effect="non-scaling-stroke"/>
+      <polyline fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      <line class="hair" y1="0" y2="44" stroke="var(--dim)" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>
+    <div class="foot"><span class="dim"></span><button aria-expanded="false" hidden></button></div>
+    <ul class="species" aria-label="Living species: ${name}" hidden></ul>`
+  el('charts').append(box)
+  const toggle = box.querySelector('.foot button')
+  toggle.onclick = () => openList(open === i ? null : i)
+  charts.push({box, column: i + 1, value: box.querySelector('b'), line: box.querySelector('polyline'),
+          hair: box.querySelector('.hair'), note: box.querySelector('.foot .dim'),
+          toggle, list: box.querySelector('ul'), rows: new Map()})
+})
+let hover = null   // fraction across the charts, or null
+
+function drawCharts() {
+  if (!history.length) return
+  const last = history.length - 1
+  const at = hover === null ? last : Math.round(hover * last)
+  for (const c of charts) {
+    const peak = Math.max(1, ...history.map(h => h[c.column]))
+    c.line.setAttribute('points', history.map((h, i) => `${last ? i / last * 240 : 0},${43 - h[c.column] / peak * 41}`).join(' '))
+    c.value.textContent = history[at][c.column].toLocaleString()
+    c.note.textContent = hover === null ? `peak ${peak.toLocaleString()}` : `at tick ${history[at][0].toLocaleString()}`
+    const x = last ? at / last * 240 : 0
+    c.hair.setAttribute('x1', x); c.hair.setAttribute('x2', x)
+    c.hair.setAttribute('visibility', hover === null ? 'hidden' : 'visible')
+  }
+}
+el('charts').addEventListener('pointermove', e => {
+  if (!e.target.closest('.plot')) { if (hover !== null) { hover = null; drawCharts() } return }
+  const r = charts[0].line.ownerSVGElement.getBoundingClientRect()
+  hover = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+  drawCharts()
+})
+el('charts').addEventListener('pointerleave', () => { hover = null; drawCharts() })
+
+// The panel beside the map shows the counts, or nothing at all.
+function showPanel(which) {
+  if (![...el('panel').options].some(option => option.value === which)) which = 'counts'
+  el('panel').value = which
+  if (which !== 'counts') openList(null)
+  document.querySelector('main').classList.toggle('bare', which === 'none')
+  el('charts').hidden = el('hint').hidden = which !== 'counts'
+  try { localStorage.setItem('panel', which) } catch {}
+}
+el('panel').onchange = () => showPanel(el('panel').value)
+
+// Under each count is a list of its living species. Only one is open at a time.
+let species = [], open = null, pointed = null, speciesTick = null, listing = false
+const speciesNamed = name => species.slice(0, -1).flat().find(s => s[0] === name)?.[1] ?? []
+
+async function loadSpecies() {
+  if (listing) return
+  listing = true
+  try { species = await ask('/world/species'); drawSpecies() } finally { listing = false }
+}
+
+function openList(i) {
+  open = i
+  pointed = null
+  for (const c of charts) { c.rows.clear(); c.list.replaceChildren() }    // so that it opens sorted by size
+  drawSpecies()
+  charts[i]?.box.scrollIntoView({block: 'nearest'})
+}
+
+function drawSpecies() {
+  charts.forEach((c, i) => {
+    const found = species[i] ?? []
+    c.toggle.hidden = !found.length && open !== i
+    c.toggle.textContent = `${found.length} species ${open === i ? '▴' : '▾'}`
+    c.toggle.setAttribute('aria-expanded', open === i)
+    c.list.hidden = open !== i
+    if (open !== i) return
+    // Rows keep their places while the list is open, so that none moves just as it's clicked.
+    const names = new Set(found.map(s => s[0]))
+    for (const [name, row] of c.rows) if (!names.has(name)) {
+      row.remove(); c.rows.delete(name)
+      if (pointed === name) pointed = null
+    }
+    for (const [name, ids] of found) {
+      let row = c.rows.get(name)
+      if (!row) {
+        row = document.createElement('li')
+        row.innerHTML = '<button title="Visit one at random"><img alt=""><i></i><b></b></button>'
+        row.querySelector('i').textContent = name
+        const button = row.firstChild
+        button.onclick = () => visit(name, i, button)
+        button.onpointerenter = button.onfocus = () => { pointed = name }
+        button.onpointerleave = button.onblur = () => { if (pointed === name) pointed = null }
+        c.rows.set(name, row)
+        c.list.append(row)
+      }
+      row.querySelector('b').textContent = ids.length.toLocaleString()
+      const image = row.querySelector('img')
+      if (!image.src) {
+        const source = ids.map(id => sprites.get(id)?.source).find(Boolean)
+        if (source) image.src = source.src
+      }
+    }
+  })
+}
+
+// Go to a random member of a species and stay with it. `group` limits it to one list, such as those in water.
+function visit(name, group = null, from = null) {
+  const ids = group === null ? speciesNamed(name) : species[group].find(s => s[0] === name)?.[1] ?? []
+  const alive = new Set(creatures.map(c => c[0])), choices = ids.filter(id => alive.has(id) && id !== picked)
+  if (!choices.length) return loadSpecies().catch(() => {})
+  const id = choices[Math.floor(Math.random() * choices.length)]
+  pointed = null
+  inspect(id).catch(() => {})
+  follow(true)
+  // Close enough that its body fills about a sixth of the view.
+  flyTo(clamp(HEIGHT / 6 / (sprites.get(id)?.side ?? 20), 5, CLOSEST))
+  if (matchMedia('(max-width:820px)').matches) canvas.scrollIntoView({block: 'start'})   // the pop-up fills the lower half
+  if (from) { opener = from; el('another').focus({preventScroll: true}) }
+}
+
+async function ask(path, method = 'GET') {
+  const reply = await fetch(path, {method})
+  if (!reply.ok) {
+    const {error} = await reply.json().catch(() => ({}))
+    throw new Error(error ?? `the server answered ${reply.status}`)
+  }
+  return reply.json()
+}
+
+// The world runs by itself on the server. The page asks how it looks whenever it has drawn the last answer, and less often while it is
+// paused. In a fast-forward everything moves too fast to follow, so there the map is only drawn now and then, with dots for creatures.
+const MOVING = 33, STILL = 500, PROGRESS = 250, GLIMPSE = 1000
+let play = {speed: 1, paused: false, skip: null, skipped: null}, controls = 0, known = null
+function goOn() {
+  const now = performance.now()
+  if (busy || now - lastAsk < (play.skip ? PROGRESS : play.paused ? STILL : MOVING)) return
+  lastAsk = now
+  if (play.skip && now - lastLook < GLIMPSE) glance()
+  else { lastLook = now; look() }
+}
+
+const lost = error => { el('problem').textContent = `Lost contact with the simulation (${error.message}). Is it still running?` }
+
+// Only how far it is.
+async function glance() {
+  busy = true
+  const before = controls
+  try { heed(await ask('/world/playing'), before); el('problem').textContent = '' } catch (error) { lost(error) } finally { busy = false }
+}
+
+// Change how the world is played. Answers to what was asked before that are out of date.
+async function control(path) {
+  controls++
+  const mine = controls
+  const now = await ask(path, 'POST')
+  heed(now, mine)
+}
+
+function heed(now, asked) {
+  if (asked !== controls) return
+  const was = play
+  play = now
+  paused = play.paused
+  el('pause').textContent = play.skip ? 'Stop' : paused ? 'Resume' : 'Pause'
+  if (document.activeElement !== el('speed')) el('speed').value = play.speed
+  el('ahead').disabled = !!play.skip
+  el('progress').hidden = !play.skip
+  clock()
+  if (play.skip) {
+    const {from, to, seconds} = play.skip, rate = (play.tick - from) / seconds
+    el('heading').textContent = to ? `Fast-forwarding to tick ${to.toLocaleString()}` : 'Fast-forwarding until you stop it'
+    if (to) { el('done').max = to - from; el('done').value = play.tick - from } else el('done').removeAttribute('value')
+    const left = to && seconds > 1 && rate ? ` · ${duration((to - play.tick) / (play.pace || rate))} left` : ''
+    el('rate').textContent = `Tick ${play.tick.toLocaleString()}` + (seconds > 1 ? ` · ${Math.round(play.pace || rate).toLocaleString()} ticks/s` : '') + left
+  } else if (was.skip) lastLook = lastAsk = 0
+  // Tell of each fast-forward once, but not of one from before this page was opened.
+  const done = play.skipped
+  if (done && known !== null && done.number > known) {
+    const ends = {there: '', stopped: ' You stopped it here.', 'died out': ' Then everything had died.', 'left alone': ' It stopped as no page was open.'}
+    say(`Skipped ${(done.to - done.from).toLocaleString()} ticks in ${duration(done.seconds)}.${ends[done.why] ?? ''}`)
+  }
+  known = done?.number ?? 0
+}
+
+const duration = seconds => seconds < 90 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`
+let saying = 0
+function say(words) {
+  el('saying').textContent = words
+  clearTimeout(saying)
+  saying = setTimeout(() => { el('saying').textContent = '' }, 8000)
+}
+
+let season = ''
+function clock() {
+  el('clock').textContent = `Tick ${play.tick.toLocaleString()} · ${play.alive.toLocaleString()} alive${play.skip ? '' : season}`
+}
+
+async function look() {
+  if (busy) return
+  busy = true
+  const before = controls, plain = !!play.skip
+  try {
+    const s = await ask(`/world/state?since=${newest}&seen=${drawn}&epoch=${epoch}&history=${el('span').value}&plain=${+plain}`).finally(() => { busy = false })
+    if (epoch !== s.epoch) {    // another world, where the same ids are other creatures
+      if (epoch) dismiss()
+      epoch = s.epoch
+      known = null
+      sprites.clear()
+      undrawn.clear()
+    }
+    newest = s.newest
+    if (!plain) drawn = s.tick
+    for (const body of s.bodies) undrawn.set(body.id, body)
+    creatures = s.creatures
+    history = s.history
+    if (!charts.length) makeCharts([...s.ways, 'Living in water'])
+    storms = s.storms; blooms = s.blooms; pools = s.pools
+    remains = s.remains
+    if (broth !== s.broth || wet !== s.moisture || rich !== s.fertility || sea !== s.sea) {
+      const soaked = wet !== s.moisture, fed = rich !== s.fertility
+      const stirred = broth !== s.broth
+      wet = s.moisture; rich = s.fertility; broth = s.broth; sea = s.sea
+      if (blend && stirred) blend.spread([...broth].map(Number), blend.broth)
+      if (blend && soaked) blend.spread([...wet].map(Number), blend.wet)
+      if (blend && fed) blend.spread([...rich].map(Number), blend.rich)
+      paintGround()
+    }
+    if (ground?.ground !== s.epoch) loadGround()
+    daylight = s.daylight
+    el('news').textContent = `Seed ${s.seed}. ` + (s.creatures.length || s.start === 'blank' ? '' : 'Everything has died. Start a new world to try again. ')
+      + (s.light_found ? `Tick ${s.light_found.toLocaleString()}: a cell grew the first leaf.` : '')
+    el('empty').hidden = s.start !== 'blank' || s.creatures.length > 0
+    const alive = new Set(creatures.map(c => c[0]))
+    for (const id of sprites.keys()) if (!alive.has(id)) sprites.delete(id)
+    for (const id of undrawn.keys()) if (!alive.has(id)) undrawn.delete(id)
+    tick = s.tick
+    season = (s.seasons ? ` · ${['spring', 'summer', 'autumn', 'winter'][Math.floor((s.year * 4 + .5) % 4)]}` : '') + (s.origins ? '' : ' · test world')
+    heed(s.play, before)
+    el('problem').textContent = ''
+    drawCharts()
+  } catch (error) { lost(error) }
+}
+
+async function inspect(id) {
+  const fresh = picked !== id
+  if (fresh) {
+    picked = id
+    dead = false
+    el('name').textContent = ''
+    el('picked').replaceChildren()
+    el('fate').hidden = true
+    el('popup').hidden = false
+    el('counts').inert = matchMedia('(min-width:821px)').matches    // it's covered, except on a phone
+    el('follow').disabled = false
+  }
+  const c = await ask(`/world/creature?id=${id}`)
+  if (picked !== id) return
+  if (c.alive === false) {    // leave what was known about it on show
+    dead = true
+    el('fate').hidden = false
+    const landing = flight
+    follow(false)
+    flight = landing
+    el('follow').disabled = true
+    return
+  }
+  if (!fresh && el('picked').matches(':active')) return    // don't replace a link while it's being clicked
+  el('name').textContent = c.name ?? 'Creature'
+  el('another').hidden = !c.name
+  // The HTML is built by the server from numbers only.
+  const open = el('picked').querySelector('details')?.open
+  const focused = el('picked').contains(document.activeElement) ? document.activeElement.localName : null
+  el('picked').innerHTML = c.html
+  // The panel refreshes every second; don't fold the list away while it's being read.
+  const details = el('picked').querySelector('details')
+  if (details && open) details.open = true
+  if (focused) el('picked').querySelector(focused)?.focus({preventScroll: true})
+}
+
+let dead = false, opener = null    // opener: the button in a list that led to the pop-up
+function dismiss() {
+  picked = null
+  follow(false)
+  el('follow').disabled = true
+  el('popup').hidden = true
+  el('counts').inert = false
+  if (opener?.isConnected) opener.focus()
+  opener = null
+}
+el('close').onclick = dismiss
+
+el('another').onclick = () => visit(el('name').textContent)
+
+let following = false
+const clamp = (v, low, high) => Math.min(high, Math.max(low, v))
+
+function moveTo(x, y) {
+  eye.x = clamp(x, 0, WIDTH - WIDTH / eye.zoom)
+  eye.y = clamp(y, 0, HEIGHT - HEIGHT / eye.zoom)
+}
+const lookAt = (x, y) => moveTo(x - WIDTH / eye.zoom / 2, y - HEIGHT / eye.zoom / 2)
+
+// (x, y) is the place that stays put, as a fraction of the view.
+function zoomBy(times, x = .5, y = .5) {
+  flight = null
+  const wide = WIDTH / eye.zoom, high = HEIGHT / eye.zoom
+  const heldX = eye.x + x * wide, heldY = eye.y + y * high
+  eye.zoom = clamp(eye.zoom * times, 1, 12 * WIDTH / MEDIUM)
+  moveTo(heldX - x * WIDTH / eye.zoom, heldY - y * HEIGHT / eye.zoom)
+}
+
+// Glide to the creature being followed instead of jumping, so that it's clear where on the map it is.
+let flight = null
+function flyTo(zoom) {
+  const quick = matchMedia('(prefers-reduced-motion:reduce)').matches
+  flight = {to: creatures.find(c => c[0] === picked), x: eye.x, y: eye.y, wide: WIDTH / eye.zoom, zoom, start: performance.now(), time: quick ? 1 : 900}
+}
+
+function fly(found) {
+  if (found) flight.to = found      // if it dies on the way, go to where it was
+  if (!flight.to) { flight = null; return }
+  const t = clamp((performance.now() - flight.start) / flight.time, 0, 1), done = t * t * (3 - 2 * t)
+  const wide = WIDTH / flight.zoom, high = HEIGHT / flight.zoom
+  const x = clamp(flight.to[1] - wide / 2, 0, WIDTH - wide), y = clamp(flight.to[2] - high / 2, 0, HEIGHT - high)
+  eye.zoom = WIDTH / (flight.wide + (wide - flight.wide) * done)
+  moveTo(flight.x + (x - flight.x) * done, flight.y + (y - flight.y) * done)
+  if (t === 1) flight = null
+}
+
+function follow(on) {
+  if (!on) flight = null
+  following = on
+  el('follow').setAttribute('aria-pressed', on)
+  el('follow').textContent = on ? 'Following' : 'Follow'
+}
+
+const within = e => {
+  const r = canvas.getBoundingClientRect()
+  return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]
+}
+canvas.addEventListener('wheel', e => {
+  e.preventDefault()
+  zoomBy(Math.exp(-clamp(e.deltaY, -60, 60) * (e.ctrlKey ? .02 : .006)), ...within(e))
+}, {passive: false})
+
+const fingers = new Map()   // pointers that are down -> where each is, as fractions of the view
+let travelled = 0           // how far they have gone, to tell a drag from a click
+canvas.addEventListener('pointerdown', e => {
+  if (!fingers.size) travelled = 0
+  fingers.set(e.pointerId, within(e))
+  canvas.setPointerCapture(e.pointerId)
+})
+canvas.addEventListener('pointermove', e => {
+  const before = fingers.get(e.pointerId)
+  if (!before) return
+  const now = within(e), [dx, dy] = [now[0] - before[0], now[1] - before[1]]
+  travelled += Math.hypot(dx, dy)
+  if (fingers.size === 2) {
+    const other = [...fingers].find(([id]) => id !== e.pointerId)[1]
+    const gap = p => Math.max(.02, Math.hypot(p[0] - other[0], p[1] - other[1]))
+    zoomBy(gap(now) / gap(before), (now[0] + other[0]) / 2, (now[1] + other[1]) / 2)
+  } else if (travelled > .006 && eye.zoom > 1) {
+    canvas.classList.add('dragging')
+    follow(false)
+    moveTo(eye.x - dx * WIDTH / eye.zoom, eye.y - dy * HEIGHT / eye.zoom)
+  }
+  fingers.set(e.pointerId, now)
+})
+for (const end of ['pointerup', 'pointercancel']) canvas.addEventListener(end, e => {
+  fingers.delete(e.pointerId)
+  canvas.classList.remove('dragging')
+})
+canvas.addEventListener('keydown', e => {
+  const step = 80 / eye.zoom
+  const act = {'+': () => zoomBy(1.5), '=': () => zoomBy(1.5), '-': () => zoomBy(1 / 1.5), '0': () => zoomBy(0),
+    ArrowLeft: () => moveTo(eye.x - step, eye.y), ArrowRight: () => moveTo(eye.x + step, eye.y),
+    ArrowUp: () => moveTo(eye.x, eye.y - step), ArrowDown: () => moveTo(eye.x, eye.y + step)}[e.key]
+  if (!act || e.ctrlKey || e.metaKey) return
+  e.preventDefault()
+  if (e.key.startsWith('Arrow')) follow(false)
+  act()
+})
+el('closer').onclick = () => zoomBy(1.5)
+el('further').onclick = () => zoomBy(1 / 1.5)
+el('whole').onclick = () => { follow(false); zoomBy(0) }
+el('follow').onclick = () => { follow(!following); if (following) flyTo(Math.max(4 * WIDTH / MEDIUM, eye.zoom)) }
+
+canvas.addEventListener('click', e => {
+  if (travelled > .006) return    // that was a drag
+  const [u, v] = within(e), x = eye.x + u * WIDTH / eye.zoom, y = eye.y + v * HEIGHT / eye.zoom
+  let best = null, gap = Math.max(10, 25 / nearness())
+  for (const [id, cx, cy] of creatures) {
+    const d = Math.hypot(cx - x, cy - y)
+    if (d < gap) { gap = d; best = id }
+  }
+  if (best && best !== picked) { opener = null; inspect(best).catch(() => {}) }
+})
+const steer = path => control(path).catch(troubled)
+el('pause').onclick = () => steer(play.skip ? '/world/stop' : `/world/play?paused=${!paused}`)
+el('stop').onclick = () => steer('/world/stop')
+el('speed').onchange = () => { steer(`/world/play?speed=${el('speed').value}`); el('speed').blur() }
+el('span').onchange = () => { try { localStorage.setItem('span', el('span').value) } catch {} lastAsk = lastLook = -Infinity; if (paused) look() }
+try { el('span').value = localStorage.getItem('span') === 'whole' ? 'whole' : 'recent' } catch {}
+
+async function skip(how) {
+  try { await control(`/world/skip${how}`); el('skip').close() } catch (error) { el('unskipped').textContent = `That didn’t work: ${error.message}.` }
+}
+for (const ticks of [1000, 10000, 50000, 100000, 300000]) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.textContent = `${ticks.toLocaleString()} ticks`
+  button.onclick = () => skip(`?ticks=${ticks}`)
+  el('jumps').append(button)
+}
+el('ahead').onclick = () => {
+  el('unskipped').textContent = ''
+  el('target').min = play.tick + 1
+  el('target').value = (Math.floor(play.tick / 10000) + 1) * 10000
+  el('skip').showModal()
+}
+el('skipping').onsubmit = e => { e.preventDefault(); skip(`?to=${el('target').value}`) }
+el('endless').onclick = () => skip('')
+// A hidden page draws nothing, but this tells the world that it is still there.
+setInterval(() => { if (document.hidden && play.skip) ask('/world/playing').catch(() => {}) }, 30000)
+
+// Setting up a new world, and going back to a saved one.
+let options = null
+const describe = (name, value) => el(`set-${name}`).nextElementSibling.textContent = +value
+function fillIn(values) {
+  for (const {name, usual} of options.form) { el(`set-${name}`).value = values[name] ?? usual; describe(name, el(`set-${name}`).value) }
+  el('seed').value = values.seed ?? ''
+  el('start').value = values.start ?? 'origins'
+  const [width, height] = [values.width ?? options.sizes.medium[0], values.height ?? options.sizes.medium[1]]
+  el('size').value = Object.keys(options.sizes).find(size => options.sizes[size][0] === width && options.sizes[size][1] === height) ?? 'custom'
+  el('width').value = width; el('height').value = height
+  el('wrap').checked = values.wrap ?? true
+  forSize()
+  forStart()
+}
+function forSize() {
+  const custom = el('size').value === 'custom', [least, most, step] = options.lengths
+  if (!custom) [el('width').value, el('height').value] = options.sizes[el('size').value]
+  el('sides').hidden = !custom
+  el('width').disabled = el('height').disabled = !custom
+  el('about-size').textContent = custom ? `Each side from ${least} to ${most.toLocaleString()}, in steps of ${step}. ` : ''
+  el('about-size').textContent += 'Bigger worlds hold more life and run slower. In small ones, life now and then dies out.'
+}
+function forStart() {   // ready-made worlds have their own land and no seasons
+  const classic = el('start').value === 'classic'
+  for (const {name} of options.form) el(`set-${name}`).disabled = classic && !['light', 'mutation'].includes(name)
+}
+function makeSliders() {
+  if (el('sliders').childElementCount) return
+  const title = size => size[0].toUpperCase() + size.slice(1)
+  for (const [size, [width, height]] of Object.entries(options.sizes)) el('size').add(new Option(`${title(size)} (${width.toLocaleString()} × ${height.toLocaleString()})`, size))
+  el('size').add(new Option('Custom', 'custom'))
+  for (const side of ['width', 'height']) [el(side).min, el(side).max, el(side).step] = options.lengths
+  for (const {name, least, most, step, label, about} of options.form) {
+    const row = document.createElement('div')
+    row.className = 'setting'
+    row.innerHTML = '<label></label><input type="range"><output></output><span class="dim"></span>'
+    const [title, slider, , note] = row.children
+    title.textContent = label; title.htmlFor = slider.id = `set-${name}`; note.id = `about-${name}`; note.textContent = about
+    slider.setAttribute('aria-describedby', note.id)
+    slider.min = least; slider.max = most; slider.step = step
+    slider.oninput = () => describe(name, slider.value)
+    el('sliders').append(row)
+  }
+  fillIn({})
+}
+const troubled = error => { el('problem').textContent = `That didn’t work: ${error.message}.` }
+
+el('new').onclick = async () => {
+  try { options = await ask('/world/options') } catch (error) { return troubled(error) }
+  makeSliders()
+  el('refused').textContent = ''
+  el('setup').showModal()
+}
+el('same').onclick = () => fillIn(options.now)
+el('usual').onclick = () => fillIn({seed: el('seed').value, start: el('start').value})
+el('start').onchange = forStart
+el('size').onchange = () => {
+  if (el('size').value === 'custom') [el('width').value, el('height').value] = options.sizes.medium
+  forSize()
+}
+el('settings').onsubmit = async e => {
+  e.preventDefault()
+  const chosen = new URLSearchParams({seed: el('seed').value.trim(), start: el('start').value,
+    width: el('width').value, height: el('height').value, wrap: el('wrap').checked})
+  for (const {name} of options.form) if (!el(`set-${name}`).disabled) chosen.set(name, el(`set-${name}`).value)
+  try { await ask(`/world/reset?${chosen}`, 'POST') } catch (error) { el('refused').textContent = `That didn’t work: ${error.message}.`; return }
+  el('setup').close()
+  lastAsk = lastLook = -Infinity
+}
+
+for (const button of document.querySelectorAll('dialog .cancel')) button.onclick = () => button.closest('dialog').close()
+
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Escape' && picked) dismiss()
+  else if (e.target.closest('button, select, a, summary, input, dialog')) return    // these have their own use for keys
+  else if (e.key === ' ') { e.preventDefault(); el('pause').click() }
+  else if (e.key === 'f') el('follow').click()
+  else if (e.key === 's' && !play.skip) { e.preventDefault(); el('ahead').click() }
+  else if (e.key === 'h') showPanel({counts: 'none', none: 'counts'}[el('panel').value])
+})
+new ResizeObserver(() => document.documentElement.style.setProperty('--top', `${document.querySelector('main').offsetTop}px`))
+  .observe(document.querySelector('header'))
+
+let lastAsk = -Infinity, lastLook = -Infinity, lastInspect = 0, lastList = 0
+function frame(now) {
+  goOn()
+  drawSome()
+  if (picked && !dead && !paused && now - lastInspect > 1000) { lastInspect = now; inspect(picked).catch(() => {}) }
+  const tick = history.length && el('clock').textContent
+  if (tick && tick !== speciesTick && now - lastList > 1500) { lastList = now; speciesTick = tick; loadSpecies().catch(() => {}) }
+  if (changed()) draw()
+  requestAnimationFrame(frame)
+}
+let kept = 'counts'
+try { kept = localStorage.getItem('panel') ?? kept } catch {}
+showPanel(kept)
+requestAnimationFrame(frame)
+</script>
+</html>

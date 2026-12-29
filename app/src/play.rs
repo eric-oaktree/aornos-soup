@@ -1,0 +1,348 @@
+//! The world runs on a thread of its own, in one of two ways: at a steady pace to watch, or fast-forward, as fast as it can.
+//!
+//! Pages ask for its state whenever they are ready for it, so a slow page never holds the world back.
+use crate::drawing::grazed;
+use crate::panel::WAYS;
+use engine::rules::Rules;
+use engine::settings::{Settings, Start};
+use engine::world::World;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// Ticks per second at 1×.
+pub const USUAL_PACE: f64 = 30.0;
+pub const SPEEDS: [f64; 4] = [1.0, 2.0, 10.0, 30.0];
+/// The farthest that one fast-forward can go, unless it goes on until it is stopped.
+pub const FARTHEST: i64 = 100_000_000;
+/// How long the world waits for a page before it stops. A fast-forward without an end waits longer, as browsers let hidden pages do little.
+const PATIENCE: Duration = Duration::from_secs(2);
+const LONG_PATIENCE: Duration = Duration::from_secs(300);
+/// How far a watched world may fall behind before it stops trying to catch up.
+const SLACK: Duration = Duration::from_millis(100);
+/// Samples kept of the whole run. When there are more, every other one is dropped.
+const MOST_SAMPLES: usize = 400;
+
+/// The tick, how many live in each of `WAYS`, and how many are in water.
+pub type Sample = [i64; WAYS.len() + 2];
+
+#[derive(Clone, Copy, Debug)]
+pub struct Skip {
+    pub from: i64,
+    /// Where it ends, unless it goes on until it is stopped.
+    pub to: Option<i64>,
+    pub began: Instant,
+}
+
+/// What came of the last fast-forward.
+#[derive(Clone, Copy, Debug)]
+pub struct Skipped {
+    /// Which one it was, so that a page tells of each only once.
+    pub number: u64,
+    pub from: i64,
+    pub to: i64,
+    pub seconds: f64,
+    pub why: &'static str,
+}
+
+pub struct Play {
+    pub world: World,
+    /// Tells pages that this is another world, where ids start afresh.
+    pub epoch: String,
+    pub speed: f64,
+    pub paused: bool,
+    pub skip: Option<Skip>,
+    pub skipped: Option<Skipped>,
+    /// Lately, and over the whole run.
+    pub recent: Vec<Sample>,
+    pub whole: Vec<Sample>,
+    /// Ticks between samples in `whole`.
+    every: i64,
+    /// Creature id -> how far it is grazed, and the tick when that was first noticed.
+    pub shown: HashMap<u64, (u32, i64)>,
+    /// Ticks per second, over about the last second.
+    pub pace: f64,
+    lap: (Instant, i64),
+    /// When a page last asked for anything.
+    seen: Instant,
+    /// When the next tick is due.
+    due: Instant,
+}
+
+impl Play {
+    pub fn new(settings: Settings) -> Self {
+        let mut world = World::new(settings, false, Rules::usual());
+        world.use_threads(std::thread::available_parallelism().map_or(1, |n| n.get()));
+        let now = Instant::now();
+        let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
+        let mut play = Play {
+            epoch: format!("{epoch:x}"),
+            speed: 1.0,
+            paused: false,
+            skip: None,
+            skipped: None,
+            recent: vec![],
+            whole: vec![],
+            every: world.rules.world.sample_every as i64,
+            shown: HashMap::new(),
+            pace: 0.0,
+            lap: (now, world.tick),
+            seen: now,
+            due: now,
+            world,
+        };
+        play.sample();
+        play
+    }
+
+    pub fn origins(&self) -> bool {
+        self.world.settings.start != Start::Classic
+    }
+
+    fn sample(&mut self) {
+        let (w, rules) = (&self.world, &self.world.rules);
+        let mut sample = [0; WAYS.len() + 2];
+        sample[0] = w.tick;
+        for c in w.living.iter().map(|i| &w.bodies[*i]) {
+            let role = c.role(rules);
+            sample[1 + WAYS.iter().position(|(way, _)| *way == role).expect("every role is a way of life")] += 1;
+            if w.terrain.depth[w.terrain.tile(c.x, c.y, rules)] > 0.3 {
+                sample[WAYS.len() + 1] += 1;
+            }
+        }
+        if self.recent.len() >= rules.world.max_samples as usize {
+            self.recent.remove(0);
+        }
+        self.recent.push(sample);
+        if w.tick % self.every == 0 {
+            self.whole.push(sample);
+            if self.whole.len() > MOST_SAMPLES {
+                self.every *= 2;
+                self.whole.retain(|s| s[0] % self.every == 0);
+            }
+        }
+    }
+
+    fn step(&mut self) {
+        self.world.step_together();
+        if self.world.tick % self.world.rules.world.sample_every as i64 == 0 {
+            self.sample();
+        }
+        let spent = self.lap.0.elapsed().as_secs_f64();
+        if spent >= 1.0 {
+            self.pace = (self.world.tick - self.lap.1) as f64 / spent;
+            self.lap = (Instant::now(), self.world.tick);
+        }
+    }
+
+    /// Bring `shown` up to date with who is alive and how far they are grazed.
+    pub fn notice(&mut self) {
+        let before = std::mem::take(&mut self.shown);
+        for c in self.world.living.iter().map(|i| &self.world.bodies[*i]) {
+            let (known, now) = (before.get(&c.id).copied().unwrap_or((0, 0)), grazed(c));
+            self.shown.insert(c.id, if known.0 == now { known } else { (now, self.world.tick) });
+        }
+    }
+
+    /// Go on from this moment, without making up for lost time.
+    fn afresh(&mut self) {
+        let now = Instant::now();
+        (self.due, self.lap, self.pace) = (now, (now, self.world.tick), 0.0);
+    }
+
+    pub fn watch(&mut self, speed: Option<f64>, paused: Option<bool>) -> Result<(), String> {
+        if let Some(speed) = speed {
+            if !SPEEDS.contains(&speed) {
+                return Err("the speed has to be 1, 2, 10 or 30".into());
+            }
+            self.speed = speed;
+        }
+        self.paused = paused.unwrap_or(self.paused);
+        self.afresh();
+        Ok(())
+    }
+
+    /// Fast-forward to a tick, or until stopped. After that it goes on at the speed that was chosen for watching.
+    pub fn skip(&mut self, to: Option<i64>) -> Result<(), String> {
+        let from = self.world.tick;
+        if to.is_some_and(|to| to <= from) {
+            return Err(format!("the world is already at tick {from}"));
+        }
+        if to.is_some_and(|to| to - from > FARTHEST) {
+            return Err(format!("that is more than {FARTHEST} ticks away"));
+        }
+        if self.world.living.is_empty() {
+            return Err("nothing lives here".into());
+        }
+        self.paused = false;
+        self.afresh();
+        self.skip = Some(Skip { from, to, began: Instant::now() });
+        Ok(())
+    }
+
+    pub fn stop(&mut self, why: &'static str) {
+        if let Some(skip) = self.skip.take() {
+            let number = self.skipped.map_or(0, |s| s.number) + 1;
+            self.skipped = Some(Skipped { number, from: skip.from, to: self.world.tick, seconds: skip.began.elapsed().as_secs_f64(), why });
+            self.afresh();
+        }
+    }
+
+    /// Run a tick if it is time for one. Otherwise tells how long to wait.
+    fn go_on(&mut self) -> Option<Duration> {
+        let idle = Duration::from_millis(20);
+        let alone = self.seen.elapsed();
+        if let Some(skip) = self.skip {
+            self.step();
+            if skip.to.is_some_and(|to| self.world.tick >= to) {
+                self.stop("there");
+            } else if self.world.living.is_empty() {
+                self.stop("died out");
+            } else if skip.to.is_none() && alone > LONG_PATIENCE {
+                self.stop("left alone");
+            }
+            return None;
+        }
+        if self.paused || alone > PATIENCE {
+            self.afresh();
+            return Some(idle);
+        }
+        let now = Instant::now();
+        if now < self.due {
+            return Some((self.due - now).min(idle));
+        }
+        self.step();
+        self.due += Duration::from_secs_f64(1.0 / (USUAL_PACE * self.speed));
+        if self.due + SLACK < Instant::now() {
+            self.due = Instant::now();
+        }
+        None
+    }
+}
+
+/// The one running world, shared by every open page.
+pub struct Stage {
+    play: Mutex<Play>,
+    news: Condvar,
+    /// How many are waiting to look at the world or change it. The world lets them go first.
+    waiting: AtomicUsize,
+}
+
+impl Stage {
+    /// Start a world, and the thread that runs it.
+    pub fn open(settings: Settings) -> Arc<Self> {
+        let stage = Arc::new(Stage { play: Mutex::new(Play::new(settings)), news: Condvar::new(), waiting: AtomicUsize::new(0) });
+        let own = stage.clone();
+        std::thread::spawn(move || own.run());
+        stage
+    }
+
+    fn run(&self) {
+        let mut play = self.play.lock().expect("no tick failed");
+        loop {
+            if let Some(wait) = play.go_on() {
+                play = self.news.wait_timeout(play, wait).expect("no tick failed").0;
+            } else if self.waiting.load(Ordering::Acquire) > 0 {
+                drop(play);
+                while self.waiting.load(Ordering::Acquire) > 0 {
+                    std::thread::sleep(Duration::from_micros(20));
+                }
+                play = self.play.lock().expect("no tick failed");
+            }
+        }
+    }
+
+    /// Look at the world between two ticks, or change something about it.
+    pub fn enter(&self) -> Result<MutexGuard<'_, Play>, String> {
+        self.waiting.fetch_add(1, Ordering::AcqRel);
+        let play = self.play.lock();
+        self.waiting.fetch_sub(1, Ordering::AcqRel);
+        let mut play = play.map_err(|_| "a tick went wrong, so this world can’t go on".to_string())?;
+        play.seen = Instant::now();
+        self.news.notify_all();
+        Ok(play)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> Settings {
+        Settings { seed: 1, ..Rules::usual().usual }
+    }
+
+    fn until(stage: &Stage, what: &str, done: impl Fn(&Play) -> bool) {
+        let from = Instant::now();
+        while !done(&stage.enter().unwrap()) {
+            assert!(from.elapsed() < Duration::from_secs(60), "it never {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_skip_ends_where_it_should_and_changes_nothing() {
+        let stage = Stage::open(world());
+        stage.enter().unwrap().watch(Some(30.0), Some(true)).unwrap();
+        let start = stage.enter().unwrap().world.tick;
+        stage.enter().unwrap().skip(Some(start + 700)).unwrap();
+        until(&stage, "got there", |p| {
+            // Stop it from playing on, to look at it where it landed.
+            p.skip.is_none()
+        });
+        let mut play = stage.enter().unwrap();
+        let done = play.skipped.unwrap();
+        assert_eq!((done.from, done.to, done.why), (start, start + 700, "there"));
+        assert!(!play.paused && play.speed == 30.0, "it goes on at the speed that was chosen");
+        play.paused = true;
+        let mut plain = World::new(world(), false, Rules::usual());
+        while plain.tick < play.world.tick {
+            plain.step_together();
+        }
+        assert_eq!(engine::look::look(&plain), engine::look::look(&play.world));
+    }
+
+    #[test]
+    fn watching_keeps_a_steady_pace_and_waits_for_a_page() {
+        let stage = Stage::open(world());
+        stage.enter().unwrap().watch(Some(10.0), Some(false)).unwrap();
+        let (from, start) = (Instant::now(), stage.enter().unwrap().world.tick);
+        while from.elapsed() < Duration::from_millis(1500) {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(stage.enter());
+        }
+        let pace = (stage.enter().unwrap().world.tick - start) as f64 / from.elapsed().as_secs_f64();
+        assert!(pace < 315.0, "{pace} ticks/s is faster than 10×");
+        assert!(pace > 100.0, "{pace} ticks/s is far slower than 10×");
+        std::thread::sleep(PATIENCE + Duration::from_millis(200));
+        let left = stage.play.lock().unwrap().world.tick;
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(left, stage.play.lock().unwrap().world.tick, "nobody is watching");
+    }
+
+    #[test]
+    fn a_skip_can_be_stopped_and_has_to_go_forward() {
+        let stage = Stage::open(world());
+        stage.enter().unwrap().skip(None).unwrap();
+        until(&stage, "started", |p| p.world.tick > 50);
+        let mut play = stage.enter().unwrap();
+        assert!(play.skip(Some(3)).is_err());
+        play.stop("stopped");
+        assert!(play.skip.is_none());
+        assert_eq!(play.skipped.unwrap().why, "stopped");
+    }
+
+    #[test]
+    fn samples_of_the_whole_run_reach_back_to_its_start() {
+        let mut play = Play::new(world());
+        for tick in (20..=60_000).step_by(20) {
+            play.world.tick = tick;
+            play.sample();
+        }
+        assert_eq!(play.whole[0][0], 0);
+        assert!(play.whole.len() <= MOST_SAMPLES && play.whole.len() >= MOST_SAMPLES / 2);
+        assert!(play.whole.windows(2).all(|w| w[1][0] - w[0][0] == play.every), "they are evenly spaced");
+        assert_eq!(play.recent.len(), 300);
+    }
+}
