@@ -4,6 +4,7 @@ pub mod body;
 pub mod chance;
 pub mod creature;
 pub mod genome;
+pub mod keep;
 pub mod living;
 pub mod look;
 pub mod maths;

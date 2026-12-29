@@ -26,7 +26,7 @@ pub fn playing(p: &Play) -> Value {
     let skip = p.skip.map(|s| json!({"from": s.from, "to": s.to, "seconds": round(s.began.elapsed().as_secs_f64(), 1)}));
     let skipped = p.skipped.map(|s| json!({"number": s.number, "from": s.from, "to": s.to, "seconds": round(s.seconds, 1), "why": s.why}));
     json!({"epoch": p.epoch, "tick": p.world.tick, "alive": p.world.living.len(), "speed": p.speed, "paused": p.paused, "pace": p.pace.round(),
-        "skip": skip, "skipped": skipped})
+        "skip": skip, "skipped": skipped, "run": p.run, "trouble": p.trouble()})
 }
 
 fn samples(p: &Play, whole: bool) -> Vec<Sample> {
@@ -133,11 +133,13 @@ pub fn creature(p: &Play, id: u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::saves::{tests::Folder, Keeper};
     use engine::rules::Rules;
 
     #[test]
     fn bodies_are_sent_once_and_never_during_a_skip() {
-        let mut p = Play::new(engine::settings::Settings { seed: 1, ..Rules::usual().usual });
+        let folder = Folder::new("bodies");
+        let mut p = Play::new(engine::settings::Settings { seed: 1, ..Rules::usual().usual }, Keeper::new(folder.0.clone()));
         let count = |v: &Value| v["bodies"].as_array().unwrap().len();
         let (everyone, epoch) = (p.world.living.len(), p.epoch.clone());
         let plain = state(&mut p, 0, 0, &epoch, false, true);
@@ -157,7 +159,8 @@ mod tests {
 
     #[test]
     fn everyone_can_be_told_about() {
-        let mut p = Play::new(engine::settings::Settings { seed: 1, ..Rules::usual().usual });
+        let folder = Folder::new("told");
+        let mut p = Play::new(engine::settings::Settings { seed: 1, ..Rules::usual().usual }, Keeper::new(folder.0.clone()));
         for _ in 0..2500 {
             p.world.step_together();
         }

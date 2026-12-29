@@ -73,6 +73,9 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
 #progress progress { display:block; width:100%; height:8px; margin:8px 0 6px; accent-color:var(--go) } #rate { font-variant-numeric:tabular-nums }
 #saying { position:absolute; left:50%; top:12px; transform:translateX(-50%); padding:8px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px #0004 } #saying:empty { display:none }
 .span { display:block; margin-bottom:8px }
+#runs { list-style:none; margin:0; padding:0 } #runs li { padding:10px 0; border-top:1px solid var(--line) } #runs .head { align-items:flex-start; gap:8px } #runs .head > div:first-child { flex:1 }
+#runs details { margin-top:6px } #runs .choices { margin-top:8px; gap:6px } #runs h3 { margin:0 }
+#unread { color:var(--danger); margin:10px 0 0 } #unread:empty { display:none }
 #unskipped { color:var(--danger); margin:10px 0 0 } #unskipped:empty { display:none }
 #refused { color:var(--danger); margin:10px 0 0 } #refused:empty { display:none }
 </style>
@@ -84,6 +87,8 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <label>Map <select id="view"><option value="land">Landscape</option><option value="moisture">Soil moisture</option><option value="fertility">Fertility</option><option value="currents">Currents</option><option value="broth">Broth (dissolved food)</option><option value="rainfall">Rainfall</option></select></label>
   <label title="H shows or hides it">Panel <select id="panel"><option value="counts">Counts</option><option value="none">Hidden, map only</option></select></label>
   <button id="new">New world…</button>
+  <button id="save" title="Keep the world as it is now, to come back to">Save</button>
+  <button id="open" title="Go on with another world, or back to an earlier point of this one">Load…</button>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
@@ -116,7 +121,7 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
 <dialog id="setup" aria-labelledby="setup-title">
   <form method="dialog" id="settings">
     <h2 id="setup-title">New world</h2>
-    <p class="dim">This ends the world you are in. The same seed and settings always give the same world, so you can start it again.</p>
+    <p class="dim">The world you are in is kept, and you can load it again. The same seed and settings always give the same world.</p>
     <div class="setting"><label for="seed">Seed</label><div class="wide"><input type="text" id="seed" inputmode="numeric" pattern="[0-9]*" maxlength="16" placeholder="Random"><button type="button" id="same" title="Fill in the seed and settings of the world you are in">Use this world’s</button></div></div>
     <div class="setting"><label for="start">Starts from</label><div class="wide"><select id="start"><option value="origins">The first cells</option><option value="blank">Nothing: you add the life</option><option value="classic">Ready-made plants and animals (for testing)</option></select></div></div>
     <div class="setting"><label for="size">Map size</label><div class="wide"><select id="size"></select></div>
@@ -127,6 +132,13 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
     <p id="refused" role="alert"></p>
     <div class="choices"><button class="main" value="begin">Start this world</button><button type="button" id="usual">Usual settings</button><button type="button" class="cancel">Cancel</button></div>
   </form>
+</dialog>
+<dialog id="saves" aria-labelledby="saves-title">
+  <h2 id="saves-title">Load a world</h2>
+  <p class="dim">The world you are in is kept, and you can load it again. Every world is saved once a minute, and has a checkpoint every 25,000 ticks to go back to.</p>
+  <ul id="runs"></ul>
+  <p id="unread" role="alert"></p>
+  <div class="choices"><button type="button" class="cancel">Cancel</button></div>
 </dialog>
 <dialog id="skip" aria-labelledby="skip-title">
   <form method="dialog" id="skipping">
@@ -603,7 +615,7 @@ const lost = error => { el('problem').textContent = `Lost contact with the simul
 async function glance() {
   busy = true
   const before = controls
-  try { heed(await ask('/world/playing'), before); el('problem').textContent = '' } catch (error) { lost(error) } finally { busy = false }
+  try { heed(await ask('/world/playing'), before); el('problem').textContent = play.trouble ?? '' } catch (error) { lost(error) } finally { busy = false }
 }
 
 // Change how the world is played. Answers to what was asked before that are out of date.
@@ -631,6 +643,7 @@ function heed(now, asked) {
     const left = to && seconds > 1 && rate ? ` · ${duration((to - play.tick) / (play.pace || rate))} left` : ''
     el('rate').textContent = `Tick ${play.tick.toLocaleString()}` + (seconds > 1 ? ` · ${Math.round(play.pace || rate).toLocaleString()} ticks/s` : '') + left
   } else if (was.skip) lastLook = lastAsk = 0
+  if (play.trouble) el('problem').textContent = play.trouble
   // Tell of each fast-forward once, but not of one from before this page was opened.
   const done = play.skipped
   if (done && known !== null && done.number > known) {
@@ -694,7 +707,7 @@ async function look() {
     tick = s.tick
     season = (s.seasons ? ` · ${['spring', 'summer', 'autumn', 'winter'][Math.floor((s.year * 4 + .5) % 4)]}` : '') + (s.origins ? '' : ' · test world')
     heed(s.play, before)
-    el('problem').textContent = ''
+    el('problem').textContent = play.trouble ?? ''
     drawCharts()
   } catch (error) { lost(error) }
 }
@@ -951,6 +964,53 @@ el('settings').onsubmit = async e => {
   lastAsk = lastLook = -Infinity
 }
 
+const nameOf = file => file.startsWith('saved') ? ', saved by hand' : file === 'latest' ? ', the latest' : ''
+async function listRuns() {
+  const {runs, folder, trouble} = await ask('/world/saves')
+  el('unread').textContent = trouble ?? (runs.length ? '' : 'No worlds have been saved yet.')
+  el('runs').title = folder
+  el('runs').replaceChildren(...runs.map(({run, tick, alive, saved, settings, saves}) => {
+    const here = run === play.run, item = document.createElement('li')
+    const make = (tag, text, parent, kind = '') => { const made = document.createElement(tag); made.textContent = text; made.className = kind; parent.append(made); return made }
+    const load = async file => {
+      try { await control(`/world/load?run=${run}&file=${file}`) } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.`; return }
+      el('saves').close()
+      lastAsk = lastLook = -Infinity
+    }
+    const head = make('div', '', item, 'head'), about = make('div', '', head)
+    make('h3', `Tick ${tick.toLocaleString()}, ${alive.toLocaleString()} alive${here ? ' (this world)' : ''}`, about)
+    const usual = settings.width === 1400 && settings.height === 1000
+    make('div', `Seed ${settings.seed}${usual ? '' : `, ${settings.width} × ${settings.height}`}, last saved ${new Date(saved * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}`, about, 'dim')
+    const best = saves.at(-1)
+    if (!here) {
+      const go = make('button', 'Load', head), away = make('button', 'Delete', head)
+      go.disabled = !best.fits
+      if (!best.fits) go.title = `It is from version ${best.version}, which had other rules`
+      go.onclick = () => load(best.file)
+      away.onclick = async () => {
+        if (!confirm(`Delete this world at tick ${tick.toLocaleString()}, with all its checkpoints? This can’t be undone.`)) return
+        try { await ask(`/world/forget?run=${run}`, 'POST'); await listRuns() } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.` }
+      }
+    }
+    const back = saves.filter(s => s.fits && (here || s !== best))
+    if (back.length) {
+      const more = make('details', '', item)
+      more.open = here
+      make('summary', 'Go back to', more)
+      const points = make('div', '', more, 'choices')
+      for (const s of back) make('button', `Tick ${s.tick.toLocaleString()}${nameOf(s.file)}`, points).onclick = () => load(s.file)
+    }
+    return item
+  }))
+}
+el('open').onclick = async () => {
+  try { await listRuns() } catch (error) { return troubled(error) }
+  el('saves').showModal()
+}
+el('save').onclick = async () => {
+  el('save').disabled = true
+  try { say(`Saved at tick ${(await ask('/world/save', 'POST')).tick.toLocaleString()}.`) } catch (error) { troubled(error) } finally { el('save').disabled = false }
+}
 for (const button of document.querySelectorAll('dialog .cancel')) button.onclick = () => button.closest('dialog').close()
 
 document.addEventListener('keydown', e => {

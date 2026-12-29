@@ -3,6 +3,7 @@
 //! Pages ask for its state whenever they are ready for it, so a slow page never holds the world back.
 use crate::drawing::grazed;
 use crate::panel::WAYS;
+use crate::saves::{new_run, Keeper, Saved, Why, CHECKPOINT_EVERY};
 use engine::rules::Rules;
 use engine::settings::{Settings, Start};
 use engine::world::World;
@@ -23,6 +24,10 @@ const LONG_PATIENCE: Duration = Duration::from_secs(300);
 const SLACK: Duration = Duration::from_millis(100);
 /// Samples kept of the whole run. When there are more, every other one is dropped.
 const MOST_SAMPLES: usize = 400;
+/// How often the latest state of a world that is running is saved.
+const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// Ticks that a world has to have run to be kept.
+const WORTH_KEEPING: i64 = 200;
 
 /// The tick, how many live in each of `WAYS`, and how many are in water.
 pub type Sample = [i64; WAYS.len() + 2];
@@ -48,6 +53,11 @@ pub struct Skipped {
 
 pub struct Play {
     pub world: World,
+    /// The name of the folder that its saves go in.
+    pub run: String,
+    keeper: Keeper,
+    /// When it was last saved by itself, and at which tick.
+    kept: (Instant, i64),
     /// Tells pages that this is another world, where ids start afresh.
     pub epoch: String,
     pub speed: f64,
@@ -71,29 +81,57 @@ pub struct Play {
 }
 
 impl Play {
-    pub fn new(settings: Settings) -> Self {
-        let mut world = World::new(settings, false, Rules::usual());
+    pub fn new(settings: Settings, keeper: Keeper) -> Self {
+        let world = World::new(settings, false, Rules::usual());
+        let every = world.rules.world.sample_every as i64;
+        let mut play = Play::go_on_with(Saved { run: new_run(&world.settings), world, recent: vec![], whole: vec![], every }, keeper);
+        play.sample();
+        play
+    }
+
+    /// Go on with a saved world.
+    pub fn go_on_with(saved: Saved, keeper: Keeper) -> Self {
+        let Saved { run, mut world, recent, whole, every } = saved;
         world.use_threads(std::thread::available_parallelism().map_or(1, |n| n.get()));
         let now = Instant::now();
         let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
-        let mut play = Play {
+        Play {
+            run,
+            keeper,
+            kept: (now, world.tick),
             epoch: format!("{epoch:x}"),
             speed: 1.0,
             paused: false,
             skip: None,
             skipped: None,
-            recent: vec![],
-            whole: vec![],
-            every: world.rules.world.sample_every as i64,
+            recent,
+            whole,
+            every,
             shown: HashMap::new(),
             pace: 0.0,
             lap: (now, world.tick),
             seen: now,
             due: now,
             world,
-        };
-        play.sample();
-        play
+        }
+    }
+
+    /// Save it as it is now. It is written in the background.
+    pub fn save(&self, why: Why) {
+        let (run, world) = (self.run.clone(), self.world.clone());
+        self.keeper.save(Saved { run, world, recent: self.recent.clone(), whole: self.whole.clone(), every: self.every }, why);
+    }
+
+    /// Save the latest state, if anything has happened since that was last done.
+    pub fn keep(&mut self) {
+        if self.world.tick >= WORTH_KEEPING && self.world.tick != self.kept.1 {
+            self.save(Why::Latest);
+        }
+        self.kept = (Instant::now(), self.world.tick);
+    }
+
+    pub fn trouble(&self) -> Option<String> {
+        self.keeper.trouble()
     }
 
     pub fn origins(&self) -> bool {
@@ -129,6 +167,12 @@ impl Play {
         if self.world.tick % self.world.rules.world.sample_every as i64 == 0 {
             self.sample();
         }
+        if self.world.tick % CHECKPOINT_EVERY == 0 {
+            self.save(Why::Checkpoint);
+        }
+        if self.kept.0.elapsed() >= SAVE_EVERY {
+            self.keep();
+        }
         let spent = self.lap.0.elapsed().as_secs_f64();
         if spent >= 1.0 {
             self.pace = (self.world.tick - self.lap.1) as f64 / spent;
@@ -146,7 +190,7 @@ impl Play {
     }
 
     /// Go on from this moment, without making up for lost time.
-    fn afresh(&mut self) {
+    pub fn afresh(&mut self) {
         let now = Instant::now();
         (self.due, self.lap, self.pace) = (now, (now, self.world.tick), 0.0);
     }
@@ -227,12 +271,13 @@ pub struct Stage {
     news: Condvar,
     /// How many are waiting to look at the world or change it. The world lets them go first.
     waiting: AtomicUsize,
+    pub keeper: Keeper,
 }
 
 impl Stage {
-    /// Start a world, and the thread that runs it.
-    pub fn open(settings: Settings) -> Arc<Self> {
-        let stage = Arc::new(Stage { play: Mutex::new(Play::new(settings)), news: Condvar::new(), waiting: AtomicUsize::new(0) });
+    /// Start the thread that runs a world.
+    pub fn open(play: Play, keeper: Keeper) -> Arc<Self> {
+        let stage = Arc::new(Stage { play: Mutex::new(play), news: Condvar::new(), waiting: AtomicUsize::new(0), keeper });
         let own = stage.clone();
         std::thread::spawn(move || own.run());
         stage
@@ -253,6 +298,16 @@ impl Stage {
         }
     }
 
+    /// Leave this world, which is kept, for another. It is played at the same speed.
+    pub fn replace(&self, mut new: Play) -> Result<MutexGuard<'_, Play>, String> {
+        let mut play = self.enter()?;
+        play.keep();
+        new.speed = play.speed;
+        new.afresh();
+        *play = new;
+        Ok(play)
+    }
+
     /// Look at the world between two ticks, or change something about it.
     pub fn enter(&self) -> Result<MutexGuard<'_, Play>, String> {
         self.waiting.fetch_add(1, Ordering::AcqRel);
@@ -268,6 +323,13 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::saves::{list, read, tests::Folder};
+
+    fn open(name: &str) -> (Folder, Arc<Stage>) {
+        let folder = Folder::new(name);
+        let keeper = Keeper::new(folder.0.clone());
+        (folder, Stage::open(Play::new(world(), keeper.clone()), keeper))
+    }
 
     fn world() -> Settings {
         Settings { seed: 1, ..Rules::usual().usual }
@@ -283,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_skip_ends_where_it_should_and_changes_nothing() {
-        let stage = Stage::open(world());
+        let (_folder, stage) = open("skip");
         stage.enter().unwrap().watch(Some(30.0), Some(true)).unwrap();
         let start = stage.enter().unwrap().world.tick;
         stage.enter().unwrap().skip(Some(start + 700)).unwrap();
@@ -305,7 +367,7 @@ mod tests {
 
     #[test]
     fn watching_keeps_a_steady_pace_and_waits_for_a_page() {
-        let stage = Stage::open(world());
+        let (_folder, stage) = open("watch");
         stage.enter().unwrap().watch(Some(10.0), Some(false)).unwrap();
         let (from, start) = (Instant::now(), stage.enter().unwrap().world.tick);
         while from.elapsed() < Duration::from_millis(1500) {
@@ -323,7 +385,7 @@ mod tests {
 
     #[test]
     fn a_skip_can_be_stopped_and_has_to_go_forward() {
-        let stage = Stage::open(world());
+        let (_folder, stage) = open("stop");
         stage.enter().unwrap().skip(None).unwrap();
         until(&stage, "started", |p| p.world.tick > 50);
         let mut play = stage.enter().unwrap();
@@ -334,8 +396,37 @@ mod tests {
     }
 
     #[test]
+    fn a_world_is_kept_and_can_go_back_to_a_checkpoint() {
+        let (folder, stage) = open("kept");
+        stage.enter().unwrap().watch(None, Some(true)).unwrap();
+        // Close to a checkpoint, as if it had run for long.
+        stage.enter().unwrap().world.tick = CHECKPOINT_EVERY - 300;
+        let run = stage.enter().unwrap().run.clone();
+        stage.enter().unwrap().skip(Some(CHECKPOINT_EVERY + 200)).unwrap();
+        until(&stage, "got there", |p| p.skip.is_none());
+        let end = {
+            let mut play = stage.enter().unwrap();
+            play.paused = true;
+            play.keep();
+            play.world.clone()
+        };
+        stage.keeper.finish().unwrap();
+        assert_eq!(list(&folder.0)[0]["saves"].as_array().unwrap().len(), 2);
+        let back = Play::go_on_with(read(&folder.0, &run, "checkpoint-000025000").unwrap(), stage.keeper.clone());
+        assert_eq!((back.world.tick, back.recent.last().unwrap()[0]), (CHECKPOINT_EVERY, CHECKPOINT_EVERY));
+        let mut play = stage.replace(back).unwrap();
+        play.paused = true;
+        while play.world.tick < end.tick {
+            play.step();
+        }
+        assert!(play.world.to_json() == end.to_json(), "it takes the same path again");
+    }
+
+    #[test]
     fn samples_of_the_whole_run_reach_back_to_its_start() {
-        let mut play = Play::new(world());
+        let folder = Folder::new("samples");
+        let mut play = Play::new(world(), Keeper::new(folder.0.clone()));
+        assert_eq!(play.whole.len(), 1);
         for tick in (20..=60_000).step_by(20) {
             play.world.tick = tick;
             play.sample();

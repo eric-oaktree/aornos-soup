@@ -7,20 +7,25 @@ use crate::maths::{cos, exp, hypot, sin, wrap, TAU};
 use crate::mersenne::Mersenne;
 use crate::rules::Rules;
 use crate::settings::Settings;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
 /// How much water crosses the left, right, top and bottom side of a tile.
 type Flow = [f64; 4];
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(from = "[f64; 4]")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "[f64; 4]", into = "[f64; 4]")]
 pub struct Storm {
     pub x: f64,
     pub y: f64,
     pub radius: f64,
     /// Updates until it is over.
     pub left: f64,
+}
+impl From<Storm> for [f64; 4] {
+    fn from(v: Storm) -> Self {
+        [v.x, v.y, v.radius, v.left]
+    }
 }
 impl From<[f64; 4]> for Storm {
     fn from([x, y, radius, left]: [f64; 4]) -> Self {
@@ -29,8 +34,8 @@ impl From<[f64; 4]> for Storm {
 }
 
 /// A drifting patch of poison.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(from = "[f64; 7]")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "[f64; 7]", into = "[f64; 7]")]
 pub struct Bloom {
     pub x: f64,
     pub y: f64,
@@ -39,6 +44,11 @@ pub struct Bloom {
     pub down: f64,
     pub age: f64,
     pub lasts: f64,
+}
+impl From<Bloom> for [f64; 7] {
+    fn from(v: Bloom) -> Self {
+        [v.x, v.y, v.radius, v.across, v.down, v.age, v.lasts]
+    }
 }
 impl From<[f64; 7]> for Bloom {
     fn from([x, y, radius, across, down, age, lasts]: [f64; 7]) -> Self {
@@ -55,13 +65,18 @@ impl Bloom {
 
 /// Something that wanders over the sea floor or through the water: a vent that broth wells up from, or a swarm of krill, which is what
 /// broth away from the vents gathers into.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
-#[serde(from = "[f64; 3]")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "[f64; 3]", into = "[f64; 3]")]
 pub struct Drifter {
     pub x: f64,
     pub y: f64,
     /// The way it goes, in radians.
     pub way: f64,
+}
+impl From<Drifter> for [f64; 3] {
+    fn from(v: Drifter) -> Self {
+        [v.x, v.y, v.way]
+    }
 }
 impl From<[f64; 3]> for Drifter {
     fn from([x, y, way]: [f64; 3]) -> Self {
@@ -70,7 +85,7 @@ impl From<[f64; 3]> for Drifter {
 }
 
 /// The names are those of 0.1, which it can be read from.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Terrain {
     #[serde(rename = "wide")]

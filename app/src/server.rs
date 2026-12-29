@@ -1,5 +1,6 @@
 //! The pages, and what they ask for.
 use crate::play::{Play, Stage};
+use crate::saves::{self, Why};
 use crate::{settings, view};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -84,11 +85,39 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
         (true, "/world/reset") => {
             let usual = stage.enter()?.world.rules.usual.clone();
             // Made before the old one is let go, so that pages can go on looking at that.
-            let mut new = Play::new(settings::make(query, &usual)?);
-            let mut play = stage.enter()?;
-            new.speed = play.speed;
-            *play = new;
-            view::playing(&play)
+            let new = Play::new(settings::make(query, &usual)?, stage.keeper.clone());
+            view::playing(&*stage.replace(new)?)
+        }
+        (false, "/world/saves") => {
+            // Also what this world would lose if the program stopped now.
+            stage.enter()?.keep();
+            let trouble = stage.keeper.finish().err();
+            json!({"runs": saves::list(&stage.keeper.folder), "folder": stage.keeper.folder.display().to_string(), "trouble": trouble})
+        }
+        (true, "/world/save") => {
+            let tick = {
+                let play = stage.enter()?;
+                play.save(Why::ByHand);
+                play.world.tick
+            };
+            stage.keeper.finish()?;
+            json!({ "tick": tick })
+        }
+        (true, "/world/load") => {
+            let text = |name| query.get(name).map_or("", |v| v);
+            // What is about to be read may still have to be written.
+            stage.enter()?.keep();
+            let _ = stage.keeper.finish();
+            let saved = saves::read(&stage.keeper.folder, text("run"), text("file"))?;
+            view::playing(&*stage.replace(Play::go_on_with(saved, stage.keeper.clone()))?)
+        }
+        (true, "/world/forget") => {
+            let run = query.get("run").map_or("", |v| v);
+            if stage.enter()?.run == run {
+                return Err("that is the world you are in".into());
+            }
+            saves::forget(&stage.keeper.folder, run)?;
+            json!({})
         }
         _ => return Ok(None),
     }))

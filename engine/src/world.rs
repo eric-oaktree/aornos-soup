@@ -386,6 +386,11 @@ impl World {
         self.terrain.depth[self.tile(x, y)]
     }
 
+    /// Bring the light up to date with the tick.
+    pub(crate) fn light_up(&mut self) {
+        self.turn();
+    }
+
     /// Set the light for the time of day and year. It averages out to the usual.
     fn turn(&mut self) {
         let (nights, tick) = (self.settings.nights, self.tick as f64);

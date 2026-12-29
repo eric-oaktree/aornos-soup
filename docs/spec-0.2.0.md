@@ -223,7 +223,8 @@ the start.
 - **Charts** show either the last 6,000 ticks or the whole run, as after a long skip the first says little about how things came to be. *Done.*
 - **Keep going with the page closed** is a switch, off at first. Now the world always pauses.
 - **Checkpoints.** The world is kept every 25,000 ticks, so that you can go back to any of them and look around, or take another path from there.
-  Saves are now 3 to 5 MB each, so a million ticks would take up to about 200 MB.
+  They are 5 to 6 MB each. At most 40 are kept of one world: past that, every other one goes, so older ones get farther apart. *Done.* For now going back always leads along the same
+  path. Once creatures can be released into a world, doing that after going back has to start a run of its own.
 - **A longer memory.** The museum keeps 2,000 fossils, and after that each new one wears away an old one at random. One world had 1,573 by tick 276,513. It should keep at
   least 10,000, and thin them so that every age stays represented.
 

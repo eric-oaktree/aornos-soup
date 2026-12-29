@@ -55,6 +55,9 @@ A new medium world got to tick 300,000 in 141 seconds there. To measure these ag
     cargo run --release --example pace -- 1 1 20000 1 4 8
     cargo run --release --example deep -- 1 300000
 
+**Saves** (`src/keep.rs`) hold everything a world needs to go on exactly as if it had never stopped, the numbers in its rules included. `tests/keep.rs` checks that. After a change to the logic,
+raise `FORMAT` there, as older saves would go on differently.
+
 **Kept for now:** in 0.1, a parent that bit its own young may defend them by ramming itself. So it does here, until the comparison is no longer needed. Only the new tick has put that right.
 The same goes for two slips with things that 0.1 tells apart by which object they are: until a creature has seen something still, it also passes over moving things that it
 once found useless, and a root gene that has moved is compared with its copies after it has itself been changed.
