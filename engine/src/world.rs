@@ -10,7 +10,7 @@ use crate::living::{Creature, Link, Mark, Remains, Role, Source, Thing};
 use crate::maths::{cos, direction, hypot, pow, side, sin, wrap, TAU};
 use crate::mating::{chance, likeness, mix};
 use crate::mersenne::Mersenne;
-use crate::museum::{spare, Family, Fossil, MOST_FOSSILS, PRUNE_EVERY};
+use crate::museum::{spare, Before, Family, Fossil, MOST_FOSSILS, PRUNE_EVERY};
 use crate::names::{body_of, name, Species};
 use crate::nerves::{first_wires, inherit, innate_go, reflex, SENSES};
 use crate::rules::Rules;
@@ -588,6 +588,7 @@ impl World {
                 needed.extend(self.niches.iter().map(|n| n.4)); // more like them may wander in
             }
             self.family.prune(&needed);
+            self.family.forget(self.living.iter().map(|i| self.bodies[*i].id));
         }
     }
 
@@ -1849,7 +1850,9 @@ impl World {
         let kin = parents.iter().copied().find(|p| body_of(&self.bodies[*p].species) == body).unwrap_or(i);
         child.habit = Some(self.bodies[kin].role(&rules));
         child.species = self.species.classify(&child.design, Some(&self.bodies[kin].species), &rules).into();
-        self.family.add(child.id, self.bodies[kin].id, self.tick, &child.species, || "unknown".into());
+        if let Some(split) = self.family.add(child.id, self.bodies[kin].id, self.tick, &child.species, || "unknown".into()) {
+            split.before = Some(Before::new(child.generation, &self.bodies[kin].design.dna));
+        }
         child.parentage = parents.iter().map(|p| self.bodies[*p].id).collect();
         let slot = self.vacancy(child);
         let me = self.link(slot);

@@ -5,6 +5,7 @@ pub mod chance;
 pub mod chronicle;
 pub mod creature;
 pub mod genome;
+pub mod health;
 pub mod keep;
 pub mod living;
 pub mod look;

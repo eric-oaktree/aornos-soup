@@ -50,7 +50,7 @@ impl Fossil {
             children: c.children,
             size: c.form.size,
             eaten: c.eaten,
-            dna: c.design.dna.iter().map(|gene| gene.map(|v| digits::whole(v) as f64 / digits::PARTS)).collect(),
+            dna: digits::rounded(&c.design.dna),
         }
     }
 }
@@ -64,6 +64,11 @@ mod digits {
 
     pub fn whole(v: f64) -> u32 {
         (v * PARTS).round().clamp(0.0, PARTS - 1.0) as u32
+    }
+
+    /// The same DNA as after a save.
+    pub fn rounded(dna: &Dna) -> Dna {
+        dna.iter().map(|gene| gene.map(|v| whole(v) as f64 / PARTS)).collect()
     }
 
     pub fn serialize<S: Serializer>(dna: &Dna, to: S) -> Result<S::Ok, S::Error> {
@@ -137,6 +142,25 @@ pub struct Split {
     pub born: i64,
     /// The split before it, or 0.
     pub parent: u64,
+    /// What came just before it, for the latest split of those that are alive. Worlds saved before this was kept don't have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Before>,
+}
+
+/// The parent whose child was the first of another species.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Before {
+    /// Of the child.
+    pub generation: i64,
+    #[serde(with = "digits")]
+    pub dna: Dna,
+}
+
+impl Before {
+    pub fn new(generation: i64, dna: &Dna) -> Self {
+        Before { generation, dna: digits::rounded(dna) }
+    }
 }
 
 /// The family tree. It follows one parent of each creature, and only has those that are alive or fossils, and those in whom their
@@ -161,15 +185,16 @@ impl Family {
     }
 
     /// Add a creature with a higher id than any before it. If its parent isn't known, it is the first of its line, and `origin` tells where that
-    /// came from.
-    pub fn add(&mut self, id: u64, parent: u64, born: i64, species: &Arc<str>, origin: impl FnOnce() -> String) {
+    /// came from. Returns the split, if this is one.
+    pub fn add(&mut self, id: u64, parent: u64, born: i64, species: &Arc<str>, origin: impl FnOnce() -> String) -> Option<&mut Split> {
         let known = self.line(parent).map(|at| self.lines[at].clone());
         let before = known.as_ref().and_then(|p| self.split(p.split)).map(|at| &self.splits[at]);
+        let fresh = before.is_none_or(|own| own.species != *species);
         let split = match before {
-            Some(own) if own.species == *species => own.id,
+            Some(own) if !fresh => own.id,
             _ => {
                 let parent = before.map_or(0, |s| s.id);
-                self.splits.push(Split { id, species: species.clone(), born, parent });
+                self.splits.push(Split { id, species: species.clone(), born, parent, before: None });
                 id
             }
         };
@@ -181,6 +206,7 @@ impl Family {
             })
         });
         self.lines.push(Line { id, parent: known.map_or(0, |p| p.id), born, split, origin });
+        self.splits.last_mut().filter(|_| fresh)
     }
 
     /// For each line, the place of its parent.
@@ -218,6 +244,12 @@ impl Family {
         }
         let mut told = told.into_iter();
         self.splits.retain(|_| told.next() == Some(true));
+    }
+
+    /// Forget what came before each split, but for the latest one of each of the living. Those are all that is ever asked about.
+    pub fn forget(&mut self, living: impl Iterator<Item = u64>) {
+        let latest: HashSet<u64> = living.filter_map(|id| self.line(id)).map(|at| self.lines[at].split).collect();
+        self.splits.iter_mut().filter(|s| !latest.contains(&s.id)).for_each(|s| s.before = None);
     }
 
     /// Whether everything in it leads somewhere, as in a save that isn't damaged.
@@ -283,7 +315,9 @@ mod tests {
         for (id, parent, species) in
             [(1, 0, &a), (2, 1, &a), (3, 2, &b), (4, 3, &b), (5, 4, &b), (6, 3, &a), (7, 6, &b), (8, 7, &a), (9, 3, &a), (10, 0, &a)]
         {
-            family.add(id, parent, id as i64, species, || if id == 1 { "one" } else { "two" }.into());
+            if let Some(split) = family.add(id, parent, id as i64, species, || if id == 1 { "one" } else { "two" }.into()) {
+                split.before = Some(Before::new(id as i64, &vec![[0.5; 10]]));
+            }
         }
         assert!(family.sound());
         family.prune(&[5, 8, 10].into());
@@ -291,6 +325,8 @@ mod tests {
         assert_eq!(left, [(3, 0, 3, "one"), (5, 3, 3, "one"), (8, 3, 8, "one"), (10, 0, 10, "two")]);
         // The whole history of the species stays, though not all who lived it.
         assert_eq!(family.splits.iter().map(|s| (s.id, s.parent)).collect::<Vec<_>>(), [(1, 0), (3, 1), (6, 3), (7, 6), (8, 7), (10, 0)]);
+        family.forget([5].into_iter());
+        assert_eq!(family.splits.iter().filter(|s| s.before.is_some()).map(|s| s.id).collect::<Vec<_>>(), [3]);
         assert!(family.sound());
     }
 }

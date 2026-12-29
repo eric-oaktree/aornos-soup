@@ -1,9 +1,11 @@
 //! What the pages are told, as JSON.
 use crate::drawing::{frame, svg};
-use crate::panel::{about, WAYS};
+use crate::panel::{about, way, WAYS};
 use crate::play::{Play, Sample};
 use crate::zoo::Zoo;
-use engine::living::{Creature, Thing};
+use engine::body::{Kind, KINDS};
+use engine::health::{self, Health};
+use engine::living::{Creature, Role, Thing};
 use engine::maths::hypot;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -124,6 +126,41 @@ pub fn species(p: &Play) -> Value {
     json!(sorted.collect::<Vec<_>>())
 }
 
+/// Every sign of a healthy world, whether this one has it, and the numbers behind it. The first two go by the time that `recent` covers.
+pub fn health(p: &Play) -> Value {
+    let column = |role: Role| 1 + WAYS.iter().position(|(way, _)| *way == role).expect("every role is a way of life");
+    let animals: Vec<i64> = p.recent.iter().map(|s| s[column(Role::Grazer)] + s[column(Role::Fruiter)]).collect();
+    let hunters: Vec<i64> = p.recent.iter().map(|s| s[column(Role::Hunter)]).collect();
+    let past: Vec<_> = animals.iter().copied().zip(hunters.iter().copied()).collect();
+    let h = Health::of(&p.world, &past);
+    let percent = |share: f64| format!("{:.0}%", 100.0 * share);
+    let title = |text: &str, end: &str| format!("{}{}{end}", text[..1].to_uppercase(), &text[1..]);
+    let bars = |all: &[(Kind, usize)], end: &str| -> Value {
+        all.iter().map(|(kind, n)| json!([title(KINDS[*kind as usize], end), n, h.share(*n)])).collect()
+    };
+    let (common, most) = h.commonest();
+    let (value, unit) = match h.movers {
+        0 => ("None".into(), "no moving animals with mouths yet".into()),
+        n => (percent(h.able as f64 / n as f64), format!("of {n} moving animals with mouths have a sense")),
+    };
+    let mut checks = [
+        json!({"name": "Animals take hold", "value": format!("{:.0}", h.animals), "unit": "grazers and fruit eaters on average",
+            "goal": format!("{} or more", health::ANIMALS), "series": animals, "line": health::ANIMALS}),
+        json!({"name": "Hunters last", "value": percent(h.hunted), "unit": format!("of the time with {} or more hunters", health::HUNTERS),
+            "goal": format!("{} or more", percent(health::LASTING)), "series": hunters, "line": health::HUNTERS}),
+        json!({"name": "Nothing takes over", "value": percent(h.share(most)), "unit": format!("are {}s, the most common way of life", way(common).to_lowercase()),
+            "goal": format!("at most {}, and no new part on more than {}", percent(health::CROWDED), percent(health::SPREAD)),
+            "bars": h.ways.iter().map(|(role, n)| json!([format!("{}s", way(*role)), n, h.share(*n)])).collect::<Vec<_>>()}),
+        json!({"name": "New parts find a use", "value": format!("{} of {}", h.used(), h.new_parts.len()),
+            "unit": format!("new parts are on {} or more creatures", health::FOOTHOLD), "goal": format!("{} or more", health::USED), "bars": bars(&h.new_parts, "")}),
+        json!({"name": "Senses spread", "value": value, "unit": unit, "goal": format!("over {}", percent(health::SENSING)), "bars": bars(&h.organs, "s")}),
+    ];
+    checks.iter_mut().zip(h.signs()).for_each(|(check, ok)| check["ok"] = json!(ok));
+    let tick = p.world.tick;
+    let span = p.recent.first().zip(p.recent.last()).map_or(0, |(first, last)| last[0] - first[0]);
+    json!({"tick": tick, "alive": h.alive, "settled": tick >= health::SETTLED, "judged_from": health::SETTLED, "span": span, "checks": checks})
+}
+
 pub fn creature(p: &Play, id: u64, zoo: &Zoo) -> Value {
     match alive(p).find(|c| c.id == id) {
         None => json!({"alive": false, "html": ""}),
@@ -174,6 +211,9 @@ mod tests {
             let told = creature(&p, id, &zoo)["html"].as_str().unwrap().to_string();
             assert!(told.contains("Nervous system") && !told.contains("NaN") && !told.contains("inf"), "{told}");
         }
+        let told = health(&p);
+        assert_eq!((told["checks"].as_array().unwrap().len(), told["alive"].as_u64()), (5, Some(p.world.living.len() as u64)));
+        assert_eq!(told["checks"][2]["bars"][0][0], "Plants");
         assert_eq!(species(&p).as_array().unwrap().len(), WAYS.len() + 1);
     }
 }

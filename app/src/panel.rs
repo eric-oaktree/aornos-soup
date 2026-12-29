@@ -34,6 +34,12 @@ fn neuron(slot: usize) -> String {
     }
 }
 
+/// Where a wire comes from and where it goes.
+pub fn wire_name(from: usize, to: usize) -> String {
+    let named = |names: &[&str], i: usize| names.get(i).map_or_else(|| neuron(i - names.len()), |name| name.to_string());
+    format!("{} → {}", named(&SENSES, from), named(&ACTIONS, to))
+}
+
 /// Which senses and actions a body lacks the parts for. Wires to them do nothing.
 fn idle(has: Kinds, rules: &Rules) -> (Vec<usize>, Vec<usize>) {
     let mut lacking: Vec<usize> =
@@ -121,8 +127,7 @@ pub fn wiring(d: &Design, reflex: bool, rules: &Rules) -> String {
         .collect();
     let mut wires = nerves.wires.clone();
     wires.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
-    let named = |names: &[&str], i: usize| names.get(i).map_or_else(|| neuron(i - names.len()), |name| name.to_string());
-    lines.extend(wires.iter().map(|(s, t, w)| format!("{} → {} {w:+.1}", named(&SENSES, *s), named(&ACTIONS, *t))));
+    lines.extend(wires.iter().map(|(s, t, w)| format!("{} {w:+.1}", wire_name(*s, *t))));
     let count = nerves.neurons.len();
     let sips = if reflex && !nerves.bites && d.plan[Kind::Mouth as usize] > 0 {
         " No wire works its mouth, so it bites whatever food it touches."
@@ -140,6 +145,11 @@ pub fn wiring(d: &Design, reflex: bool, rules: &Rules) -> String {
 
 /// What a body can do, leaving out what it can't.
 pub fn abilities(v: &Vitals) -> impl Iterator<Item = (&'static str, f64)> {
+    measures(v).filter(|(_, value)| *value != 0.0)
+}
+
+/// Everything that tells what a body can do.
+pub fn measures(v: &Vitals) -> impl Iterator<Item = (&'static str, f64)> {
     let t = &v.traits;
     let all = [
         ("Mass", v.mass),
@@ -179,7 +189,7 @@ pub fn abilities(v: &Vitals) -> impl Iterator<Item = (&'static str, f64)> {
         ("Dormancy", t.dormancy),
         ("Birth size", t.birth_size),
     ];
-    all.into_iter().filter(|(_, value)| *value != 0.0)
+    all.into_iter()
 }
 
 /// The parts that a body has, counted.

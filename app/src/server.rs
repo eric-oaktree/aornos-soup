@@ -1,4 +1,5 @@
 //! The pages, and what they ask for.
+use crate::compare::compare;
 use crate::museum::{self, Dig, Notes};
 use crate::play::{Desk, Play, Stage};
 use crate::report::whole;
@@ -19,9 +20,10 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 const HTML: &str = "text/html; charset=utf-8";
 /// (address, type, contents), all built in, so that the program is one file.
-const FILES: [(&str, &str, &[u8]); 10] = [
+const FILES: [(&str, &str, &[u8]); 11] = [
     ("/", HTML, include_bytes!("../pages/world.html")),
     ("/world", HTML, include_bytes!("../pages/world.html")),
+    ("/health", HTML, include_bytes!("../pages/health.html")),
     ("/museum", HTML, include_bytes!("../pages/museum.html")),
     ("/static/d3.min.js", "text/javascript; charset=utf-8", include_bytes!("../../d3.min.js")),
     ("/static/pages.css", "text/css; charset=utf-8", include_bytes!("../pages/pages.css")),
@@ -173,6 +175,10 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
         (false, "/world/ground") => view::ground(&*stage.enter()?),
         (false, "/world/species") => view::species(&*stage.enter()?),
         (false, "/world/creature") => view::creature(&*stage.enter()?, number(query, "id")?.unwrap_or(0), &stage.zoo),
+        (false, "/world/compare") => {
+            json!({ "html": compare(&stage.peek()?.world, number(query, "id")?.unwrap_or(0), query.get("with").map_or("", |v| v)) })
+        }
+        (false, "/world/health") => view::health(&*stage.peek()?),
         (false, "/world/options") => {
             let play = stage.enter()?;
             settings::options(&play.world.settings, &play.world.rules.usual)

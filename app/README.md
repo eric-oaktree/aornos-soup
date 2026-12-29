@@ -13,7 +13,7 @@ chose. It goes on with the page hidden or closed, but one without an end stops w
 
 **Saves.** A running world is saved once a minute, when you leave it for another, and when you stop the program with Ctrl+C. It also gets a checkpoint every 25,000 ticks, and *Save* keeps it as it is
 now. *Load…* goes on with another world, or back to an earlier point of this one. It also shows how much room the saves take, and deletes them: one at a time, all checkpoints of a world or of every
-world, or a world altogether. Deleting checkpoints always leaves each world its latest save and those you made by hand. A loaded world goes on exactly as if it had never stopped. Each save takes 5 to 6 MB for a full medium
+world, or a world altogether. Deleting checkpoints always leaves each world its latest save and those you made by hand. A loaded world goes on exactly as if it had never stopped. Each save takes 5 to 7 MB for a full medium
 world, and at most 40 checkpoints are kept of each.
 
     cargo run --release -- --load latest        # go on with the last world
@@ -38,7 +38,11 @@ saves a creature. *Breed from it* opens a living creature or a fossil there.
 release up to 200 copies into the world that is running. Releasing into an earlier point of a world makes it go on as a world of its own, so the saves of what happened before stay as they were.
 The zoo is a folder beside `worlds`, or wherever `--zoo FOLDER` says. Creatures kept in 0.1 can't be opened.
 
-**Not there yet:** world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
+**World health** at `/health`, and in short beside the map (H), checks five signs: animals take hold, hunters last, nothing takes over, and new parts and senses find a use. The first two go by the
+last while, the others by what is alive now. Most worlds need 20,000 ticks before these mean much.
+
+**What changed?** compares the creature you picked with its last ancestor of another species, or with a typical one of any living species: why it has another name, and everything else that differs.
+In worlds saved before 0.2.0 kept those ancestors, it can only do the second for species that are older than that.
 
 **How it works.** The world runs on a thread of its own (`src/play.rs`), and pages ask how it looks when they are ready for it, so a slow page doesn't hold it back. While it
 skips, creatures are dots. After that their drawings are filled in a few at a time, as thousands at once would hold up the page.

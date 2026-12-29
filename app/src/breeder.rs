@@ -17,7 +17,8 @@ const RANDOM: usize = 6;
 /// Copies released, unless another number is asked for.
 pub const RELEASED: usize = 12;
 
-const LINKS: [(&str, &str); 4] = [("World", "/world"), ("Breeder", "/breeder"), ("Zoo", "/zoo"), ("Museum", "/museum")];
+const LINKS: [(&str, &str); 5] =
+    [("World", "/world"), ("Breeder", "/breeder"), ("Zoo", "/zoo"), ("Museum", "/museum"), ("World health", "/health")];
 
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")

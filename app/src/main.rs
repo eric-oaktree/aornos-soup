@@ -1,5 +1,6 @@
 //! Watch a world evolve in the browser.
 mod breeder;
+mod compare;
 mod drawing;
 mod museum;
 mod panel;
