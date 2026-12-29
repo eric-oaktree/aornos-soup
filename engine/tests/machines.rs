@@ -1,5 +1,4 @@
 //! Everything must come out the same on every machine, to the last bit.
-#![cfg(not(feature = "system-maths"))]
 use engine::chance::{Chance, Dice};
 use engine::creature::{Design, Form};
 use engine::genome::{split, Dna};
@@ -37,28 +36,30 @@ fn every_machine_agrees() {
     assert_eq!(format!("{hash:016x}"), "443c215ba81753a4");
 }
 
-#[test]
-fn every_machine_agrees_on_worlds() {
-    let prints = [Start::Origins, Start::Classic].map(|start| {
-        let rules = Rules::usual();
-        let settings = Settings { seed: 7, start, ..rules.usual.clone() };
-        let mut w = World::new(settings, false, rules);
-        (0..400).for_each(|_| w.step());
+/// Fingerprints of young worlds of several sorts.
+fn worlds(tick: fn(&mut World)) -> [u32; 4] {
+    let usual = Rules::usual().usual;
+    let small = Settings { width: 1000.0, height: 700.0, wrap: false, ..usual.clone() };
+    let sorts = [
+        Settings { seed: 7, start: Start::Origins, ..usual.clone() },
+        Settings { seed: 7, start: Start::Classic, ..usual.clone() },
+        Settings { seed: 4, start: Start::Classic, water: 0.4, tide: 0.1, blooms: 20.0, seasons: 0.9, ..usual },
+        Settings { seed: 5, start: Start::Classic, mutation: 3.0, light: 2.0, ..small },
+    ];
+    sorts.map(|settings| {
+        let mut w = World::new(settings, false, Rules::usual());
+        (0..400).for_each(|_| tick(&mut w));
         let all: Vec<f64> = look(&w).into_iter().flat_map(|seen| seen.1).collect();
         fingerprint(&all)
-    });
-    assert_eq!(prints, [1105952094, 1176312166]);
+    })
+}
+
+#[test]
+fn every_machine_agrees_on_worlds() {
+    assert_eq!(worlds(World::step), [1105952094, 1176312166, 2784479535, 2992171206]);
 }
 
 #[test]
 fn every_machine_agrees_when_all_act_at_once() {
-    let prints = [Start::Origins, Start::Classic].map(|start| {
-        let rules = Rules::usual();
-        let settings = Settings { seed: 7, start, ..rules.usual.clone() };
-        let mut w = World::new(settings, false, rules);
-        (0..400).for_each(|_| w.step_together());
-        let all: Vec<f64> = look(&w).into_iter().flat_map(|seen| seen.1).collect();
-        fingerprint(&all)
-    });
-    assert_eq!(prints, [3253754750, 1807058637]);
+    assert_eq!(worlds(|w| w.step_together()), [3253754750, 1807058637, 1672523126, 2330451033]);
 }

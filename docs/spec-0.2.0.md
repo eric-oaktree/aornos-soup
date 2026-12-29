@@ -227,7 +227,7 @@ the start. *Done.*
   species stay as long as there are others. As one page can't show that many, it starts with about 30 main branches, each of which can be opened. Pictures and measurements are worked out from DNA when a page asks for them, so 1,000 fossils add only about 7% to a save.
 
 **The code** goes in this repo, in two parts: `engine`, which only knows the simulation, and `app`, with the server, files and
-commands. Python is removed when 0.2.0 is released, and stays available under the last 0.1 tag.
+commands. Python was removed after 0.2.0, and stays available under the tag `v0.1.4`.
 
 **The page.** The world runs on its own thread, and sends its latest state up to 30 times a second over a WebSocket. A slow page skips
 updates instead of holding the world back. Positions go as compact binary, about 12 bytes for each creature. The large world above now sends
@@ -239,8 +239,7 @@ ported as they are.
 **Files.** Worlds, museum runs and zoo creatures get new formats, free of what older versions needed. They are still plain data, so opening one can't run
 anything. Saves are written in the background, so the world no longer stops for them.
 
-**Installing.** Ready-made programs for Mac, Linux and Windows on the releases page. The same program can also be published for `uv`, which
-keeps a one-line start: `uvx aornos-soup`.
+**Installing.** Ready-made programs for Mac, Linux and Windows on the releases page.
 
 ## Knowing that it is right
 
@@ -253,14 +252,14 @@ keeps a one-line start: `uvx aornos-soup`.
    at least 30 seeds of 60,000 ticks each: when leaves, eyes, grazers and hunters take hold, how many live each way of life, and how many worlds die out.
    Any clear difference has to be explained by the table of rules above, or fixed. *First done on one thread:* over 30 seeds, none of about 30
    measures differed clearly. Soakers were 13% fewer when all act at once, but 30 more seeds showed that to be luck: over all 60 they average 395 in turns and 393 together. A few seeds go on to 300,000 ticks, to see that life stays as varied.
-4. **Always, in CI.** The same seed on 1, 2, 7 and 16 threads, and on Mac and Linux, has to give the same world. So does stopping, saving and going on.
+4. **Always, in CI.** The same seed on 1, 2, 7 and 16 threads, and on Mac and Linux, has to give the same world. So does stopping, saving and going on. Now that Python is gone, bodies, nerves, children, names and
+   pictures are held against recordings made while both versions agreed.
 
-The 244 tests in Python are ported along with what they test. The plain version of the tick is deleted once step 3 passes.
+Most of the 244 tests in Python were not ported, as steps 1 and 2 covered the same rules. They are under the tag `v0.1.4`. The plain version of the tick is still here, as the tests of the parallel one use it.
 
 ## Balance changes in the meantime
 
-- **The rules are frozen in Python** since milestone 3 passed with those of 0.1.4, and changes are made only in Rust. Only bugs that spoil a world are still fixed in Python, and
-  then ported: numbers by `export.py`, logic by hand.
+- **The rules are only in Rust** since Python was removed. They had been frozen there since milestone 3 passed with those of 0.1.4.
 - **The microbiome** (AOR-116) comes after the parallel tick, in Rust.
 - Testing one should then take minutes, not an hour, so anything
   that isn't urgent is better left until then. AOR-84 and AOR-101 are likely to be.
@@ -276,7 +275,7 @@ Each can be merged by itself, and 0.1.x goes on working until the last.
 4. **The parallel tick, `run` and `batch`.** *Done.* *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
 5. **Rebalancing** under the parallel tick, mainly so that hunters last. Biting only with the mouth, once part of this, came with 0.1.4. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
 6. **The app.** *Done.* Server, pages, museum, breeder, zoo, saves, checkpoints and reports. *Done when* everything in the README works, and a world can be followed to tick 300,000.
-7. **Release.** Programs to download and a README with new timings came with 0.2.0. Left for later: `uvx aornos-soup`, and removing Python.
+7. **Release.** Programs to download and a README with new timings came with 0.2.0. Python was removed after that. `uvx aornos-soup` was dropped, as there are programs to download.
    The rebalance (milestone 5) also comes after 0.2.0.
 
 Milestones 5 and 6 don't depend on each other.

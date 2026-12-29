@@ -1,4 +1,4 @@
-//! The engine of 0.2.0. It has two ticks: `World::step` does what 0.1 does, one creature at a time, to the last bit, and `World::step_together` has everyone act
+//! The engine of 0.2.0. It has two ticks: `World::step` does what 0.1 did, one creature at a time, and is only for tests, and `World::step_together` has everyone act
 //! at once, on as many threads as `World::use_threads` allows.
 pub mod body;
 pub mod chance;
@@ -18,7 +18,6 @@ pub mod names;
 pub mod nerves;
 pub mod partmap;
 pub mod rules;
-pub mod saves;
 pub mod settings;
 pub mod terrain;
 pub mod threads;
@@ -26,9 +25,10 @@ mod tuning;
 pub mod world;
 
 impl rules::Rules {
-    /// The rules as they are in Python.
+    /// The rules as they are in `rules.json`.
     pub fn usual() -> Self {
-        let mut rules: Self = serde_json::from_str(include_str!("../rules.json")).expect("rules.json was written by export.py");
+        let mut rules: Self =
+            serde_json::from_str(include_str!("../rules.json")).expect("rules.json has a value for everything in rules.rs");
         rules.map = partmap::Map::new(&rules.partmap);
         rules
     }

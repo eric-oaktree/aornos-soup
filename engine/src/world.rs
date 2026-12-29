@@ -222,7 +222,7 @@ impl World {
             settings,
             rules: rules.clone(),
         };
-        // One more each way, as something can end up exactly at the far edge. Python finds nobody there either.
+        // One more each way, as something can end up exactly at the far edge.
         w.grid.columns = (width / r.cell).ceil() as usize + 1;
         w.grid.rows = (height / r.cell).ceil() as usize + 1;
         w.grid.squares = vec![vec![]; w.grid.columns * w.grid.rows];
@@ -1270,7 +1270,7 @@ impl World {
         ((at - reach) / cell).floor() as i64..=((at + reach) / cell).floor() as i64
     }
 
-    /// Everything in the squares within this distance of a place, in the order that Python looks at them.
+    /// Everything in the squares within this distance of a place, always in the same order.
     fn near(&self, (x, y): (f64, f64), reach: f64) -> impl Iterator<Item = Item> + '_ {
         let down = self.squares(y, reach);
         self.squares(x, reach)
@@ -1616,7 +1616,7 @@ impl World {
         let heard = |heard: (f64, f64)| (heard.0, if heard.0 != 0.0 { side(heard.1 - facing) / 180.0 } else { 0.0 });
         let current = self.feel_current(c);
 
-        // From here on things change, in the order that they do in Python.
+        // From here on things change. Another order would give other worlds.
         (self.bodies[i].bored, self.bodies[i].minding) = (bored, minding);
         if self.bodies[i].age % (r.twitch_every as i64) < ticks {
             self.bodies[i].last_smell = smell;

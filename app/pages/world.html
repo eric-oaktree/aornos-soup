@@ -314,7 +314,7 @@ function paintGround() {
   }
   for (let i = 0, p = 0; i < size; i++, p += 4) {
     const fertile = blend.rich[i] / 9, damp = blend.wet[i] / 9, h = heights[i]
-    // The tide moves the shore, so depth is worked out as in terrain.py.
+    // The tide moves the shore, so depth is worked out as in terrain.rs.
     const depth = h < sea ? Math.min(1, 1.6 * (sea - h) / ground.water) : 0
     const land = Math.abs(h - sea) > .06 ? +(h > sea) : past(heights, i, sea)
     const stone = land && rock[i] > .1 ? past(rock, i, .5) : 0

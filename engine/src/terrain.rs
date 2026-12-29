@@ -84,7 +84,6 @@ impl From<[f64; 3]> for Drifter {
     }
 }
 
-/// The names are those of 0.1, which it can be read from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Terrain {
@@ -150,12 +149,12 @@ fn speed(flow: &Flow) -> f64 {
     hypot(flow[0] + flow[1], flow[2] + flow[3]) / 2.0
 }
 
-/// Python's `round(v, 4)`.
+/// Rounded to four digits.
 fn round4(v: f64) -> f64 {
     format!("{v:.4}").parse().expect("it was just written")
 }
 
-/// Python's `repr` of a value from 0 to 1.
+/// A value from 0 to 1 as text. Maps are seeded with this, so another way of writing it would change every map.
 fn repr(v: f64) -> String {
     if v == 0.0 || v >= 1e-4 {
         return format!("{v:?}");

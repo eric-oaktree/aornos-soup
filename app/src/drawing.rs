@@ -363,47 +363,28 @@ fn draw(parts: &[Part], eaten: u32, (left, top, side): (f64, f64, f64), rules: &
 mod tests {
     use super::*;
     use engine::body::grow;
-    use engine::genome::split;
-    use serde_json::Value;
+    use engine::genome::Dna;
+    use serde_json::{json, Value};
 
-    /// The text without its numbers, attributes in order of name, and the numbers. Names made from a checksum are left out.
-    fn take_apart(svg: &str) -> (Vec<String>, Vec<f64>) {
-        let (mut shapes, mut numbers) = (vec![], vec![]);
-        for tag in svg.split('<').skip(1) {
-            let mut words: Vec<&str> =
-                tag.trim_end_matches('>').trim_end_matches('/').split("\" ").map(|w| w.trim_end_matches('"')).collect();
-            words[1..].sort();
-            for word in words {
-                if word.contains("url(") || word.contains("id=") {
-                    continue;
-                }
-                let digit = |c: char| c.is_ascii_digit() || c == '.' || c == '-';
-                numbers.extend(word.split(|c| !digit(c)).filter_map(|n| n.parse::<f64>().ok()));
-                shapes.push(word.replace(digit, ""));
-            }
-        }
-        (shapes, numbers)
-    }
-
+    /// Draws the creatures that the engine's tests have, which have every kind of part between them. After changing how something is drawn, record the pictures
+    /// again with `RECORD=1 cargo test pictures`.
     #[test]
-    fn pictures_are_like_those_of_python() {
+    fn pictures_are_as_they_were() {
+        const PATH: &str = "tests/pictures.json";
         let rules = Rules::usual();
-        let found = std::fs::read_to_string("tests/pictures.json").expect("run `uv run app/export.py` first");
-        let pictures: Vec<Value> = serde_json::from_str(&found).unwrap();
-        assert!(pictures.len() >= 200);
-        for (i, p) in pictures.iter().enumerate() {
-            let dna: Vec<f64> = p["dna"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-            let parts = grow(&split(&dna), &rules);
-            assert_eq!(looks(&parts, &rules), p["looks"], "picture {i}");
-            let (own, theirs) =
-                (take_apart(&svg(&parts, p["eaten"].as_u64().unwrap() as u32, &rules)), take_apart(p["svg"].as_str().unwrap()));
-            assert_eq!(own.0, theirs.0, "picture {i}");
-            assert_eq!(own.1.len(), theirs.1.len(), "picture {i}");
-            // Rounding may go either way in the last digit.
-            assert!(
-                own.1.iter().zip(&theirs.1).all(|(a, b)| (a - b).abs() < 0.11 || (a - b).abs() == 1.0 && a.fract() == 0.0),
-                "picture {i}"
-            );
+        let creatures: Value = serde_json::from_str(&std::fs::read_to_string("../engine/tests/recorded.json").unwrap()).unwrap();
+        let draw = |(i, c): (usize, &Value)| {
+            let dna: Dna = serde_json::from_value(c["dna"].clone()).unwrap();
+            let (parts, eaten) = (grow(&dna, &rules), i as u32 % (2 * GRAZED_STEPS + 1));
+            json!({"eaten": eaten, "looks": looks(&parts, &rules), "svg": svg(&parts, eaten, &rules)})
+        };
+        let now: Vec<Value> = creatures["creatures"].as_array().unwrap().iter().enumerate().map(draw).collect();
+        if std::env::var_os("RECORD").is_some() {
+            let lines: Vec<String> = now.iter().map(Value::to_string).collect();
+            return std::fs::write(PATH, format!("[{}]\n", lines.join(",\n"))).unwrap();
         }
+        let before: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(PATH).unwrap()).unwrap();
+        assert_eq!(now.len(), before.len());
+        now.iter().zip(&before).enumerate().for_each(|(i, (now, before))| assert_eq!(now, before, "picture {i}"));
     }
 }

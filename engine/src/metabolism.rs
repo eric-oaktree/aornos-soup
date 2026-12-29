@@ -1,4 +1,14 @@
 //! How a body runs, as opposed to what it is made of. One gene sets all of it, and each trait gains something and costs something.
+//!
+//! - Metabolic pace: faster feeds, moves, heals and grows more quickly, but burns energy faster still, needs more air and water, and ages sooner.
+//! - Muscle power: stronger is faster and fights harder, but pays more for every step.
+//! - Energy store: a bigger one outlasts lean times, but costs upkeep even when empty. What is held beyond an ordinary store is fat: heavy, slow,
+//!   and a rich meal.
+//! - Breeding reserve: waiting for more energy before breeding is safer, but slower.
+//! - Child energy: well-fed newborns survive more often, but fewer can be afforded.
+//! - Birth size: big newborns are safer and grow up sooner, but fewer can be afforded.
+//! - Dormancy: in hard times it can shut down and wait, burning and aging little. But it can't feed much, flee or breed meanwhile, and staying
+//!   ready costs upkeep.
 use crate::genome::{is_metabolism, Gene, ANGLE, ATTACH, FIELDS, LENGTH, MIRROR, POSITION, REPEAT, WIDTH};
 use crate::maths::{pow, sin};
 use crate::rules::Rules;

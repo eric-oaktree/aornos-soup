@@ -301,8 +301,7 @@ One gene sets how a body runs. The first specks have it at its ordinary values, 
 The [app's README](app/README.md) tells more about each, and where your worlds and zoo are kept. The [engine's](engine/README.md) is about the simulation itself, and
 [the spec](docs/spec-0.2.0.md) about why it was built this way.
 
-**The old version** in Python, 0.1.4, is still here while the two are being compared. With [uv](https://docs.astral.sh/uv/), `uv run viewer.py` starts it. It is many times slower,
-keeps its worlds in this folder, and gets no new features.
+**The old version**, 0.1.4, was in Python. It is still there under the tag [`v0.1.4`](https://github.com/eric-oaktree/aornos-soup/tree/v0.1.4), but gets no more changes.
 
 ## License
 

@@ -1,4 +1,4 @@
-//! Every value in a world that can change, by the names that `trace.py` gives them, to compare worlds with.
+//! Every value in a world that can change, by name, to compare worlds with.
 use crate::living::{Creature, Link, Mark, Remains, Thing};
 use crate::world::World;
 use std::collections::HashMap;
@@ -121,7 +121,7 @@ pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
     found
 }
 
-/// CRC-32 of the bits, as Python's `zlib` works it out. A 0 below zero counts as any other.
+/// CRC-32 of the bits, as `zlib` works it out. A 0 below zero counts as any other.
 pub fn fingerprint(values: &[f64]) -> u32 {
     let mut crc = !0u32;
     for byte in values.iter().flat_map(|v| (v + 0.0).to_le_bytes()) {

@@ -228,7 +228,7 @@ pub struct Creature {
     pub bored: Vec<(Mark, i64)>,
 }
 
-/// Python's `max(0.0, min(1.0, v))`.
+/// Keeps a share between 0 and 1.
 fn share(v: f64) -> f64 {
     v.clamp(0.0, 1.0)
 }
