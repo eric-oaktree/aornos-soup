@@ -2,6 +2,7 @@
 use crate::drawing::{frame, svg};
 use crate::panel::{about, WAYS};
 use crate::play::{Play, Sample};
+use crate::zoo::Zoo;
 use engine::living::{Creature, Thing};
 use engine::maths::hypot;
 use serde_json::{json, Value};
@@ -123,10 +124,12 @@ pub fn species(p: &Play) -> Value {
     json!(sorted.collect::<Vec<_>>())
 }
 
-pub fn creature(p: &Play, id: u64) -> Value {
+pub fn creature(p: &Play, id: u64, zoo: &Zoo) -> Value {
     match alive(p).find(|c| c.id == id) {
         None => json!({"alive": false, "html": ""}),
-        Some(c) => json!({"alive": true, "name": *c.species, "html": about(c, p.origins(), &p.world.rules)}),
+        Some(c) => {
+            json!({"alive": true, "kept": zoo.has(&c.design.dna), "name": *c.species, "html": about(c, p.origins(), &p.world.rules)})
+        }
     }
 }
 
@@ -135,6 +138,7 @@ mod tests {
     use super::*;
     use crate::saves::{tests::Folder, Keeper};
     use engine::rules::Rules;
+    use std::path::PathBuf;
 
     #[test]
     fn bodies_are_sent_once_and_never_during_a_skip() {
@@ -164,9 +168,10 @@ mod tests {
         for _ in 0..2500 {
             p.world.step_together();
         }
+        let zoo = Zoo::new(PathBuf::from("none"));
         for i in p.world.living.clone() {
             let id = p.world.bodies[i].id;
-            let told = creature(&p, id)["html"].as_str().unwrap().to_string();
+            let told = creature(&p, id, &zoo)["html"].as_str().unwrap().to_string();
             assert!(told.contains("Nervous system") && !told.contains("NaN") && !told.contains("inf"), "{told}");
         }
         assert_eq!(species(&p).as_array().unwrap().len(), WAYS.len() + 1);

@@ -31,7 +31,14 @@ the museum's side panel, or print one:
     cargo run --release -- report > world.md          # of the last world
     cargo run --release -- report --fossils RUN       # of another, with only what its fossils show
 
-**Not there yet:** the zoo, the breeder, world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
+**The breeder** at `/breeder` lets you do the choosing: click an offspring to make it the next parent. The DNA is in the page's address, so the back button undoes a generation and a bookmark
+saves a creature. *Breed from it* opens a living creature or a fossil there.
+
+**The zoo** at `/zoo` keeps creatures for as long as you like, whatever happens to their world. Add them from the world, the museum or the breeder. There you can name them, breed from them, or
+release up to 200 copies into the world that is running. Releasing into an earlier point of a world makes it go on as a world of its own, so the saves of what happened before stay as they were.
+The zoo is a folder beside `worlds`, or wherever `--zoo FOLDER` says. Creatures kept in 0.1 can't be opened.
+
+**Not there yet:** world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
 
 **How it works.** The world runs on a thread of its own (`src/play.rs`), and pages ask how it looks when they are ready for it, so a slow page doesn't hold it back. While it
 skips, creatures are dots. After that their drawings are filled in a few at a time, as thousands at once would hold up the page.

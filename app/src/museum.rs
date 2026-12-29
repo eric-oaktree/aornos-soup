@@ -602,7 +602,7 @@ fn show(dig: &Dig, facts: &[Arc<Facts>], at: Option<usize>) -> Value {
     let parts: Map<String, Value> =
         KINDS.iter().zip(known.plan).filter(|(_, n)| *n > 0).map(|(kind, n)| (kind.to_string(), json!(n))).collect();
     let stats: Map<String, Value> = known.stats.iter().map(|(name, value)| (name.to_string(), json!(value))).collect();
-    json!({"role": f.role.name(), "found": f.found, "born": f.born, "died": f.died, "cause": f.cause, "generation": f.generation,
+    json!({"id": f.id, "role": f.role.name(), "found": f.found, "born": f.born, "died": f.died, "cause": f.cause, "generation": f.generation,
         "children": f.children, "parts": parts, "stats": stats, "neurons": known.neurons, "genes": f.dna.len(),
         "svg": close_up(&Design::new(f.dna.clone(), &dig.rules).parts, &dig.rules)})
 }

@@ -300,6 +300,21 @@ impl World {
 
     /// Place a new creature somewhere random that suits it, if there is anywhere. `parent` is the species and id of the one it takes after.
     pub fn add(&mut self, dna: Dna, parent: Option<(Arc<str>, u64)>) -> usize {
+        self.put(dna, parent, None)
+    }
+
+    /// Add copies of a creature by hand. If `varied`, each has a few weak wires of its own, as the first cells of a world do.
+    pub fn release(&mut self, dna: &Dna, count: usize, varied: bool) {
+        let rules = self.rules.clone();
+        for _ in 0..count {
+            let wires = if varied { rules.world.first_wires as usize } else { 0 };
+            let dna = first_wires(dna, wires, &rules, &mut self.rng);
+            self.put(dna, None, Some("creatures released by hand"));
+        }
+    }
+
+    /// `origin` is what the family tree calls it, if not by its way of life.
+    fn put(&mut self, dna: Dna, parent: Option<(Arc<str>, u64)>, origin: Option<&str>) -> usize {
         let rules = self.rules.clone();
         let mut c = Creature::new(self.new_id(), dna, Some(1.0), &rules);
         c.facing = self.rng.between(0.0, 360.0);
@@ -313,7 +328,11 @@ impl World {
         c.species = self.species.classify(&c.design, parent.as_ref().map(|p| &*p.0), &rules).into();
         let (role, water) = self.niche(&c);
         let place = if water { "water" } else { "land" };
-        let origin = || if role == Role::Soaker { "broth feeders".into() } else { format!("{place} {}s", role.name()) };
+        let origin = || match origin {
+            Some(origin) => origin.into(),
+            None if role == Role::Soaker => "broth feeders".into(),
+            None => format!("{place} {}s", role.name()),
+        };
         self.family.add(c.id, parent.as_ref().map_or(0, |p| p.1), self.tick, &c.species, origin);
         if parent.is_none() && c.vitals().light > 0.0 {
             self.lit = true; // it was put here, so nothing alive found out how to live on light

@@ -4,7 +4,9 @@
 use crate::drawing::grazed;
 use crate::museum::{Dig, Notes};
 use crate::panel::WAYS;
-use crate::saves::{new_run, Keeper, Saved, Why, CHECKPOINT_EVERY};
+use crate::saves::{new_run, reached, Keeper, Saved, Why, CHECKPOINT_EVERY};
+use crate::zoo::Zoo;
+use engine::genome::Dna;
 use engine::rules::Rules;
 use engine::settings::{Settings, Start};
 use engine::world::World;
@@ -27,6 +29,8 @@ const SLACK: Duration = Duration::from_millis(100);
 const MOST_SAMPLES: usize = 400;
 /// How often the latest state of a world that is running is saved.
 const SAVE_EVERY: Duration = Duration::from_secs(60);
+/// Copies of a creature that can be released at once.
+pub const MOST_RELEASED: usize = 200;
 /// Ticks that a world has to have run to be kept.
 const WORTH_KEEPING: i64 = 200;
 
@@ -129,6 +133,23 @@ impl Play {
             self.save(Why::Latest);
         }
         self.kept = (Instant::now(), self.world.tick);
+    }
+
+    /// Add copies of a creature to the world. After going back to an earlier point, what happened next in the saves is no longer what will, so
+    /// this goes on as a run of its own. Tells whether it does.
+    pub fn release(&mut self, dna: &Dna, count: usize, varied: bool) -> Result<bool, String> {
+        if !(1..=MOST_RELEASED).contains(&count) {
+            return Err(format!("from 1 to {MOST_RELEASED} can be released at once"));
+        }
+        let _ = self.keeper.finish();
+        let apart = reached(&self.keeper.folder, &self.run).is_some_and(|tick| tick > self.world.tick);
+        if apart {
+            self.run = new_run(&self.world.settings);
+        }
+        self.world.release(dna, count, varied);
+        self.kept.1 = -1; // even if no tick has passed since it was last saved
+        self.afresh();
+        Ok(apart)
     }
 
     pub fn trouble(&self) -> Option<String> {
@@ -273,6 +294,7 @@ pub struct Stage {
     /// How many are waiting to look at the world or change it. The world lets them go first.
     waiting: AtomicUsize,
     pub keeper: Keeper,
+    pub zoo: Zoo,
     /// What the museum page looked at last.
     pub desk: Mutex<Desk>,
 }
@@ -286,9 +308,15 @@ pub struct Desk {
 
 impl Stage {
     /// Start the thread that runs a world.
-    pub fn open(play: Play, keeper: Keeper) -> Arc<Self> {
-        let stage =
-            Arc::new(Stage { play: Mutex::new(play), news: Condvar::new(), waiting: AtomicUsize::new(0), keeper, desk: Mutex::default() });
+    pub fn open(play: Play, keeper: Keeper, zoo: Zoo) -> Arc<Self> {
+        let stage = Arc::new(Stage {
+            play: Mutex::new(play),
+            news: Condvar::new(),
+            waiting: AtomicUsize::new(0),
+            keeper,
+            zoo,
+            desk: Mutex::default(),
+        });
         let own = stage.clone();
         std::thread::spawn(move || own.run());
         stage
@@ -348,11 +376,13 @@ impl Stage {
 mod tests {
     use super::*;
     use crate::saves::{list, read, tests::Folder};
+    use engine::genome::split;
 
     fn open(name: &str) -> (Folder, Arc<Stage>) {
         let folder = Folder::new(name);
         let keeper = Keeper::new(folder.0.clone());
-        (folder, Stage::open(Play::new(world(), keeper.clone()), keeper))
+        let zoo = Zoo::new(folder.0.join("zoo"));
+        (folder, Stage::open(Play::new(world(), keeper.clone()), keeper, zoo))
     }
 
     fn world() -> Settings {
@@ -444,6 +474,36 @@ mod tests {
             play.step();
         }
         assert!(play.world.to_json() == end.to_json(), "it takes the same path again");
+    }
+
+    #[test]
+    fn releasing_after_going_back_starts_a_run_of_its_own() {
+        let folder = Folder::new("apart");
+        let keeper = Keeper::new(folder.0.clone());
+        let mut play = Play::new(world(), keeper.clone());
+        let dna = split(&Rules::usual().starters.fish);
+        assert_eq!(play.release(&dna, 0, false), Err("from 1 to 200 can be released at once".into()));
+        (0..300).for_each(|_| play.step());
+        play.save(Why::ByHand);
+        (0..100).for_each(|_| play.step());
+        play.keep();
+        let (run, before) = (play.run.clone(), play.world.living.len());
+        assert_eq!(play.release(&dna, 12, false), Ok(false), "nothing is saved beyond this point");
+        assert_eq!((&play.run, play.world.living.len()), (&run, before + 12));
+        play.keep();
+        keeper.finish().unwrap();
+        assert_eq!(read(&folder.0, &run, "latest").unwrap().world.living.len(), before + 12, "they are in the save");
+
+        let mut back = Play::go_on_with(read(&folder.0, &run, "saved-000000300").unwrap(), keeper.clone());
+        assert_eq!(back.release(&dna, 12, true), Ok(true));
+        assert_ne!(back.run, run);
+        (0..50).for_each(|_| back.step());
+        back.keep();
+        keeper.finish().unwrap();
+        assert_eq!(list(&folder.0).len(), 2);
+        assert_eq!(reached(&folder.0, &run), Some(400), "the old one is as it was");
+        let again = World::from_json(&back.world.to_json()).unwrap();
+        assert!(again.family.origins.contains(&"creatures released by hand".to_string()));
     }
 
     #[test]

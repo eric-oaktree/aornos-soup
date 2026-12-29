@@ -91,6 +91,8 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <button id="new">New world…</button>
   <button id="save" title="Keep the world as it is now, to come back to">Save</button>
   <button id="open" title="Go on with another world, or back to an earlier point of this one">Load…</button>
+  <a href="/breeder" title="Breed creatures by picking the parents yourself">Breeder</a>
+  <a href="/zoo" title="The creatures you keep">Zoo</a>
   <a href="/museum" title="The fossils of this world, and the family tree they reveal">Museum</a>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
@@ -109,13 +111,13 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <aside>
     <div id="counts">
       <div class="dim" id="hint">Click a creature on the map to inspect it, or pick a species below to visit one.</div>
-      <div class="card" id="empty" hidden>Nothing lives here.</div>
+      <div class="card" id="empty" hidden>Nothing lives here. Release something from your <a href="/zoo">zoo</a> or the <a href="/breeder">breeder</a>.</div>
       <div class="card" id="charts"><label class="span dim">Show <select id="span"><option value="recent">lately</option><option value="whole">the whole run</option></select></label></div>
       <div class="dim" id="news"></div>
     </div>
     <section class="card" id="popup" aria-label="The creature you picked" hidden>
       <header><h2 id="name"></h2><button id="close" aria-label="Close" title="Close (Esc)">✕</button>
-        <div><button id="another">Another like it</button></div></header>
+        <div><button id="another">Another like it</button><button id="keep" title="Keep it, to breed from or release into any world">Add to zoo</button><a id="breed" style="align-self:center" title="Use it as a parent in the breeder">Breed from it</a></div></header>
       <div id="fate" role="status" hidden>This creature has died.</div>
       <div id="picked"></div>
     </section>
@@ -733,6 +735,8 @@ async function inspect(id) {
   if (c.alive === false) {    // leave what was known about it on show
     dead = true
     el('fate').hidden = false
+    el('keep').disabled = true
+    el('breed').removeAttribute('href')
     const landing = flight
     follow(false)
     flight = landing
@@ -742,6 +746,9 @@ async function inspect(id) {
   if (!fresh && el('picked').matches(':active')) return    // don't replace a link while it's being clicked
   el('name').textContent = c.name ?? 'Creature'
   el('another').hidden = !c.name
+  el('keep').textContent = c.kept ? 'In your zoo' : 'Add to zoo'
+  el('keep').disabled = c.kept
+  el('breed').href = `/world/breed?id=${id}`
   // The HTML is built by the server from numbers only.
   const open = el('picked').querySelector('details')?.open
   const focused = el('picked').contains(document.activeElement) ? document.activeElement.localName : null
@@ -764,6 +771,17 @@ function dismiss() {
 }
 el('close').onclick = dismiss
 
+el('keep').onclick = async () => {
+  const id = picked
+  el('keep').disabled = true
+  try {
+    await ask(`/world/keep?id=${id}`, 'POST')
+    if (id === picked) el('keep').textContent = 'In your zoo'
+  } catch (error) {
+    say(`It can’t be kept: ${error.message}.`)
+    if (id === picked) el('keep').disabled = dead
+  }
+}
 el('another').onclick = () => visit(el('name').textContent)
 
 let following = false
@@ -1061,6 +1079,11 @@ function frame(now) {
 let kept = 'counts'
 try { kept = localStorage.getItem('panel') ?? kept } catch {}
 showPanel(kept)
+const released = Number(new URLSearchParams(location.search).get('released'))
+if (released) {
+  say(`Released ${released.toLocaleString()} into the world.` + (location.search.includes('apart') ? ' It goes on as a world of its own, as the old one had already been further.' : ''))
+  window.history.replaceState(null, '', '/world')    // so that loading the page again doesn't say so again
+}
 requestAnimationFrame(frame)
 </script>
 </html>

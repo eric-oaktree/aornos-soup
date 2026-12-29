@@ -56,7 +56,7 @@ td + td { text-align:right; font-variant-numeric:tabular-nums }
   <label><input type="checkbox" id="life"> Colors in life</label>
   <label title="Mark the first find of each new thing, and the record holders"><input type="checkbox" id="tags" checked> Tags</label>
   <button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button><button id="fit" title="Fit the tree to the window">Fit</button><button id="up" hidden>← Whole tree</button>
-  <a href="/world">World</a>
+  <a href="/world">World</a><a href="/breeder">Breeder</a><a href="/zoo">Zoo</a>
   <span class="dim" id="count" role="status"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
@@ -252,6 +252,20 @@ function pick(node) {
   svg.transition().duration(700).call(zoom.transform, d3.zoomIdentity.translate(width / 2 - node.x * k, height / 2 - node.y * k).scale(k))
 }
 
+// What can be done with a fossil besides looking at it.
+function offerKeeping(panel, f) {
+  const row = panel.append('p'), where = `?run=${encodeURIComponent(data.run)}&id=${f.id}`
+  row.append('button').attr('title', 'Keep it, to breed from or release into any world').text('Add to zoo').on('click', async event => {
+    const button = d3.select(event.currentTarget)
+    try {
+      const reply = await fetch('/museum/keep' + where, {method: 'POST'}), told = await reply.json()
+      button.text(reply.ok ? 'In your zoo' : `It can’t be kept: ${told.error}`).attr('disabled', '')
+    } catch { button.text('The program isn’t running') }
+  })
+  row.append('span').text(' ')
+  row.append('a').attr('href', '/museum/breed' + where).text('Breed from it')
+}
+
 // Show only what is below one species or fossil, with all the detail there is room for.
 function open(node) {
   from = node?.data.id ?? ''
@@ -309,6 +323,7 @@ function describe() {
     figure.append('figcaption').text(caption)
   }
   say('p', `Lived from tick ${f.born.toLocaleString()} to ${f.died.toLocaleString()} and had ${f.children} ${f.children === 1 ? 'child' : 'children'}. Cause of death: ${f.cause}. Found in ${f.found}.` + alive)
+  offerKeeping(panel, f)
   const table = (title, rows) => {
     say('h3', title)
     const row = panel.append('table').selectAll('tr').data(rows).join('tr')
@@ -371,6 +386,7 @@ function describeSpecies(panel, say) {
     const figure = pair.append('figure')
     figure.append('img').attr('class', 'stone').attr('src', picture(f.svg)).attr('alt', caption)
     figure.append('figcaption').text(caption)
+    offerKeeping(figure, f)
   }
   say('p', `Found from tick ${tick(node.born)} to ${tick(node.last)}, a span of ${tick(node.last - node.born)}. `
     + (node.living ? `${tick(node.living)} alive ${data.now ? 'now' : 'when it was last saved'}.` : 'None alive.'))

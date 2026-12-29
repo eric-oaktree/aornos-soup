@@ -19,7 +19,7 @@ const ROWS: usize = 40;
 const FOODS: [&str; 6] = ["light", "plants", "fruit", "animals", "remains", "broth"];
 
 /// A whole number with commas.
-fn whole(n: i64) -> String {
+pub fn whole(n: i64) -> String {
     let digits = n.abs().to_string();
     let groups: Vec<&str> = digits.as_bytes().rchunks(3).rev().map(|g| std::str::from_utf8(g).expect("digits")).collect();
     format!("{}{}", if n < 0 { "-" } else { "" }, groups.join(","))

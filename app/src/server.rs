@@ -1,26 +1,39 @@
 //! The pages, and what they ask for.
 use crate::museum::{self, Dig, Notes};
 use crate::play::{Desk, Play, Stage};
+use crate::report::whole;
 use crate::saves::{self, Why};
-use crate::{report, settings, view};
+use crate::zoo::{decode, encode};
+use crate::{breeder, report, settings, view};
+use engine::chance::Dice;
+use engine::creature::Design;
+use engine::genome::Dna;
+use engine::names::name;
+use engine::rules::Rules;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const HTML: &str = "text/html; charset=utf-8";
 /// (address, type, contents), all built in, so that the program is one file.
-const FILES: [(&str, &str, &[u8]); 9] = [
+const FILES: [(&str, &str, &[u8]); 10] = [
     ("/", HTML, include_bytes!("../pages/world.html")),
     ("/world", HTML, include_bytes!("../pages/world.html")),
     ("/museum", HTML, include_bytes!("../pages/museum.html")),
     ("/static/d3.min.js", "text/javascript; charset=utf-8", include_bytes!("../../d3.min.js")),
+    ("/static/pages.css", "text/css; charset=utf-8", include_bytes!("../pages/pages.css")),
     ("/static/aornos.css", "text/css; charset=utf-8", include_bytes!("../../static/aornos.css")),
     ("/static/theme.js", "text/javascript; charset=utf-8", include_bytes!("../../static/theme.js")),
     ("/static/logo.svg", "image/svg+xml", include_bytes!("../../static/logo.svg")),
     ("/static/ibm-plex-sans.woff2", "font/woff2", include_bytes!("../../static/ibm-plex-sans.woff2")),
     ("/static/marcellus.woff2", "font/woff2", include_bytes!("../../static/marcellus.woff2")),
 ];
+
+/// Most bytes that a form may send.
+const MAX_FORM: u64 = 10_000;
 
 type Query = HashMap<String, String>;
 
@@ -82,6 +95,73 @@ fn written(stage: &Stage, query: &Query) -> Result<(String, String), String> {
     })
 }
 
+/// The DNA and species of a living creature, and where it is from.
+fn living(stage: &Stage, query: &Query) -> Result<(Dna, String, String), String> {
+    let (id, play) = (number::<u64>(query, "id")?.unwrap_or(0), stage.peek()?);
+    let w = &play.world;
+    let c = w.living.iter().map(|i| &w.bodies[*i]).find(|c| c.id == id).ok_or("that creature has died")?;
+    let origin = format!("From the world with seed {} at tick {}, generation {}.", w.settings.seed, whole(w.tick), whole(c.generation));
+    Ok((c.design.dna.clone(), c.species.to_string(), origin))
+}
+
+/// The same for a fossil.
+fn fossil(stage: &Stage, query: &Query) -> Result<(Dna, String, String), String> {
+    let id = number::<u64>(query, "id")?.unwrap_or(0);
+    dig(stage, query.get("run").map_or("", |v| v), |dig, _, _| {
+        let f = dig.fossils.iter().find(|f| f.id == id).ok_or("that fossil has worn away")?;
+        let (born, died) = (whole(f.born), whole(f.died));
+        let origin = format!("A fossil from the world with seed {}, where it lived from tick {born} to {died}.", dig.settings.seed);
+        Ok((f.dna.clone(), f.species.to_string(), origin))
+    })?
+}
+
+/// A page to show, or another to go to.
+enum Page {
+    Show(String),
+    Go(String),
+}
+
+/// The breeder and the zoo, whose pages are made here.
+fn pages(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option<Page>, String> {
+    let rules = Rules::usual();
+    let (text, zoo) = (|name| query.get(name).map_or("", |v| v), &stage.zoo);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_nanos() as u64);
+    let mut rng = Dice::new(nanos, 0, 0, 0);
+    let dna = || if text("dna").is_empty() { zoo.read("walker").map(|e| e.dna) } else { decode(text("dna")) };
+    let release = |dna: &Dna, count: usize, varied: bool| -> Result<Page, String> {
+        let apart = stage.enter()?.release(dna, count, varied)?;
+        Ok(Page::Go(format!("/world?released={count}{}", if apart { "&apart=1" } else { "" })))
+    };
+    Ok(Some(match (post, path) {
+        (false, "/breeder") => Page::Show(breeder::breed(dna()?, &rules, &mut rng)),
+        (false, "/breeder/drift") => Page::Show(breeder::drift(dna()?, &rules, &mut rng)),
+        (false, "/breeder/random") => Page::Go(format!("/breeder?dna={}", encode(&breeder::random(&mut rng)))),
+        (false, "/world/breed") => Page::Go(format!("/breeder?dna={}", encode(&living(stage, query)?.0))),
+        (false, "/museum/breed") => Page::Go(format!("/breeder?dna={}", encode(&fossil(stage, query)?.0))),
+        (true, "/breeder/release") => release(&dna()?, breeder::RELEASED, false)?,
+        (true, "/breeder/keep") => {
+            let dna = dna()?;
+            let species = name(&Design::new(dna.clone(), &rules));
+            Page::Go(format!("/zoo?id={}", zoo.keep(&dna, &species, "From the breeder.".into())?))
+        }
+        (false, "/zoo") if text("id").is_empty() => Page::Show(breeder::zoo(zoo, &rules)),
+        (false, "/zoo") => Page::Show(breeder::closely(&zoo.read(text("id"))?, &rules)),
+        (true, "/zoo/release") => {
+            let count = number(query, "count")?.unwrap_or(breeder::RELEASED);
+            release(&zoo.read(text("id"))?.dna, count, text("id") == "first-cell")?
+        }
+        (true, "/zoo/rename") => {
+            zoo.rename(text("id"), text("name"))?;
+            Page::Go(format!("/zoo?id={}", text("id")))
+        }
+        (true, "/zoo/remove") => {
+            zoo.remove(text("id"))?;
+            Page::Go("/zoo".into())
+        }
+        _ => return Ok(None),
+    }))
+}
+
 fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option<Value>, String> {
     Ok(Some(match (post, path) {
         (false, "/world/playing") => view::playing(&*stage.enter()?),
@@ -92,7 +172,7 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
         }
         (false, "/world/ground") => view::ground(&*stage.enter()?),
         (false, "/world/species") => view::species(&*stage.enter()?),
-        (false, "/world/creature") => view::creature(&*stage.enter()?, number(query, "id")?.unwrap_or(0)),
+        (false, "/world/creature") => view::creature(&*stage.enter()?, number(query, "id")?.unwrap_or(0), &stage.zoo),
         (false, "/world/options") => {
             let play = stage.enter()?;
             settings::options(&play.world.settings, &play.world.rules.usual)
@@ -138,6 +218,14 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
                 told["now"] = json!(now);
                 told
             })?
+        }
+        (true, "/world/keep") => {
+            let (dna, species, origin) = living(stage, query)?;
+            json!({ "key": stage.zoo.keep(&dna, &species, origin)? })
+        }
+        (true, "/museum/keep") => {
+            let (dna, species, origin) = fossil(stage, query)?;
+            json!({ "key": stage.zoo.keep(&dna, &species, origin)? })
         }
         (true, "/world/save") => {
             let tick = {
@@ -191,14 +279,31 @@ fn ours(request: &Request) -> bool {
     ["127.0.0.1", "localhost"].contains(&name) && (own || *request.method() == Method::Get)
 }
 
-fn respond(stage: &Stage, request: Request) {
+fn respond(stage: &Stage, mut request: Request) {
     let url = request.url().to_string();
-    let (path, query) = parse(&url);
+    let (path, mut query) = parse(&url);
     let post = *request.method() == Method::Post;
     let (status, kind, body) = if !ours(&request) {
         (403, "text/plain", b"Forbidden".to_vec())
     } else if let Some((_, kind, file)) = FILES.iter().find(|(address, ..)| !post && *address == path) {
         (200, *kind, file.to_vec())
+    } else if let Some(page) = {
+        if post {
+            // The fields of a form.
+            let mut form = String::new();
+            let _ = request.as_reader().take(MAX_FORM).read_to_string(&mut form);
+            query.extend(parse(&format!("?{form}")).1);
+        }
+        pages(stage, post, path, &query).transpose()
+    } {
+        match page {
+            Ok(Page::Show(page)) => (200, HTML, page.into_bytes()),
+            Ok(Page::Go(to)) => {
+                let _ = request.respond(Response::empty(303).with_header(header("Location", &to)));
+                return;
+            }
+            Err(why) => (400, HTML, breeder::trouble(&why).into_bytes()),
+        }
     } else if !post && path == "/museum/report" {
         match written(stage, &query) {
             Ok((name, text)) => {

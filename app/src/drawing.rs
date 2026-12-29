@@ -326,10 +326,20 @@ pub fn svg(parts: &[Part], eaten: u32, rules: &Rules) -> String {
     draw(parts, eaten, frame(parts), rules)
 }
 
+/// The side of a square that a body fills, however small it is.
+pub fn extent(parts: &[Part]) -> f64 {
+    let [left, top, right, bottom] = bounds(parts);
+    (right - left).max(bottom - top) * 1.2 + 4.0
+}
+
 /// A picture that a whole body fills, however small it is.
 pub fn close_up(parts: &[Part], rules: &Rules) -> String {
+    framed(parts, extent(parts), rules)
+}
+
+/// A picture of a body in the middle of a square with this side.
+pub fn framed(parts: &[Part], side: f64, rules: &Rules) -> String {
     let [left, top, right, bottom] = bounds(parts);
-    let side = (right - left).max(bottom - top) * 1.2 + 4.0;
     draw(parts, 0, ((left + right - side) / 2.0, (top + bottom - side) / 2.0, side), rules)
 }
 

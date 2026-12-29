@@ -1,4 +1,5 @@
 //! Watch a world evolve in the browser.
+mod breeder;
 mod drawing;
 mod museum;
 mod panel;
@@ -8,6 +9,7 @@ mod saves;
 mod server;
 mod settings;
 mod view;
+mod zoo;
 
 use engine::rules::Rules;
 use engine::settings::Settings;
@@ -19,6 +21,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{exit, Command};
 use tiny_http::Server;
+use zoo::Zoo;
 
 const HELP: &str = "Watch creatures evolve.
 
@@ -26,6 +29,7 @@ const HELP: &str = "Watch creatures evolve.
     aornos-soup --seed N        start the same world every time
     aornos-soup --load latest   go on with the last world
     aornos-soup --worlds DIR    keep worlds in this folder
+    aornos-soup --zoo DIR       keep the creatures of your zoo in this one
     aornos-soup report          describe the last world in words, for a person or an LLM to read
     aornos-soup report RUN      describe another one
     aornos-soup report --fossils   with only what its fossils show
@@ -41,7 +45,7 @@ fn load(folder: &Path, name: &str) -> Saved {
 
 /// Print a report.
 fn describe(mut args: impl Iterator<Item = String>) {
-    let (mut run, mut truth, mut folder) = ("latest".to_string(), true, saves::usual_folder());
+    let (mut run, mut truth, mut folder) = ("latest".to_string(), true, saves::usual_folder("worlds"));
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--fossils" => truth = false,
@@ -74,7 +78,7 @@ fn main() {
         return describe(std::env::args().skip(2));
     }
     let (mut port, mut open, mut chosen, mut loaded) = (8017u16, true, HashMap::new(), None);
-    let mut folder = saves::usual_folder();
+    let (mut folder, mut zoo) = (saves::usual_folder("worlds"), saves::usual_folder("zoo"));
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| fail(&format!("{arg} needs a value")));
@@ -83,6 +87,7 @@ fn main() {
             "--seed" => drop(chosen.insert("seed".to_string(), value())),
             "--load" => loaded = Some(value()),
             "--worlds" => folder = Some(value().into()),
+            "--zoo" => zoo = Some(value().into()),
             "--no-open" => open = false,
             "--help" | "-h" => return println!("{HELP}"),
             _ => fail(&format!("I don't know {arg}.\n\n{HELP}")),
@@ -99,7 +104,8 @@ fn main() {
     let address = format!("http://{}/world", server.server_addr());
     println!("Running at {address} with seed {} (Ctrl+C to stop)", play.world.settings.seed);
     println!("Worlds are kept in {}", keeper.folder.display());
-    let stage = Stage::open(play, keeper);
+    let stage =
+        Stage::open(play, keeper, Zoo::new(zoo.unwrap_or_else(|| fail("I can't tell where to keep your zoo. Name a folder with --zoo."))));
     let own = stage.clone();
     let stopped = ctrlc::set_handler(move || {
         if let Ok(mut play) = own.enter() {

@@ -80,15 +80,15 @@ fn fine(name: &str) -> Result<&str, String> {
     plain.then_some(name).ok_or_else(|| "there is no such save".into())
 }
 
-/// Where a person's worlds are kept, unless they say otherwise.
-pub fn usual_folder() -> Option<PathBuf> {
+/// Where a person's `worlds` or `zoo` is kept, unless they say otherwise.
+pub fn usual_folder(name: &str) -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        Some(var("HOME")?.join("Library/Application Support/Aornos Soup/worlds"))
+        Some(var("HOME")?.join("Library/Application Support/Aornos Soup").join(name))
     } else if cfg!(windows) {
-        Some(var("APPDATA")?.join("Aornos Soup/worlds"))
+        Some(var("APPDATA")?.join("Aornos Soup").join(name))
     } else {
-        Some(var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("aornos-soup/worlds"))
+        Some(var("XDG_DATA_HOME").or_else(|| Some(var("HOME")?.join(".local/share")))?.join("aornos-soup").join(name))
     }
 }
 
@@ -210,6 +210,12 @@ pub fn farthest(folder: &Path, run: &str) -> Result<String, String> {
         (summary["format"] == FORMAT).then(|| (summary["tick"].as_i64(), file))
     });
     ticks.max().map(|(_, file)| file).ok_or_else(|| "it has no save that this version can open".into())
+}
+
+/// The last tick that a run is known to have reached, by any save of it.
+pub fn reached(folder: &Path, run: &str) -> Option<i64> {
+    let own = folder.join(fine(run).ok()?);
+    files(&own).into_iter().filter_map(|file| first_line(&own.join(format!("{file}{ENDING}")))?["tick"].as_i64()).max()
 }
 
 /// Delete all saves of a run. Anything else in its folder stays, and so does the folder then.

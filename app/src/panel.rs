@@ -1,6 +1,6 @@
 //! What the page says about the creature you picked, as HTML.
 use crate::drawing::{grazed, looks, svg};
-use engine::body::{Kind, Kinds, KINDS};
+use engine::body::{Kind, Kinds, Vitals, KINDS};
 use engine::creature::{kinds, Design};
 use engine::genome::mutability;
 use engine::living::{Creature, Role};
@@ -112,7 +112,7 @@ fn network(d: &Design, rules: &Rules) -> String {
 
 /// The nervous system as a picture, with every number in a list folded away underneath. `reflex` is whether mouths feed by themselves in
 /// its world, unless a wire works them.
-fn wiring(d: &Design, reflex: bool, rules: &Rules) -> String {
+pub fn wiring(d: &Design, reflex: bool, rules: &Rules) -> String {
     let nerves = &d.nerves;
     let mut lines: Vec<String> = nerves
         .neurons
@@ -136,6 +136,56 @@ fn wiring(d: &Design, reflex: bool, rules: &Rules) -> String {
         network(d, rules),
         lines.join("<br>")
     )
+}
+
+/// What a body can do, leaving out what it can't.
+pub fn abilities(v: &Vitals) -> impl Iterator<Item = (&'static str, f64)> {
+    let t = &v.traits;
+    let all = [
+        ("Mass", v.mass),
+        ("Speed", v.speed),
+        ("Swim", v.swim),
+        ("Grip", v.grip),
+        ("Breathe air", v.breathe_air),
+        ("Breathe water", v.breathe_water),
+        ("Attack", v.attack),
+        ("Bite", v.bite),
+        ("Digest leaf", v.digest_leaf),
+        ("Digest flesh", v.digest_flesh),
+        ("Armor", v.armor),
+        ("Light", v.light),
+        ("Roots", v.roots),
+        ("Buried", v.buried),
+        ("Height", v.height),
+        ("Scales", v.scales),
+        ("Poison", v.poison),
+        ("Antidote", v.antidote),
+        ("Bitter", v.bitter),
+        ("Fussy", v.fussy),
+        ("Masked", v.masked),
+        ("Lure", v.lure),
+        ("Stink", v.stink),
+        ("Hearing", v.hearing),
+        ("Vision range", v.vision_range),
+        ("Vision angle", v.vision_angle),
+        ("Smell range", v.smell_range),
+        ("Smell sides", v.smell_sides),
+        ("Feels current", v.feels_current),
+        ("Metabolic pace", t.metabolic_pace),
+        ("Muscle power", t.muscle_power),
+        ("Energy store", t.energy_store),
+        ("Breeding reserve", t.breeding_reserve),
+        ("Child energy", t.child_energy),
+        ("Dormancy", t.dormancy),
+        ("Birth size", t.birth_size),
+    ];
+    all.into_iter().filter(|(_, value)| *value != 0.0)
+}
+
+/// The parts that a body has, counted.
+pub fn describe(d: &Design) -> String {
+    let plan = d.plan.iter().zip(KINDS).filter(|(n, _)| **n > 0);
+    plan.map(|(n, kind)| format!("{n} {kind}")).collect::<Vec<_>>().join(", ")
 }
 
 /// All there is to tell about a living creature.
@@ -192,56 +242,16 @@ pub fn about(c: &Creature, origins: bool, rules: &Rules) -> String {
     } else {
         tell("Young to care for", c.young.len().to_string());
     }
-    let t = &v.traits;
-    let abilities = [
-        ("Mass", v.mass),
-        ("Speed", v.speed),
-        ("Swim", v.swim),
-        ("Grip", v.grip),
-        ("Breathe air", v.breathe_air),
-        ("Breathe water", v.breathe_water),
-        ("Attack", v.attack),
-        ("Bite", v.bite),
-        ("Digest leaf", v.digest_leaf),
-        ("Digest flesh", v.digest_flesh),
-        ("Armor", v.armor),
-        ("Light", v.light),
-        ("Roots", v.roots),
-        ("Buried", v.buried),
-        ("Height", v.height),
-        ("Scales", v.scales),
-        ("Poison", v.poison),
-        ("Antidote", v.antidote),
-        ("Bitter", v.bitter),
-        ("Fussy", v.fussy),
-        ("Masked", v.masked),
-        ("Lure", v.lure),
-        ("Stink", v.stink),
-        ("Hearing", v.hearing),
-        ("Vision range", v.vision_range),
-        ("Vision angle", v.vision_angle),
-        ("Smell range", v.smell_range),
-        ("Smell sides", v.smell_sides),
-        ("Feels current", v.feels_current),
-        ("Metabolic pace", t.metabolic_pace),
-        ("Muscle power", t.muscle_power),
-        ("Energy store", t.energy_store),
-        ("Breeding reserve", t.breeding_reserve),
-        ("Child energy", t.child_energy),
-        ("Dormancy", t.dormancy),
-        ("Birth size", t.birth_size),
-    ];
-    for (name, value) in abilities.into_iter().filter(|(_, value)| *value != 0.0) {
+    for (name, value) in abilities(v) {
         tell(name, format!("{value:.1}"));
     }
     let rows: String = facts.iter().map(|(name, value)| format!("<tr><td>{name}</td><td>{value}</td></tr>")).collect();
-    let plan: Vec<String> = d.plan.iter().zip(KINDS).filter(|(n, _)| **n > 0).map(|(n, kind)| format!("{n} {kind}")).collect();
     format!(
         r#"{}<h2>{}</h2><div class="dim">{} genes: {}</div><table>{rows}</table>{}"#,
         svg(&d.parts, grazed(c), rules),
         way(role),
         d.dna.len(),
-        plan.join(", "),
+        describe(d),
         wiring(d, origins, rules)
     )
 }
