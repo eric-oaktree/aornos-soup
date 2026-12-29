@@ -1,0 +1,87 @@
+name: Release
+
+# A tag such as v0.2.0 builds the app for every platform and makes a release page with the notes in docs/releases.
+# Pull requests that touch this file only build and try it.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: mac-apple-silicon }
+          - { os: macos-15-intel, name: mac-intel }
+          - { os: ubuntu-22.04, name: linux-x64 }         # an older one, so that it also runs on older systems
+          - { os: ubuntu-22.04-arm, name: linux-arm64 }
+          - { os: windows-2022, name: windows-x64, ending: .exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      NAME: aornos-soup-${{ matrix.name }}
+      PROGRAM: aornos-soup${{ matrix.ending }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag, the version and the notes agree
+        if: github.ref_type == 'tag'
+        run: |
+          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" app/Cargo.toml
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
+      - name: Build
+        working-directory: app
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --release --locked
+      - name: Pack
+        run: |
+          mkdir -p "$NAME/licenses" out
+          cp "app/target/release/$PROGRAM" LICENSE "$NAME/"
+          cp d3.LICENSE static/*.OFL.txt "$NAME/licenses/"
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "out/$NAME.zip" "$NAME"; else tar -czf "out/$NAME.tar.gz" "$NAME"; fi
+      - name: Try it
+        run: |
+          "$NAME/$PROGRAM" batch --seeds 1 --to 3000 --out tried
+          mkdir same && cp tried/seed-1.jsonl "same/$NAME.jsonl"
+          "$NAME/$PROGRAM" --no-open --port 8017 --worlds w --zoo z &
+          curl -sSf --retry 20 --retry-delay 1 --retry-connrefused -o page.html http://127.0.0.1:8017/world
+          kill $!
+      - uses: actions/upload-artifact@v7
+        with: { name: 'out-${{ matrix.name }}', path: out }
+      - uses: actions/upload-artifact@v7
+        with: { name: 'same-${{ matrix.name }}', path: same }
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: got }
+      - name: Check that every platform grew the same world
+        run: |
+          sha256sum got/same-*/*.jsonl
+          test "$(ls got/same-*/*.jsonl | wc -l)" = 5
+          test "$(sha256sum got/same-*/*.jsonl | cut -d' ' -f1 | sort -u | wc -l)" = 1
+      - name: Add checksums
+        run: |
+          mkdir out && cp got/out-*/* out/
+          cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Make the release page
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Aornos Soup ${GITHUB_REF_NAME#v}" --notes-file "docs/releases/$GITHUB_REF_NAME.md"

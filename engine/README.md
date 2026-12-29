@@ -1,6 +1,6 @@
 # The 0.2.0 engine
 
-A port of the simulation to Rust, planned in [the spec](../docs/spec-0.2.0.md). It isn't used by the app yet. It does all that 0.1.4 does in a
+A port of the simulation to Rust, planned in [the spec](../docs/spec-0.2.0.md). [The app](../app/README.md) runs on it. It does all that 0.1.4 does in a
 tick, one creature at a time (`World::step`), and gets exactly the same worlds. It also has the tick of 0.2.0, in which everyone acts at once
 (`World::step_together`), on as many threads as you give it. It leaves out what only watches: the family tree, the chronicle, and all of a fossil but its name.
 
