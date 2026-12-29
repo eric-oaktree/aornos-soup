@@ -14,9 +14,10 @@ use crate::nerves::{first_wires, inherit, innate_go, reflex, SENSES};
 use crate::rules::Rules;
 use crate::settings::{Settings, Start};
 use crate::terrain::Terrain;
+use crate::threads::{Pace, Pool};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
-use std::rc::Rc;
+use std::sync::Arc;
 
 mod together;
 
@@ -46,11 +47,11 @@ impl Grid {
 }
 
 /// The latest of a way of life to raise two children: its role and whether it lives in water, its DNA and its species.
-pub type Niche = (Role, bool, Dna, Rc<str>);
+pub type Niche = (Role, bool, Dna, Arc<str>);
 
 #[derive(Clone)]
 pub struct World {
-    pub rules: Rc<Rules>,
+    pub rules: Arc<Rules>,
     pub settings: Settings,
     pub rng: Mersenne,
     /// Fossils have dice of their own, so that they don't change history.
@@ -70,10 +71,10 @@ pub struct World {
     pub next_id: u64,
     pub next_dead: u64,
     /// For each patch of ground, how much it is worn for each kind, by the first word of its name.
-    pub wear: Vec<BTreeMap<Rc<str>, f64>>,
+    pub wear: Vec<BTreeMap<Arc<str>, f64>>,
     pub species: Species,
     /// The names of the fossils there are, oldest first.
-    pub fossils: Vec<Rc<str>>,
+    pub fossils: Vec<Arc<str>>,
     pub niches: Vec<Niche>,
     // These follow from the settings and the tick.
     origins: bool,
@@ -100,6 +101,9 @@ pub struct World {
     pub only: Option<u64>,
     /// What others can see of each creature, by its place in `bodies`, as things were when the tick began.
     seen: Vec<together::Seen>,
+    pool: Arc<Pool>,
+    /// How many threads of the pool to use.
+    pace: Pace,
 }
 
 /// What dice are thrown for.
@@ -163,7 +167,7 @@ const NOBODY: Found = Found { gap: f64::INFINITY, direction: 0.0, who: None };
 
 impl World {
     /// A world that has everything but life. `saves` fills in the rest for one that has gone on for a while.
-    pub fn bare(settings: Settings, plain: bool, rules: Rc<Rules>, rng: Mersenne, terrain: Terrain) -> Self {
+    pub fn bare(settings: Settings, plain: bool, rules: Arc<Rules>, rng: Mersenne, terrain: Terrain) -> Self {
         let r = &rules.world;
         let origins = settings.start != Start::Classic;
         let mut settings = settings;
@@ -207,6 +211,8 @@ impl World {
             dice: None,
             only: None,
             seen: vec![],
+            pool: Arc::new(Pool::new(1)),
+            pace: Pace::new(1),
             settings,
             rules: rules.clone(),
         };
@@ -219,7 +225,7 @@ impl World {
     }
 
     pub fn new(settings: Settings, plain: bool, rules: Rules) -> Self {
-        let rules = Rc::new(rules);
+        let rules = Arc::new(rules);
         let mut rng = Mersenne::new(settings.seed);
         let terrain = Terrain::new(&settings, plain, &rules, &mut rng);
         let area = settings.width * settings.height / (rules.terrain.width * rules.terrain.height);
@@ -287,7 +293,7 @@ impl World {
     }
 
     /// Place a new creature somewhere random that suits it, if there is anywhere.
-    pub fn add(&mut self, dna: Dna, parent: Option<Rc<str>>) -> usize {
+    pub fn add(&mut self, dna: Dna, parent: Option<Arc<str>>) -> usize {
         let rules = self.rules.clone();
         let mut c = Creature::new(self.new_id(), dna, Some(1.0), &rules);
         c.facing = self.rng.between(0.0, 360.0);
@@ -417,6 +423,16 @@ impl World {
             Item::Living(i) => &self.bodies[i],
             Item::Dead(i) => &self.remains[i],
         }
+    }
+
+    /// Let `step_together` use up to this many threads, or fewer whenever that is faster. It never changes what happens.
+    pub fn use_threads(&mut self, most: usize) {
+        (self.pool, self.pace) = (Arc::new(Pool::new(most.max(1))), Pace::new(most.max(1)));
+    }
+
+    /// The same with just so many threads, even if that is slower.
+    pub fn use_exactly(&mut self, threads: usize) {
+        (self.pool, self.pace) = (Arc::new(Pool::new(threads.max(1))), Pace::fixed(threads.max(1)));
     }
 
     // --- one tick ---

@@ -5,6 +5,7 @@
 //! them want. So the order in which creatures get their turn doesn't matter, and they can have it on any thread.
 use super::*;
 use crate::living::Source;
+use std::time::Instant;
 
 /// What others can tell about a creature from the outside, as it was when the tick began.
 #[derive(Clone, Debug, Default)]
@@ -275,31 +276,51 @@ impl World {
     /// One tick in which everyone acts at once, as in 0.2.0.
     pub fn step_together(&mut self) {
         self.own_dice = true;
+        let (began, living) = (Instant::now(), self.living.len());
         let order = self.begin();
         self.look_around();
-        let mut bodies = std::mem::take(&mut self.bodies);
-        let mut deeds = vec![];
-        for i in &self.living {
-            let c = &mut bodies[*i];
-            if self.only.is_none_or(|only| only == c.id) && c.alive() {
-                self.take_turn(c, *i, &mut deeds);
-            }
-        }
-        self.bodies = bodies;
+        let deeds = self.take_turns();
         self.settle(deeds);
         let newborns = self.breed_together();
         self.end(order, newborns);
+        self.pace.note(began.elapsed().as_secs_f64() / living.max(1) as f64);
     }
 
     /// Take down how everyone is now.
     fn look_around(&mut self) {
-        self.seen.resize_with(self.bodies.len(), Seen::default);
-        for i in &self.free {
-            (self.seen[*i].id, self.seen[*i].alive) = (0, false);
-        }
-        for i in &self.living {
-            self.seen[*i] = Seen::new(&self.bodies[*i], &self.rules);
-        }
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.resize_with(self.bodies.len(), Seen::default);
+        self.pool.chunks_mut(self.pace.threads(), &mut seen, 64, |from, seen| {
+            for (seen, c) in seen.iter_mut().zip(&self.bodies[from..]) {
+                if c.id == 0 {
+                    (seen.id, seen.alive) = (0, false); // nobody is there
+                } else {
+                    *seen = Seen::new(c, &self.rules);
+                }
+            }
+        });
+        self.seen = seen;
+    }
+
+    /// Let everyone have its turn. Returns what they do to others, in the order of their ids.
+    fn take_turns(&mut self) -> Vec<Deed> {
+        let mut bodies = std::mem::take(&mut self.bodies);
+        let mut places: Vec<Option<&mut Creature>> = bodies.iter_mut().map(Some).collect();
+        let mut turns: Vec<(usize, &mut Creature)> = self
+            .living
+            .iter()
+            .map(|i| (*i, places[*i].take().expect("nobody is in the list twice")))
+            .filter(|(_, c)| self.only.is_none_or(|only| only == c.id) && c.alive())
+            .collect();
+        let deeds = self.pool.chunks_mut(self.pace.threads(), &mut turns, 16, |_, turns| {
+            let mut deeds = vec![];
+            for (me, c) in turns {
+                self.take_turn(c, *me, &mut deeds);
+            }
+            deeds
+        });
+        self.bodies = bodies;
+        deeds.into_iter().flatten().collect()
     }
 
     // --- one creature's turn. `me` is its place. ---
@@ -993,7 +1014,8 @@ impl World {
     /// First, what each asks for, from how things are before any of it. Then each target is shared out among those that want some of it. Last,
     /// each gets what it took. Amounts are always added up in the order of the deeds, which is that of ids.
     fn settle(&mut self, deeds: Vec<Deed>) {
-        let mut claims: Vec<Claim> = deeds.iter().filter_map(|deed| self.claim(deed)).collect();
+        let ask = |_, deeds: &[Deed]| deeds.iter().filter_map(|deed| self.claim(deed)).collect::<Vec<Claim>>();
+        let mut claims: Vec<Claim> = self.pool.chunks(self.pace.threads(), &deeds, 64, ask).into_iter().flatten().collect();
 
         let place = |claim: &Claim| match claim.target {
             Item::Living(i) => (0, i),
@@ -1282,7 +1304,8 @@ impl World {
     /// whoever's place has been taken doesn't.
     fn breed_together(&mut self) -> Vec<usize> {
         let ready = |i: &&usize| self.only.is_none_or(|only| only == self.bodies[**i].id) && self.has_room(0, **i) && self.could_breed(**i);
-        let plans: Vec<Plan> = self.living.iter().filter(ready).map(|i| self.plan_child(*i)).collect();
+        let plan = |_, living: &[usize]| living.iter().filter(ready).map(|i| self.plan_child(*i)).collect::<Vec<Plan>>();
+        let plans = self.pool.chunks(self.pace.threads(), &self.living, 64, plan).into_iter().flatten().collect();
         self.bear(plans)
     }
 

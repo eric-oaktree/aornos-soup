@@ -1,7 +1,7 @@
 # 0.2.0: deep into one world, fast
 
 **Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So are milestones 2 and 3, in [engine](../engine/README.md), now with the
-rules of 0.1.4. Milestone 4 has begun.
+rules of 0.1.4. Of milestone 4, the parallel tick is there, and `run` and `batch` are still to come.
 
 ## Summary
 
@@ -60,6 +60,9 @@ estimate for the parts it left out, the first three look within reach.
 | Ten worlds of 60,000 ticks, side by side | 47–60 min | under 6 min |
 | Page while the world runs flat out | waits for the ticks | never holds the world back |
 | Largest world | 3000×3000, up to 22,500 creatures | the same |
+
+**Where it stands.** With the parallel tick, on a MacBook with an M5, a new medium world got to tick 300,000 in 141 seconds. Another at tick 20,000 did 1,564 ticks/s on one thread
+and 2,914 on eight. The saved world in the table hasn't been timed with it yet.
 
 **What to expect from threads.** For one medium world, most of the gain will come from the language and from how data is laid out. A tick
 should take 1 to 2 ms on one thread, and each time threads are handed work and waited for costs some of that. So the tick has as

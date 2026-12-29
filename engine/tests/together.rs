@@ -6,7 +6,7 @@ use engine::nerves::inherit;
 use engine::rules::Rules;
 use engine::settings::{Settings, Start};
 use engine::world::World;
-use std::rc::Rc;
+use std::sync::Arc;
 
 fn world(start: Start, size: f64, ticks: usize) -> World {
     let rules = Rules::usual();
@@ -69,7 +69,7 @@ fn fed_young(w: &World, c: &Creature, gained: &impl Fn(&Creature) -> bool) -> bo
 fn alone(w: &World, every: usize) -> [usize; 6] {
     let mut w = w.clone();
     // Broth comes at the end of a tick when all act at once, and in the middle when they take turns. So do without.
-    Rc::make_mut(&mut w.rules).world.soak = 0.0;
+    Arc::make_mut(&mut w.rules).world.soak = 0.0;
     let (mut fed, mut parents, mut tried) = ([0; 6], 0, 0);
     for id in w.living.iter().step_by(every).map(|i| w.bodies[*i].id) {
         tried += 1;
@@ -128,4 +128,21 @@ fn alone_it_is_the_same_for_oddities() {
         assert!(fed[source as usize] > 0, "nothing lived on {source:?}, so that went untested: {fed:?}");
     }
     assert!(w.remains.iter().any(|r| r.alive()));
+}
+
+#[test]
+fn threads_change_nothing() {
+    for mut w in [world(Start::Classic, 900.0, 300), oddities()] {
+        w.step_together();
+        let with = |threads: usize| {
+            let mut w = w.clone();
+            w.use_exactly(threads);
+            (0..250).for_each(|_| w.step_together());
+            look(&w)
+        };
+        let one = with(1);
+        for threads in [2, 7, 16] {
+            assert!(one == with(threads), "{threads} threads make another world");
+        }
+    }
 }

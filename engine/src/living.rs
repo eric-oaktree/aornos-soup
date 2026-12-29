@@ -6,7 +6,7 @@ use crate::maths::{cos, hypot, pow, sin, wrap};
 use crate::nerves::Memory;
 use crate::rules::Rules;
 use serde::Deserialize;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// How something makes its living.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -127,7 +127,7 @@ pub struct Creature {
     pub form: Box<Form>,
     pub memory: Memory,
     /// The name of its kind.
-    pub species: Rc<str>,
+    pub species: Arc<str>,
     pub x: f64,
     pub y: f64,
     /// In degrees.
