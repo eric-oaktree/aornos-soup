@@ -14,7 +14,7 @@ getting there now takes hours.
 - **Port first, then make it parallel.** A plain copy of today's rules is checked against Python number by number. Only
   then does the tick change, so a bug in the port can't be mistaken for a change in how life evolves.
 - **The rules have moved to Rust for good,** now that the copy matches. The microbiome, once planned for 0.1.5, will be written in Rust after the parallel tick.
-- **Bites come only from the mouth.** A creature that faces away can't bite back.
+- **Bites come only from the mouth.** A creature whose mouth isn't on its attacker can't bite back. *(In since 0.1.4.)*
 - **Nothing from 0.1 has to open in 0.2.0**, be it worlds, museum runs or zoo creatures.
 
 ## Where the time goes now
@@ -165,19 +165,16 @@ answer, and that would be enough to send two runs of one seed apart.
 
 ### Only the mouth bites
 
-Today a bite works whenever two bodies touch, whichever way the biter faces. In 0.2.0 what it bites has to be **within reach of a mouth and in front of
-its jaws**. DNA already says where each mouth sits and which way it points, so nothing new has to evolve.
+**Done in 0.1.4**, and the same in the new engine. A bite only works if a **mouth is on the food**, and it is as strong as the share of the jaws that is on it.
 
 - It goes for every meal: live prey, plants and remains, for mouths worked by nerves and by reflex alike.
-- An animal attacked from behind has to turn before it can bite back. Spikes and ramming still work all round, so spikes become a real defense for whatever
-  can't turn in time.
-- A creature with several mouths can use any that has something in front of it. A mouth on the side or the tail bites there, and only there.
-- How far to each side jaws reach is one number in the rules, to be tuned.
+- A creature that touches food elsewhere turns and shifts until a mouth is on it. That needs no nerves, so blind ones manage too. It is much faster
+  straight ahead than sideways.
+- So an animal attacked from behind usually has to turn before it can bite back. Spikes and ramming still work all round.
+- A creature with several mouths uses any that are on the food.
 
-**What to watch.** No sense tells a creature which side it is touched on, so blind ones will miss food they bump into. That could delay the first mouths, which
-every eater comes from. If it does, first try a wider reach for the smallest bodies, then a reflex that turns the head toward a touch.
-
-This comes **after** the parallel tick has been compared with today's rules, as otherwise nobody could tell which of the two changed a world.
+**Left open:** only the place of a mouth counts, not which way it points. A small creature with its mouth on something can bite it while facing away. Asking for
+the jaws to point at their food as well would make it harder for the first mouths and for hunters, so it isn't planned unless it looks wrong in the app.
 
 ### Dice
 
@@ -276,9 +273,9 @@ Each can be merged by itself, and 0.1.x goes on working until the last.
    *Go on if* the measurements make 600 ticks/s on one thread and 900 on all cores believable for a medium world. If not, rethink before porting the rest.
 2. **Bodies and DNA.** *Done.* Genes, bodies, metabolism, nerves, mating and names. *Done when* every example matches.
 3. **The plain tick.** *Done.* Terrain, the world, and reading 0.1 worlds for tests. *Done when* it matches tick by tick. The rules then move to Rust.
-4. **The parallel tick, `run` and `batch`.** *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
-5. **Only the mouth bites**, and rebalancing. 0.1.4 already asks for a mouth to be on the food, so what is left is that it has to be in front of its jaws. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
-6. **The app.** Server, pages, museum, breeder, zoo, saves, checkpoints and reports. *Done when* everything in the README works, and a world can be followed to tick 300,000.
+4. **The parallel tick, `run` and `batch`.** *Done.* *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
+5. **Rebalancing** under the parallel tick, mainly so that hunters last. Biting only with the mouth, once part of this, came with 0.1.4. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
+6. **The app.** *Done.* Server, pages, museum, breeder, zoo, saves, checkpoints and reports. *Done when* everything in the README works, and a world can be followed to tick 300,000.
 7. **Release.** Programs to download, README with new timings, Python removed.
 
 Milestones 5 and 6 don't depend on each other.
@@ -288,7 +285,6 @@ Milestones 5 and 6 don't depend on each other.
 | Risk | What we do about it |
 |---|---|
 | Acting all at once changes who thrives, such as hunters, which were only just made to work | The comparison in step 3 above, with time set aside to rebalance in milestone 5 |
-| Biting only with the mouth starves the first eaters | Compare before and after over the same seeds, then the two remedies described above |
 | Threads gain little in medium worlds, which matter most | They gained 2 to 3.7 times in the speed test, and one thread may be enough by itself |
 | A busy computer makes several threads slower than one | The engine times itself and uses fewer |
 | `sin`, `exp` and others differ slightly between Python and Rust, and now and then flip a decision | Allow for tiny differences, and look into each decision that flips |
