@@ -1,6 +1,7 @@
 //! Worlds as plain data, to save them and go on later exactly as if they had never stopped.
 //!
 //! Bodies and nerves are grown again from DNA, so only what has happened to a creature is kept. This knows nothing of files: see `app`.
+use crate::chronicle::Chronicle;
 use crate::genome::Dna;
 use crate::living::{Creature, Link, Mark, Remains, Role};
 use crate::mersenne::Mersenne;
@@ -129,6 +130,9 @@ struct Kept {
     species: BTreeMap<String, Vec<(String, Dna)>>,
     fossils: Vec<Arc<Fossil>>,
     family: Family,
+    /// Which the first saves of this format lack.
+    #[serde(default)]
+    chronicle: Chronicle,
     niches: Vec<Niche>,
 }
 
@@ -156,6 +160,7 @@ impl World {
             species: self.species.known().map(|(body, types)| (body.clone(), types.clone())).collect(),
             fossils: self.fossils.clone(),
             family: self.family.clone(),
+            chronicle: self.chronicle.clone(),
             niches: self.niches.clone(),
         };
         serde_json::to_vec(&kept).expect("it is all plain data")
@@ -194,7 +199,7 @@ impl World {
                 w.species.remember(&body, &name, first);
             }
         }
-        (w.fossils, w.family, w.niches) = (kept.fossils, kept.family, kept.niches);
+        (w.fossils, w.family, w.niches, w.chronicle) = (kept.fossils, kept.family, kept.niches, kept.chronicle);
         w.living = kept.creatures.iter().map(|c| c.slot).collect();
         // Nothing has id 0, so nobody takes what stands in an empty place for someone they knew.
         let mut nobody = Creature::new(0, crate::genome::split(&rules.starters.first_cells), Some(1.0), &rules);

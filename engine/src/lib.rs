@@ -2,6 +2,7 @@
 //! at once, on as many threads as `World::use_threads` allows.
 pub mod body;
 pub mod chance;
+pub mod chronicle;
 pub mod creature;
 pub mod genome;
 pub mod keep;

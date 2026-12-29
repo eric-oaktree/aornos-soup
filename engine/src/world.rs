@@ -3,6 +3,7 @@
 //! This is what the tick that uses every core will be compared with. It leaves out what only watches: the family tree, the chronicle, and
 //! all of a fossil but its name.
 use crate::chance::{Chance, Dice};
+use crate::chronicle::Chronicle;
 use crate::creature::Spot;
 use crate::genome::{Dna, HUE};
 use crate::living::{Creature, Link, Mark, Remains, Role, Source, Thing};
@@ -77,6 +78,7 @@ pub struct World {
     /// Those there are, by when they died.
     pub fossils: Vec<Arc<Fossil>>,
     pub family: Family,
+    pub chronicle: Chronicle,
     pub niches: Vec<Niche>,
     // These follow from the settings and the tick.
     origins: bool,
@@ -198,6 +200,7 @@ impl World {
             species: Species::default(),
             fossils: vec![],
             family: Family::default(),
+            chronicle: Chronicle::default(),
             niches: vec![],
             origins,
             most: (r.max_population * width * height / medium).round_ties_even() as usize,
@@ -346,6 +349,7 @@ impl World {
         let alive: Vec<(Role, bool)> = self.living.iter().map(|i| self.niche(&self.bodies[*i])).collect();
         for (role, water, dna, species, id) in self.niches.clone() {
             if !alive.contains(&(role, water)) {
+                self.chronicle.arrivals.push((self.tick, role, water));
                 for _ in 0..self.rules.world.wanderers as usize {
                     self.add(dna.clone(), Some((species.clone(), id)));
                 }
@@ -554,6 +558,9 @@ impl World {
             let names: HashSet<&str> =
                 self.living.iter().map(|i| &*self.bodies[*i].species).chain(self.fossils.iter().map(|f| &*f.species)).collect();
             self.species.keep(&names);
+            let mut chronicle = std::mem::take(&mut self.chronicle);
+            chronicle.look(self);
+            self.chronicle = chronicle;
         }
         if self.tick % PRUNE_EVERY == 0 {
             let mut needed: HashSet<u64> =
@@ -648,6 +655,7 @@ impl World {
         if (c.age as f64) < r.min_age {
             return;
         }
+        self.chronicle.consider(c, self.tick, &self.rules);
         let (tile, role) = (self.tile(c.x, c.y), c.role(&self.rules));
         let moisture = self.terrain.moisture[tile];
         let mut chance = r.dry_chance + (r.wet_chance - r.dry_chance) * moisture;

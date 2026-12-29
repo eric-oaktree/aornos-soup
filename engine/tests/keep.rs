@@ -68,3 +68,15 @@ fn a_damaged_save_is_an_error() {
     }
     assert!(World::from_json(&saved.as_bytes()[..saved.len() / 2]).is_err());
 }
+
+#[test]
+fn a_save_without_a_chronicle_starts_one() {
+    let mut w = World::new(usual(1), false, Rules::usual());
+    (0..500).for_each(|_| w.step_together());
+    let mut saved: serde_json::Value = serde_json::from_slice(&w.to_json()).unwrap();
+    assert!(saved.as_object_mut().unwrap().remove("chronicle").is_some());
+    let mut again = World::from_json(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    (0..150).for_each(|_| again.step_together());
+    assert_eq!((w.chronicle.since, again.chronicle.since), (Some(100), Some(600)));
+    assert!(!w.chronicle.champions.is_empty() && w.chronicle.firsts.contains_key("a broth feeder"));
+}

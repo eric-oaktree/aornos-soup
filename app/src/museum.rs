@@ -4,11 +4,13 @@
 use crate::drawing::{close_up, SHADES};
 use crate::play::Play;
 use engine::body::{Kind, KINDS};
+use engine::chronicle::{sample, Chronicle};
 use engine::creature::Design;
 use engine::genome::HUE;
 use engine::museum::{Family, Fossil, MOST_FOSSILS};
 use engine::names::{body_of, variety, ORGANS, PREFIXES, VARIETIES};
 use engine::rules::Rules;
+use engine::settings::Settings;
 use engine::world::World;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -89,15 +91,16 @@ fn words() -> Value {
 
 /// What a fossil was like, which follows from its DNA.
 pub struct Facts {
-    plan: [u8; KINDS.len()],
+    pub plan: [u8; KINDS.len()],
     /// In the order that they are shown.
     stats: Vec<(&'static str, f64)>,
     neurons: usize,
-    wired: bool,
+    /// Those that came from its genes, as (source, target, weight).
+    pub wires: Vec<(usize, usize, f64)>,
 }
 
 impl Facts {
-    fn new(f: &Fossil, rules: &Rules) -> Self {
+    pub fn new(f: &Fossil, rules: &Rules) -> Self {
         let d = Design::new(f.dna.clone(), rules);
         let (v, t) = (&d.adult, &d.adult.traits);
         let stats = vec![
@@ -139,10 +142,15 @@ impl Facts {
             ("birth_size", t.birth_size),
         ];
         let stats = stats.into_iter().map(|(name, value)| (name, (value * 100.0).round() / 100.0)).collect();
-        Facts { plan: d.plan, stats, neurons: d.nerves.neurons.len(), wired: d.nerves.grown }
+        Facts {
+            plan: d.plan,
+            stats,
+            neurons: d.nerves.neurons.len(),
+            wires: d.nerves.wires[d.nerves.wires.len() - d.nerves.own..].to_vec(),
+        }
     }
 
-    fn stat(&self, name: &str) -> f64 {
+    pub fn stat(&self, name: &str) -> f64 {
         self.stats.iter().find(|(known, _)| *known == name).map_or(0.0, |(_, value)| *value)
     }
 
@@ -159,7 +167,7 @@ pub struct Notes {
 }
 
 impl Notes {
-    fn measure(&mut self, dig: &Dig) -> Vec<Arc<Facts>> {
+    pub fn measure(&mut self, dig: &Dig) -> Vec<Arc<Facts>> {
         if self.run != dig.run {
             *self = Notes { run: dig.run.clone(), facts: HashMap::new() };
         }
@@ -181,12 +189,16 @@ impl Notes {
 #[derive(Clone)]
 pub struct Dig {
     pub run: String,
-    rules: Arc<Rules>,
-    tick: i64,
-    fossils: Vec<Arc<Fossil>>,
-    family: Family,
+    pub rules: Arc<Rules>,
+    pub settings: Settings,
+    pub tick: i64,
+    pub fossils: Vec<Arc<Fossil>>,
+    pub family: Family,
+    /// What really happened, for reports, and what its samples tell of, in order.
+    pub chronicle: Chronicle,
+    pub columns: Vec<&'static str>,
     /// The id and species of everyone alive.
-    living: Vec<(u64, Arc<str>)>,
+    pub living: Vec<(u64, Arc<str>)>,
 }
 
 impl Dig {
@@ -194,7 +206,17 @@ impl Dig {
         let mut fossils = w.fossils.clone();
         fossils.sort_by_key(|f| (f.born, f.id));
         let living = w.living.iter().map(|i| (w.bodies[*i].id, w.bodies[*i].species.clone())).collect();
-        Dig { run: run.into(), rules: w.rules.clone(), tick: w.tick, fossils, family: w.family.clone(), living }
+        Dig {
+            run: run.into(),
+            rules: w.rules.clone(),
+            settings: w.settings.clone(),
+            tick: w.tick,
+            fossils,
+            family: w.family.clone(),
+            chronicle: w.chronicle.up_to_now(w),
+            columns: sample(w).into_iter().map(|(name, _)| name).collect(),
+            living,
+        }
     }
 
     pub fn of(p: &Play) -> Self {
@@ -204,20 +226,20 @@ impl Dig {
 
 /// A place in the tree as it is drawn. Parents come before their children, except among species.
 #[derive(Clone)]
-struct Node {
-    id: String,
-    parent: Option<String>,
-    kind: &'static str,
-    label: String,
-    born: i64,
+pub struct Node {
+    pub id: String,
+    pub parent: Option<String>,
+    pub kind: &'static str,
+    pub label: String,
+    pub born: i64,
     /// How many living descend from it, but from none above it in the tree. Not known for the kinds of life that the world began with.
-    living: Option<usize>,
+    pub living: Option<usize>,
     /// Its place in `Dig::fossils`.
-    fossil: Option<usize>,
+    pub fossil: Option<usize>,
     /// (importance, text), 0 being the most important.
-    tags: Vec<(usize, String)>,
+    pub tags: Vec<(usize, String)>,
     /// What only some kinds have.
-    more: Map<String, Value>,
+    pub more: Map<String, Value>,
 }
 
 impl Node {
@@ -234,7 +256,7 @@ impl Node {
 
 /// The tree that can be worked out from the fossils. Besides those it holds the common ancestors where found lines meet, which were never
 /// dug up themselves, and the kinds of life that the world began with.
-fn tree(dig: &Dig) -> Vec<Node> {
+pub fn tree(dig: &Dig) -> Vec<Node> {
     let family = &dig.family;
     let up = family.parents();
     let mut fossil = vec![None; up.len()];
@@ -280,7 +302,7 @@ fn tree(dig: &Dig) -> Vec<Node> {
 }
 
 /// Tag the notable fossils. What the oldest one already had is not news, so it is only tagged as the oldest.
-fn add_tags(nodes: &mut [Node], dig: &Dig, facts: &[Arc<Facts>]) {
+pub fn add_tags(nodes: &mut [Node], dig: &Dig, facts: &[Arc<Facts>]) {
     type Shows<'a> = Box<dyn Fn(&Fossil, &Facts) -> bool + 'a>;
     // The most telling come first, since a crowded page can't show every tag.
     let mut news: Vec<(&str, Shows)> = vec![];
@@ -305,7 +327,7 @@ fn add_tags(nodes: &mut [Node], dig: &Dig, facts: &[Arc<Facts>]) {
         news.push((what, Box::new(move |_, facts| facts.stat(trait_) > 0.0)));
     }
     news.push(("bluffers", Box::new(|_, facts| facts.stat("bitter") > 0.0 && facts.stat("poison") == 0.0)));
-    news.push(("evolved nerves", Box::new(|_, facts| facts.wired)));
+    news.push(("evolved nerves", Box::new(|_, facts| !facts.wires.is_empty())));
     news.push(("extra neuron", Box::new(|_, facts| facts.neurons > 1)));
     type Measure = fn(&Fossil, &Facts) -> f64;
     let records: [(&str, Measure); 4] = [
@@ -365,7 +387,7 @@ fn branch(nodes: Vec<Node>, from: &str) -> Vec<Node> {
 /// A smaller tree when there are more fossils than `most`: those with tags, the first and last of as many species as fit, then others
 /// spread evenly over time. Where lines meet is kept as well, so a few more can be left. What is left joins on to its nearest ancestor that
 /// is, which also takes over the living descendants of any left out.
-fn thin(nodes: Vec<Node>, most: usize) -> Vec<Node> {
+pub fn thin(nodes: Vec<Node>, most: usize) -> Vec<Node> {
     let place: HashMap<&str, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
     let up: Vec<Option<usize>> = nodes.iter().map(|n| n.parent.as_ref().map(|p| place[p.as_str()])).collect();
     let mut found: Vec<usize> = (0..nodes.len()).filter(|i| nodes[*i].fossil.is_some()).collect();
@@ -502,7 +524,7 @@ fn choose<'a>(species: &[(&'a str, i64, usize, usize, bool)], most: usize) -> Ha
 ///
 /// Its parent is the species it came from. That one arose earlier, so no two can each come from the other. If there are more than `most`,
 /// the others are folded into the nearest one above them that is shown. With `from`, only that species and those below it are.
-fn by_species(nodes: Vec<Node>, dig: &Dig, facts: &[Arc<Facts>], from: &str, most: usize) -> Vec<Node> {
+pub fn by_species(nodes: Vec<Node>, dig: &Dig, facts: &[Arc<Facts>], from: &str, most: usize) -> Vec<Node> {
     let mut groups: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
     for n in nodes.iter().filter(|n| n.fossil.is_some()) {
         groups.entry(&n.label).or_default().push(n);
@@ -615,11 +637,10 @@ pub fn museum(dig: &Dig, species: bool, from: &str, most: usize, notes: &mut Not
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use engine::settings::Settings;
 
-    fn dig(ticks: usize) -> Dig {
+    pub fn dig(ticks: usize) -> Dig {
         let mut rules = Rules::usual();
         // Enough fossils without a long run.
         (rules.museum.dry_chance, rules.museum.wet_chance) = (0.04, 0.16);

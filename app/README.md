@@ -25,7 +25,13 @@ Usually they are in `~/Library/Application Support/Aornos Soup/worlds` on a Mac,
 about 30 main ones from all of history. The rest are folded into those: open a branch to see what is in it, or choose more detail. It has the world that is running and every one with a save, as a
 save holds its fossils too, so deleting a world deletes its museum. A world keeps up to 10,000 fossils, or about a million ticks of them. After that they are thinned so that every age stays represented.
 
-**Not there yet:** reports, the zoo, the breeder, world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
+**Reports** describe a world in words and tables, for a person or an LLM to read: its main species and fossils, when each ability first appeared, the record holders and its history. Save one from
+the museum's side panel, or print one:
+
+    cargo run --release -- report > world.md          # of the last world
+    cargo run --release -- report --fossils RUN       # of another, with only what its fossils show
+
+**Not there yet:** the zoo, the breeder, world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
 
 **How it works.** The world runs on a thread of its own (`src/play.rs`), and pages ask how it looks when they are ready for it, so a slow page doesn't hold it back. While it
 skips, creatures are dots. After that their drawings are filled in a few at a time, as thousands at once would hold up the page.

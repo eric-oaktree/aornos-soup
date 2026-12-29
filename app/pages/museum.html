@@ -272,6 +272,10 @@ function describe() {
   const say = (tag, text, kind) => panel.append(tag).attr('class', kind || null).text(text)
   if (!picked) {
     say('h2', 'What the rocks tell us')
+    const save = say('p', 'Save a report, for you or an LLM to read: '), file = `/museum/report?run=${encodeURIComponent(data.run)}`
+    save.append('a').attr('href', file).text('everything')
+    save.append('span').text(' or ')
+    save.append('a').attr('href', file + '&fossils=1').attr('title', 'Leaves out what no fossil hunter could know').text('only what the fossils show')
     if (data.view === 'species') {
       say('p', 'Each bar is a species: every fossil with the same name. It runs from the birth of the first one found to the death of the last, with the oldest layers at the bottom. The picture is the first find, drawn to fill its stone however small it was.')
       say('p', 'Lines show which species each came from, and when it split off. Dashed stems show where a species must have lived without leaving fossils. A dashed green line means some are alive today.')

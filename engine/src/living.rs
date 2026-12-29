@@ -35,6 +35,10 @@ impl Role {
         }
     }
 
+    pub fn named(name: &str) -> Option<Self> {
+        ROLES.into_iter().chain([Role::Mixed]).find(|role| role.name() == name)
+    }
+
     pub fn lives_on_light(self) -> bool {
         matches!(self, Role::Plant | Role::Mixed)
     }

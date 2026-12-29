@@ -208,7 +208,7 @@ One program, `aornos-soup`, replaces the Python scripts:
 | `aornos-soup` | Opens the world in the browser | `viewer.py` |
 | `aornos-soup run` | Runs one world without a display, to a tick or `--until` something first happens, such as hunters | `world.py` |
 | `aornos-soup batch` | Runs many seeds, one per core, and writes a line of statistics for each every so often | Scripts written for each experiment |
-| `aornos-soup report` | Describes a run in words | `chronicle.py` |
+| `aornos-soup report` | Describes a run in words. *Done.* | `chronicle.py` |
 
 **Trying out balance changes.** `run` and `batch` take `--set name=value` for any number in the rules, with no need to rebuild. A save
 remembers which it used. The 0.1.x experiments worked by patching Python as it ran, which a compiled program can't do, so this has to be there from

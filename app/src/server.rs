@@ -1,8 +1,8 @@
 //! The pages, and what they ask for.
-use crate::museum::{self, Dig};
+use crate::museum::{self, Dig, Notes};
 use crate::play::{Desk, Play, Stage};
 use crate::saves::{self, Why};
-use crate::{settings, view};
+use crate::{report, settings, view};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,6 +50,36 @@ fn parse(url: &str) -> (&str, Query) {
 fn number<T: std::str::FromStr>(query: &Query, name: &str) -> Result<Option<T>, String> {
     let given = query.get(name).filter(|v| !v.is_empty());
     given.map(|v| v.parse().map_err(|_| format!("{name} can’t be “{v}”"))).transpose()
+}
+
+/// Look at the museum of a world: the one that is running if `run` is empty or its name, or else one that was saved. `look` is told which.
+fn dig<T>(stage: &Stage, run: &str, look: impl FnOnce(&Dig, bool, &mut Notes) -> T) -> Result<T, String> {
+    let current = {
+        let play = stage.peek()?;
+        (run.is_empty() || run == play.run).then(|| Dig::of(&play))
+    };
+    // The world goes on meanwhile.
+    let mut desk = stage.desk.lock().map_err(|_| "the museum is closed, as something went wrong in it")?;
+    let Desk { past, notes } = &mut *desk;
+    if let Some(dig) = current {
+        return Ok(look(&dig, true, notes));
+    }
+    if past.as_ref().is_none_or(|dig| dig.run != run) {
+        let _ = stage.keeper.finish();
+        let folder = &stage.keeper.folder;
+        let saved = saves::read(folder, run, &saves::farthest(folder, run)?)?;
+        *past = Some(Dig::new(&saved.run, &saved.world));
+    }
+    Ok(look(past.as_ref().expect("it was just opened"), false, notes))
+}
+
+/// A report to save as a file: its name and its text.
+fn written(stage: &Stage, query: &Query) -> Result<(String, String), String> {
+    let truth = !query.contains_key("fossils");
+    dig(stage, query.get("run").map_or("", |v| v), |dig, _, notes| {
+        let name = format!("seed-{}-tick-{}{}.md", dig.settings.seed, dig.tick, if truth { "" } else { "-fossils" });
+        (name, report::report(dig, truth, notes))
+    })
 }
 
 fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option<Value>, String> {
@@ -101,29 +131,13 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
         }
         (false, "/museum/runs") => json!({"current": stage.peek()?.run, "runs": saves::list(&stage.keeper.folder)}),
         (false, "/museum/tree") => {
-            let text = |name| query.get(name).map_or("", |v| v);
-            let current = {
-                let play = stage.peek()?;
-                (text("run").is_empty() || text("run") == play.run).then(|| Dig::of(&play))
-            };
-            // The world goes on meanwhile.
-            let mut desk = stage.desk.lock().map_err(|_| "the museum is closed, as something went wrong in it")?;
-            let Desk { past, notes } = &mut *desk;
             let most = number(query, "most")?.unwrap_or(30).clamp(museum::FEWEST, museum::MOST);
-            let (now, fresh) = (current.is_some(), &mut None);
-            let dig = match (current, past) {
-                (Some(dig), _) => &*fresh.insert(dig),
-                (None, Some(dig)) if dig.run == text("run") => dig,
-                (None, past) => {
-                    let _ = stage.keeper.finish();
-                    let folder = &stage.keeper.folder;
-                    let saved = saves::read(folder, text("run"), &saves::farthest(folder, text("run"))?)?;
-                    past.insert(Dig::new(&saved.run, &saved.world))
-                }
-            };
-            let mut told = museum::museum(dig, text("view") == "species", text("from"), most, notes);
-            told["now"] = json!(now);
-            told
+            let text = |name| query.get(name).map_or("", |v| v);
+            dig(stage, text("run"), |dig, now, notes| {
+                let mut told = museum::museum(dig, text("view") == "species", text("from"), most, notes);
+                told["now"] = json!(now);
+                told
+            })?
         }
         (true, "/world/save") => {
             let tick = {
@@ -185,6 +199,16 @@ fn respond(stage: &Stage, request: Request) {
         (403, "text/plain", b"Forbidden".to_vec())
     } else if let Some((_, kind, file)) = FILES.iter().find(|(address, ..)| !post && *address == path) {
         (200, *kind, file.to_vec())
+    } else if !post && path == "/museum/report" {
+        match written(stage, &query) {
+            Ok((name, text)) => {
+                let response = Response::from_data(text).with_header(header("Content-Type", "text/markdown; charset=utf-8"));
+                let file = header("Content-Disposition", &format!("attachment; filename=\"{name}\""));
+                let _ = request.respond(response.with_header(file).with_header(header("Cache-Control", "no-store")));
+                return;
+            }
+            Err(error) => (400, "text/plain; charset=utf-8", error.into_bytes()),
+        }
     } else {
         match answer(stage, post, path, &query) {
             Ok(Some(value)) => (200, "application/json", value.to_string().into_bytes()),

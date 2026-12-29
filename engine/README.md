@@ -60,6 +60,8 @@ raise `FORMAT` there, as older saves would go on differently.
 
 **The museum** (`src/museum.rs`) holds what is known of each fossil, and the family tree. That is pruned every 500 ticks to the living, the fossils and the ancestors in whom their lines meet.
 
+**The chronicle** (`src/chronicle.rs`) records what really happened: counts over time, the first of each ability, and record holders.
+
 **Kept for now:** in 0.1, a parent that bit its own young may defend them by ramming itself. So it does here, until the comparison is no longer needed. Only the new tick has put that right.
 The same goes for two slips with things that 0.1 tells apart by which object they are: until a creature has seen something still, it also passes over moving things that it
 once found useless, and a root gene that has moved is compared with its copies after it has itself been changed.

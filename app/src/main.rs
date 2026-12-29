@@ -3,6 +3,7 @@ mod drawing;
 mod museum;
 mod panel;
 mod play;
+mod report;
 mod saves;
 mod server;
 mod settings;
@@ -10,9 +11,12 @@ mod view;
 
 use engine::rules::Rules;
 use engine::settings::Settings;
+use museum::{Dig, Notes};
 use play::{Play, Stage};
-use saves::Keeper;
+use saves::{Keeper, Saved};
 use std::collections::HashMap;
+use std::io::Write;
+use std::path::Path;
 use std::process::{exit, Command};
 use tiny_http::Server;
 
@@ -22,8 +26,37 @@ const HELP: &str = "Watch creatures evolve.
     aornos-soup --seed N        start the same world every time
     aornos-soup --load latest   go on with the last world
     aornos-soup --worlds DIR    keep worlds in this folder
+    aornos-soup report          describe the last world in words, for a person or an LLM to read
+    aornos-soup report RUN      describe another one
+    aornos-soup report --fossils   with only what its fossils show
     aornos-soup --port N        use another port than 8017
     aornos-soup --no-open       don't open a browser";
+/// Open the save of a world that got farthest: the one with this name, or the last one used for `latest`.
+fn load(folder: &Path, name: &str) -> Saved {
+    let runs = saves::list(folder);
+    let found = runs.iter().find(|r| name == "latest" || r["run"] == name).and_then(|r| r["run"].as_str());
+    let run = found.unwrap_or_else(|| fail(&format!("There is no such world in {}.", folder.display())));
+    saves::farthest(folder, run).and_then(|file| saves::read(folder, run, &file)).unwrap_or_else(|why| fail(&why))
+}
+
+/// Print a report.
+fn describe(mut args: impl Iterator<Item = String>) {
+    let (mut run, mut truth, mut folder) = ("latest".to_string(), true, saves::usual_folder());
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--fossils" => truth = false,
+            "--worlds" => folder = Some(args.next().unwrap_or_else(|| fail("--worlds needs a value")).into()),
+            _ if arg.starts_with('-') => fail(&format!("I don't know {arg}.\n\n{HELP}")),
+            _ => run = arg,
+        }
+    }
+    let saved = load(&folder.unwrap_or_else(|| fail(NOWHERE)), &run);
+    let text = report::report(&Dig::new(&saved.run, &saved.world), truth, &mut Notes::default());
+    // It fails if whatever reads it has had enough, as `head` does.
+    let _ = std::io::stdout().write_all(text.as_bytes());
+}
+
+const NOWHERE: &str = "I can't tell where to keep worlds. Name a folder with --worlds.";
 /// How many ports to try before giving up.
 const PORTS: u16 = 20;
 
@@ -37,7 +70,10 @@ fn new_settings(chosen: &HashMap<String, String>) -> Settings {
 }
 
 fn main() {
-    let (mut port, mut open, mut chosen, mut load) = (8017u16, true, HashMap::new(), None);
+    if std::env::args().nth(1).as_deref() == Some("report") {
+        return describe(std::env::args().skip(2));
+    }
+    let (mut port, mut open, mut chosen, mut loaded) = (8017u16, true, HashMap::new(), None);
     let mut folder = saves::usual_folder();
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -45,24 +81,17 @@ fn main() {
         match arg.as_str() {
             "--port" => port = value().parse().unwrap_or_else(|_| fail("a port is a number from 0 to 65535")),
             "--seed" => drop(chosen.insert("seed".to_string(), value())),
-            "--load" => load = Some(value()),
+            "--load" => loaded = Some(value()),
             "--worlds" => folder = Some(value().into()),
             "--no-open" => open = false,
             "--help" | "-h" => return println!("{HELP}"),
             _ => fail(&format!("I don't know {arg}.\n\n{HELP}")),
         }
     }
-    let keeper = Keeper::new(folder.unwrap_or_else(|| fail("I can't tell where to keep worlds. Name a folder with --worlds.")));
-    let play = match load {
+    let keeper = Keeper::new(folder.unwrap_or_else(|| fail(NOWHERE)));
+    let play = match loaded {
         Some(_) if !chosen.is_empty() => fail("a loaded world keeps its own seed"),
-        Some(name) => {
-            let runs = saves::list(&keeper.folder);
-            let found = runs.iter().find(|r| name == "latest" || r["run"] == name.as_str());
-            let found = found.unwrap_or_else(|| fail(&format!("There is no such world in {}.", keeper.folder.display())));
-            let file = found["saves"].as_array().and_then(|s| s.last()).map_or("", |s| s["file"].as_str().unwrap_or(""));
-            let saved = saves::read(&keeper.folder, found["run"].as_str().unwrap_or(""), file).unwrap_or_else(|why| fail(&why));
-            Play::go_on_with(saved, keeper.clone())
-        }
+        Some(name) => Play::go_on_with(load(&keeper.folder, &name), keeper.clone()),
         None => Play::new(new_settings(&chosen), keeper.clone()),
     };
     let found = (port..=port.saturating_add(PORTS - 1)).find_map(|p| Server::http(("127.0.0.1", p)).ok());
