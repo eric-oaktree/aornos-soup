@@ -136,6 +136,11 @@ impl Species {
         label
     }
 
+    /// Put one back that was known in a saved world.
+    pub fn remember(&mut self, body: &str, name: &str, first: Dna) {
+        self.0.entry(body.to_string()).or_default().push((name.to_string(), first));
+    }
+
     /// Drop those that have died out and left no fossils, so a long run stays small.
     pub fn keep(&mut self, names: &HashSet<&str>) {
         self.0.retain(|_, types| {

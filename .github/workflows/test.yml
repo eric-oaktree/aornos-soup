@@ -37,7 +37,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]       # both must get the same results, to the last bit
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
@@ -52,3 +52,8 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets -- -D warnings
           cargo test
+      - name: Run worlds in Python and again in Rust, which must agree to the last bit
+        run: |
+          uv run engine/trace.py --all
+          cd engine
+          cargo run --release --features system-maths --example follow -- target/traces/*

@@ -1,6 +1,6 @@
 # 0.2.0: deep into one world, fast
 
-**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So is milestone 2, in [engine](../engine/README.md).
+**Status:** the main decisions are made (see the end). Milestone 1 is done, and its [speed test](../spike/README.md) says to go on. So are milestones 2 and 3, in [engine](../engine/README.md).
 
 ## Summary
 
@@ -230,8 +230,8 @@ keeps a one-line start: `uvx aornos-soup`.
 1. **Function by function.** Python writes out thousands of examples: DNA in, body, abilities, nerves, children and names out. Rust
    has to give the same. The dice are scripted, so that chance plays no part.
 2. **Tick by tick.** First Rust gets a plain version of today's tick, taking turns and using today's dice. Both start from the same saved
-   world and run one tick, and every number has to agree to within one part in a billion. This is repeated from hundreds of saved moments. Long
-   runs can't be compared like this, as the least difference grows until they part. Reading 0.1 worlds is needed for this, but only in tests.
+   world, and every number has to agree. *Done, and more strictly than planned:* with the same sines and powers, Rust gets every bit the same, so
+   long runs can be compared too. Twelve worlds, four of them saved ones, agreed over 40,200 ticks and 2.8 billion numbers.
 3. **World by world.** The parallel tick can't match number for number, as its rules differ. So it is compared with the plain Rust version over
    at least 30 seeds of 60,000 ticks each: when leaves, eyes, grazers and hunters take hold, how many live each way of life, and how many worlds die out.
    Any clear difference has to be explained by the table of rules above, or fixed. A few seeds go on to 300,000 ticks, to see that life stays as varied.
@@ -254,7 +254,7 @@ Each can be merged by itself, and 0.1.x goes on working until the last.
 1. **Prove it.** *Done.* Sensing, thinking and moving only, on a real saved world, with the new layout and threads.
    *Go on if* the measurements make 600 ticks/s on one thread and 900 on all cores believable for a medium world. If not, rethink before porting the rest.
 2. **Bodies and DNA.** *Done.* Genes, bodies, metabolism, nerves, mating and names. *Done when* every example matches.
-3. **The plain tick.** Terrain, the world, and reading 0.1 worlds for tests. *Done when* it matches tick by tick. The rules then move to Rust.
+3. **The plain tick.** *Done.* Terrain, the world, and reading 0.1 worlds for tests. *Done when* it matches tick by tick. The rules then move to Rust.
 4. **The parallel tick, `run` and `batch`.** *Done when* worlds compare well, thread counts don't matter, and the speed targets are met.
 5. **Only the mouth bites**, and rebalancing. *Done when* first mouths, grazers and hunters take hold about as often as before, or better.
 6. **The app.** Server, pages, museum, breeder, zoo, saves, checkpoints and reports. *Done when* everything in the README works, and a world can be followed to tick 300,000.
