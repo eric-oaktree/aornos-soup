@@ -13,7 +13,8 @@ const DRAW_ORDER: [Kind; 23] = [
 ];
 /// In the order of `SECRETIONS`.
 const GLANDS: [&str; 6] = ["#e58fb0", "#9aa3ad", "#f2f2ea", "#b8d432", "#e0a53a", "#7a5a3a"];
-const SHADES: [&str; 8] = ["red to orange", "yellow", "green", "blue-green", "blue", "indigo", "purple", "pink"];
+/// The color of each variety in words.
+pub const SHADES: [&str; 8] = ["red to orange", "yellow", "green", "blue-green", "blue", "indigo", "purple", "pink"];
 /// How far a plant has been eaten down: 0 for whole, then this many steps of losing its leaves, then as many of losing its stem.
 pub const GRAZED_STEPS: u32 = 3;
 
@@ -322,7 +323,17 @@ fn bite_out(shapes: &str, trunk: &Part, count: u32) -> String {
 
 /// A picture of a body. `eaten` is how far it has been grazed, as `grazed` tells it.
 pub fn svg(parts: &[Part], eaten: u32, rules: &Rules) -> String {
-    let (left, top, side) = frame(parts);
+    draw(parts, eaten, frame(parts), rules)
+}
+
+/// A picture that a whole body fills, however small it is.
+pub fn close_up(parts: &[Part], rules: &Rules) -> String {
+    let [left, top, right, bottom] = bounds(parts);
+    let side = (right - left).max(bottom - top) * 1.2 + 4.0;
+    draw(parts, 0, ((left + right - side) / 2.0, (top + bottom - side) / 2.0, side), rules)
+}
+
+fn draw(parts: &[Part], eaten: u32, (left, top, side): (f64, f64, f64), rules: &Rules) -> String {
     let leaves = 1.0 - eaten.min(GRAZED_STEPS) as f64 / GRAZED_STEPS as f64 * 0.75; // buds always stay
     let mut shapes = String::new();
     for kind in DRAW_ORDER {

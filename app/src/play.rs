@@ -2,6 +2,7 @@
 //!
 //! Pages ask for its state whenever they are ready for it, so a slow page never holds the world back.
 use crate::drawing::grazed;
+use crate::museum::{Dig, Notes};
 use crate::panel::WAYS;
 use crate::saves::{new_run, Keeper, Saved, Why, CHECKPOINT_EVERY};
 use engine::rules::Rules;
@@ -272,12 +273,22 @@ pub struct Stage {
     /// How many are waiting to look at the world or change it. The world lets them go first.
     waiting: AtomicUsize,
     pub keeper: Keeper,
+    /// What the museum page looked at last.
+    pub desk: Mutex<Desk>,
+}
+
+/// The museum of another world, opened from its save, and the notes on the fossils in whichever was looked at last.
+#[derive(Default)]
+pub struct Desk {
+    pub past: Option<Dig>,
+    pub notes: Notes,
 }
 
 impl Stage {
     /// Start the thread that runs a world.
     pub fn open(play: Play, keeper: Keeper) -> Arc<Self> {
-        let stage = Arc::new(Stage { play: Mutex::new(play), news: Condvar::new(), waiting: AtomicUsize::new(0), keeper });
+        let stage =
+            Arc::new(Stage { play: Mutex::new(play), news: Condvar::new(), waiting: AtomicUsize::new(0), keeper, desk: Mutex::default() });
         let own = stage.clone();
         std::thread::spawn(move || own.run());
         stage
@@ -302,6 +313,10 @@ impl Stage {
     pub fn replace(&self, mut new: Play) -> Result<MutexGuard<'_, Play>, String> {
         let mut play = self.enter()?;
         play.keep();
+        // The one it left may be looked at next, and has gone on since.
+        if let Ok(mut desk) = self.desk.lock() {
+            desk.past = None;
+        }
         new.speed = play.speed;
         new.afresh();
         *play = new;
@@ -310,12 +325,21 @@ impl Stage {
 
     /// Look at the world between two ticks, or change something about it.
     pub fn enter(&self) -> Result<MutexGuard<'_, Play>, String> {
+        let mut play = self.peek()?;
+        play.seen = Instant::now();
+        self.news.notify_all();
+        Ok(play)
+    }
+
+    /// Look at the world without that counting as watching it, so that it still waits if nobody does. A fast-forward goes on for this too.
+    pub fn peek(&self) -> Result<MutexGuard<'_, Play>, String> {
         self.waiting.fetch_add(1, Ordering::AcqRel);
         let play = self.play.lock();
         self.waiting.fetch_sub(1, Ordering::AcqRel);
         let mut play = play.map_err(|_| "a tick went wrong, so this world can’t go on".to_string())?;
-        play.seen = Instant::now();
-        self.news.notify_all();
+        if play.skip.is_some() {
+            play.seen = Instant::now();
+        }
         Ok(play)
     }
 }

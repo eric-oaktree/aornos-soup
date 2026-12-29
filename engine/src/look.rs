@@ -115,7 +115,7 @@ pub fn look(w: &World) -> Vec<(&'static str, Vec<f64>)> {
         (w.wear.iter().enumerate()).flat_map(|(i, patch)| patch.values().flat_map(move |worn| [i as f64, *worn])).collect(),
     ));
     found.push(("world", vec![w.tick as f64, w.births as f64, w.paired as f64, yes(w.lit), w.light_found.unwrap_or(0) as f64]));
-    found.push(("fossils", w.fossils.iter().flat_map(|f| f.bytes().map(f64::from)).collect()));
+    found.push(("fossils", w.fossils.iter().flat_map(|f| f.species.bytes().map(f64::from)).collect()));
     found.push(("dice", w.rng.state()));
     found.push(("museum dice", w.museum_rng.state()));
     found

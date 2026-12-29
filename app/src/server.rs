@@ -1,5 +1,6 @@
 //! The pages, and what they ask for.
-use crate::play::{Play, Stage};
+use crate::museum::{self, Dig};
+use crate::play::{Desk, Play, Stage};
 use crate::saves::{self, Why};
 use crate::{settings, view};
 use serde_json::{json, Value};
@@ -9,9 +10,11 @@ use tiny_http::{Header, Method, Request, Response, Server};
 
 const HTML: &str = "text/html; charset=utf-8";
 /// (address, type, contents), all built in, so that the program is one file.
-const FILES: [(&str, &str, &[u8]); 7] = [
+const FILES: [(&str, &str, &[u8]); 9] = [
     ("/", HTML, include_bytes!("../pages/world.html")),
     ("/world", HTML, include_bytes!("../pages/world.html")),
+    ("/museum", HTML, include_bytes!("../pages/museum.html")),
+    ("/static/d3.min.js", "text/javascript; charset=utf-8", include_bytes!("../../d3.min.js")),
     ("/static/aornos.css", "text/css; charset=utf-8", include_bytes!("../../static/aornos.css")),
     ("/static/theme.js", "text/javascript; charset=utf-8", include_bytes!("../../static/theme.js")),
     ("/static/logo.svg", "image/svg+xml", include_bytes!("../../static/logo.svg")),
@@ -89,10 +92,38 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
             view::playing(&*stage.replace(new)?)
         }
         (false, "/world/saves") => {
-            // Also what this world would lose if the program stopped now.
-            stage.enter()?.keep();
+            // Also what this world would lose if the program stopped now, but not every time that the list is made again.
+            if query.contains_key("keep") {
+                stage.enter()?.keep();
+            }
             let trouble = stage.keeper.finish().err();
             json!({"runs": saves::list(&stage.keeper.folder), "folder": stage.keeper.folder.display().to_string(), "trouble": trouble})
+        }
+        (false, "/museum/runs") => json!({"current": stage.peek()?.run, "runs": saves::list(&stage.keeper.folder)}),
+        (false, "/museum/tree") => {
+            let text = |name| query.get(name).map_or("", |v| v);
+            let current = {
+                let play = stage.peek()?;
+                (text("run").is_empty() || text("run") == play.run).then(|| Dig::of(&play))
+            };
+            // The world goes on meanwhile.
+            let mut desk = stage.desk.lock().map_err(|_| "the museum is closed, as something went wrong in it")?;
+            let Desk { past, notes } = &mut *desk;
+            let most = number(query, "most")?.unwrap_or(30).clamp(museum::FEWEST, museum::MOST);
+            let (now, fresh) = (current.is_some(), &mut None);
+            let dig = match (current, past) {
+                (Some(dig), _) => &*fresh.insert(dig),
+                (None, Some(dig)) if dig.run == text("run") => dig,
+                (None, past) => {
+                    let _ = stage.keeper.finish();
+                    let folder = &stage.keeper.folder;
+                    let saved = saves::read(folder, text("run"), &saves::farthest(folder, text("run"))?)?;
+                    past.insert(Dig::new(&saved.run, &saved.world))
+                }
+            };
+            let mut told = museum::museum(dig, text("view") == "species", text("from"), most, notes);
+            told["now"] = json!(now);
+            told
         }
         (true, "/world/save") => {
             let tick = {
@@ -118,6 +149,16 @@ fn answer(stage: &Stage, post: bool, path: &str, query: &Query) -> Result<Option
             }
             saves::forget(&stage.keeper.folder, run)?;
             json!({})
+        }
+        (true, "/world/forget-save") => {
+            let text = |name| query.get(name).map_or("", |v| v);
+            let _ = stage.keeper.finish();
+            saves::delete(&stage.keeper.folder, text("run"), text("file"))?;
+            json!({})
+        }
+        (true, "/world/prune") => {
+            let _ = stage.keeper.finish();
+            json!({"gone": saves::prune(&stage.keeper.folder, query.get("run").map(|v| v.as_str()))?})
         }
         _ => return Ok(None),
     }))

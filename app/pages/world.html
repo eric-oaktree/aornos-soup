@@ -73,6 +73,8 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
 #progress progress { display:block; width:100%; height:8px; margin:8px 0 6px; accent-color:var(--go) } #rate { font-variant-numeric:tabular-nums }
 #saying { position:absolute; left:50%; top:12px; transform:translateX(-50%); padding:8px 14px; background:var(--card); border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px #0004 } #saying:empty { display:none }
 .span { display:block; margin-bottom:8px }
+#space { margin:10px 0; gap:12px; align-items:center } #space[hidden] { display:none } #space .dim { overflow-wrap:anywhere }
+#runs .point { display:inline-flex } #runs .point button:first-child { border-radius:6px 0 0 6px } #runs .point button + button { border-left:0; border-radius:0 6px 6px 0; padding:0 8px }
 #runs { list-style:none; margin:0; padding:0 } #runs li { padding:10px 0; border-top:1px solid var(--line) } #runs .head { align-items:flex-start; gap:8px } #runs .head > div:first-child { flex:1 }
 #runs details { margin-top:6px } #runs .choices { margin-top:8px; gap:6px } #runs h3 { margin:0 }
 #unread { color:var(--danger); margin:10px 0 0 } #unread:empty { display:none }
@@ -89,6 +91,7 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
   <button id="new">New world…</button>
   <button id="save" title="Keep the world as it is now, to come back to">Save</button>
   <button id="open" title="Go on with another world, or back to an earlier point of this one">Load…</button>
+  <a href="/museum" title="The fossils of this world, and the family tree they reveal">Museum</a>
   <span class="dim" id="clock"></span><span id="problem" role="alert"></span>
   <label class="theme">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
 </header>
@@ -136,6 +139,7 @@ dialog h2:not(:first-of-type) { margin-top:20px; padding-top:14px; border-top:1p
 <dialog id="saves" aria-labelledby="saves-title">
   <h2 id="saves-title">Load a world</h2>
   <p class="dim">The world you are in is kept, and you can load it again. Every world is saved once a minute, and has a checkpoint every 25,000 ticks to go back to.</p>
+  <div class="head" id="space" hidden><span class="dim" id="room"></span><button type="button" id="prune" title="Delete the checkpoints of all worlds. What you saved by hand stays, and so does the latest save of each.">Delete all checkpoints</button></div>
   <ul id="runs"></ul>
   <p id="unread" role="alert"></p>
   <div class="choices"><button type="button" class="cancel">Cancel</button></div>
@@ -964,11 +968,23 @@ el('settings').onsubmit = async e => {
   lastAsk = lastLook = -Infinity
 }
 
+const megabytes = bytes => bytes < 1e9 ? `${Math.max(.1, bytes / 1e6).toLocaleString([], {maximumFractionDigits: bytes < 1e7 ? 1 : 0})} MB` : `${(bytes / 1e9).toFixed(1)} GB`
+const sizeOf = saves => saves.reduce((sum, s) => sum + s.bytes, 0)
+// The checkpoints that pruning deletes: all but one that got farther than any other save. The same as in saves.rs.
+const prunable = saves => saves.slice(0, -1).filter(s => s.file.startsWith('checkpoint'))
+async function remove(question, path) {
+  if (!confirm(`${question} This can’t be undone.`)) return
+  try { await ask(path, 'POST'); await listRuns() } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.` }
+}
 const nameOf = file => file.startsWith('saved') ? ', saved by hand' : file === 'latest' ? ', the latest' : ''
-async function listRuns() {
-  const {runs, folder, trouble} = await ask('/world/saves')
+async function listRuns(fresh = false) {
+  const {runs, folder, trouble} = await ask(`/world/saves${fresh ? '?keep=1' : ''}`)
   el('unread').textContent = trouble ?? (runs.length ? '' : 'No worlds have been saved yet.')
-  el('runs').title = folder
+  const spare = runs.flatMap(r => prunable(r.saves))
+  el('space').hidden = !runs.length
+  el('room').textContent = `${megabytes(sizeOf(runs.flatMap(r => r.saves)))} in ${folder}`
+  el('prune').hidden = !spare.length
+  el('prune').onclick = () => remove(`Delete ${spare.length} checkpoint${spare.length === 1 ? '' : 's'} of all worlds, ${megabytes(sizeOf(spare))}? You can’t go back to those points any more.`, '/world/prune')
   el('runs').replaceChildren(...runs.map(({run, tick, alive, saved, settings, saves}) => {
     const here = run === play.run, item = document.createElement('li')
     const make = (tag, text, parent, kind = '') => { const made = document.createElement(tag); made.textContent = text; made.className = kind; parent.append(made); return made }
@@ -980,31 +996,38 @@ async function listRuns() {
     const head = make('div', '', item, 'head'), about = make('div', '', head)
     make('h3', `Tick ${tick.toLocaleString()}, ${alive.toLocaleString()} alive${here ? ' (this world)' : ''}`, about)
     const usual = settings.width === 1400 && settings.height === 1000
-    make('div', `Seed ${settings.seed}${usual ? '' : `, ${settings.width} × ${settings.height}`}, last saved ${new Date(saved * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}`, about, 'dim')
+    make('div', `Seed ${settings.seed}${usual ? '' : `, ${settings.width} × ${settings.height}`}, last saved ${new Date(saved * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}, ${megabytes(sizeOf(saves))}`, about, 'dim')
     const best = saves.at(-1)
     if (!here) {
       const go = make('button', 'Load', head), away = make('button', 'Delete', head)
       go.disabled = !best.fits
       if (!best.fits) go.title = `It is from version ${best.version}, which had other rules`
       go.onclick = () => load(best.file)
-      away.onclick = async () => {
-        if (!confirm(`Delete this world at tick ${tick.toLocaleString()}, with all its checkpoints? This can’t be undone.`)) return
-        try { await ask(`/world/forget?run=${run}`, 'POST'); await listRuns() } catch (error) { el('unread').textContent = `That didn’t work: ${error.message}.` }
-      }
+      away.onclick = () => remove(`Delete the world with seed ${settings.seed} at tick ${tick.toLocaleString()}, with its museum and all its saves, ${megabytes(sizeOf(saves))}?`, `/world/forget?run=${run}`)
     }
-    const back = saves.filter(s => s.fits && (here || s !== best))
+    const back = saves.filter(s => here || s !== best), own = prunable(saves)
     if (back.length) {
       const more = make('details', '', item)
       more.open = here
       make('summary', 'Go back to', more)
       const points = make('div', '', more, 'choices')
-      for (const s of back) make('button', `Tick ${s.tick.toLocaleString()}${nameOf(s.file)}`, points).onclick = () => load(s.file)
+      for (const s of back) {
+        const point = make('span', '', points, 'point'), name = `Tick ${s.tick.toLocaleString()}${nameOf(s.file)}`
+        const go = make('button', name, point), away = make('button', '✕', point)
+        go.disabled = !s.fits
+        go.onclick = () => load(s.file)
+        away.title = `Delete this save, ${megabytes(s.bytes)}`
+        away.setAttribute('aria-label', `Delete ${name}`)
+        away.onclick = () => remove(`Delete the save at tick ${s.tick.toLocaleString()}?`, `/world/forget-save?run=${run}&file=${s.file}`)
+      }
+      if (own.length > 1) make('button', `Delete its ${own.length} checkpoints`, points).onclick = () =>
+        remove(`Delete ${own.length} checkpoints of this world, ${megabytes(sizeOf(own))}?`, `/world/prune?run=${run}`)
     }
     return item
   }))
 }
 el('open').onclick = async () => {
-  try { await listRuns() } catch (error) { return troubled(error) }
+  try { await listRuns(true) } catch (error) { return troubled(error) }
   el('saves').showModal()
 }
 el('save').onclick = async () => {

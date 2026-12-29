@@ -187,6 +187,7 @@ pub fn list(folder: &Path) -> Vec<Value> {
                 .filter_map(|file| {
                     let mut s = first_line(&own.join(format!("{file}{ENDING}")))?;
                     s["fits"] = json!(s["format"] == FORMAT);
+                    s["bytes"] = json!(fs::metadata(own.join(format!("{file}{ENDING}"))).map_or(0, |m| m.len()));
                     s["file"] = json!(file);
                     Some(s)
                 })
@@ -201,6 +202,16 @@ pub fn list(folder: &Path) -> Vec<Value> {
     found.into_iter().map(|(_, run)| run).collect()
 }
 
+/// The save of a run that got farthest, of those that can still be opened.
+pub fn farthest(folder: &Path, run: &str) -> Result<String, String> {
+    let own = folder.join(fine(run)?);
+    let ticks = files(&own).into_iter().filter_map(|file| {
+        let summary = first_line(&own.join(format!("{file}{ENDING}")))?;
+        (summary["format"] == FORMAT).then(|| (summary["tick"].as_i64(), file))
+    });
+    ticks.max().map(|(_, file)| file).ok_or_else(|| "it has no save that this version can open".into())
+}
+
 /// Delete all saves of a run. Anything else in its folder stays, and so does the folder then.
 pub fn forget(folder: &Path, run: &str) -> Result<(), String> {
     let own = folder.join(fine(run)?);
@@ -213,6 +224,31 @@ pub fn forget(folder: &Path, run: &str) -> Result<(), String> {
     }
     let _ = fs::remove_dir(own);
     Ok(())
+}
+
+/// Delete one save.
+pub fn delete(folder: &Path, run: &str, file: &str) -> Result<(), String> {
+    let own = folder.join(fine(run)?);
+    fs::remove_file(own.join(format!("{}{ENDING}", fine(file)?))).map_err(|why| format!("it can’t be deleted ({why})"))?;
+    if files(&own).is_empty() {
+        let _ = fs::remove_dir(own); // which fails if there is anything else in it
+    }
+    Ok(())
+}
+
+/// Delete the checkpoints of a run, or of all of them. What was saved by hand stays, and so does the save that got farthest, so that every
+/// world can still be gone on with. Tells how many went.
+pub fn prune(folder: &Path, run: Option<&str>) -> Result<usize, String> {
+    let mut gone = 0;
+    for found in list(folder).iter().filter(|r| run.is_none_or(|run| r["run"] == run)) {
+        let name = found["run"].as_str().unwrap_or("");
+        let saves = found["saves"].as_array().map_or(&[][..], |s| s);
+        for file in saves.iter().rev().skip(1).filter_map(|s| s["file"].as_str()).filter(|f| f.starts_with("checkpoint-")) {
+            delete(folder, name, file)?;
+            gone += 1;
+        }
+    }
+    Ok(gone)
 }
 
 enum Job {
@@ -341,6 +377,31 @@ pub mod tests {
         forget(&folder.0, &saved.run).unwrap();
         assert!(list(&folder.0).is_empty());
         assert!(folder.0.join(&saved.run).join("notes.txt").exists(), "what isn't a save is left alone");
+    }
+
+    #[test]
+    fn pruning_leaves_every_world_something_to_go_on_with() {
+        let (folder, mut saved) = (Folder::new("prune"), young());
+        let mut other = Saved { run: "crashed".into(), ..saved.clone() };
+        write(&folder.0, &saved, Why::Checkpoint).unwrap();
+        write(&folder.0, &saved, Why::ByHand).unwrap();
+        saved.world.step_together();
+        write(&folder.0, &saved, Why::Latest).unwrap();
+        // This one got no further than its last checkpoint.
+        write(&folder.0, &other, Why::Latest).unwrap();
+        other.world.step_together();
+        write(&folder.0, &other, Why::Checkpoint).unwrap();
+        other.world.step_together();
+        write(&folder.0, &other, Why::Checkpoint).unwrap();
+        assert_eq!(prune(&folder.0, Some(&saved.run)), Ok(1));
+        assert_eq!(files(&folder.0.join(&saved.run)), [LATEST, "saved-000000030"]);
+        assert_eq!(prune(&folder.0, None), Ok(1));
+        assert_eq!(files(&folder.0.join("crashed")), ["checkpoint-000000032", LATEST]);
+        assert_eq!(prune(&folder.0, None), Ok(0));
+        delete(&folder.0, "crashed", LATEST).unwrap();
+        delete(&folder.0, "crashed", "checkpoint-000000032").unwrap();
+        assert!(!folder.0.join("crashed").exists());
+        assert!(delete(&folder.0, &saved.run, "../crashed").is_err() && delete(&folder.0, &saved.run, "nothing").is_err());
     }
 
     #[test]

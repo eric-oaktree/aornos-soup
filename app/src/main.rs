@@ -1,5 +1,6 @@
 //! Watch a world evolve in the browser.
 mod drawing;
+mod museum;
 mod panel;
 mod play;
 mod saves;

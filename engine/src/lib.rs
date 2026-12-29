@@ -11,6 +11,7 @@ pub mod maths;
 pub mod mating;
 pub mod mersenne;
 pub mod metabolism;
+pub mod museum;
 pub mod names;
 pub mod nerves;
 pub mod partmap;

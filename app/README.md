@@ -12,7 +12,8 @@ Shows a world that runs on the [new engine](../engine/README.md), in the browser
 chose. It goes on with the page hidden or closed, but one without an end stops when no page has been open for five minutes.
 
 **Saves.** A running world is saved once a minute, when you leave it for another, and when you stop the program with Ctrl+C. It also gets a checkpoint every 25,000 ticks, and *Save* keeps it as it is
-now. *Load…* goes on with another world, or back to an earlier point of this one. A loaded world goes on exactly as if it had never stopped. Each save takes 5 to 6 MB for a full medium
+now. *Load…* goes on with another world, or back to an earlier point of this one. It also shows how much room the saves take, and deletes them: one at a time, all checkpoints of a world or of every
+world, or a world altogether. Deleting checkpoints always leaves each world its latest save and those you made by hand. A loaded world goes on exactly as if it had never stopped. Each save takes 5 to 6 MB for a full medium
 world, and at most 40 checkpoints are kept of each.
 
     cargo run --release -- --load latest        # go on with the last world
@@ -20,7 +21,11 @@ world, and at most 40 checkpoints are kept of each.
 
 Usually they are in `~/Library/Application Support/Aornos Soup/worlds` on a Mac, `~/.local/share/aornos-soup/worlds` on Linux and `%APPDATA%\Aornos Soup\worlds` on Windows.
 
-**Not there yet:** the museum, the zoo, the breeder, world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
+**The museum** at `/museum` shows the family tree that the fossils of a world reveal, as single fossils or joined into species. It starts with
+about 30 main ones from all of history. The rest are folded into those: open a branch to see what is in it, or choose more detail. It has the world that is running and every one with a save, as a
+save holds its fossils too, so deleting a world deletes its museum. A world keeps up to 10,000 fossils, or about a million ticks of them. After that they are thinned so that every age stays represented.
+
+**Not there yet:** reports, the zoo, the breeder, world health, and comparing creatures. For those, use `uv run viewer.py`, which runs the 0.1 rules.
 
 **How it works.** The world runs on a thread of its own (`src/play.rs`), and pages ask how it looks when they are ready for it, so a slow page doesn't hold it back. While it
 skips, creatures are dots. After that their drawings are filled in a few at a time, as thousands at once would hold up the page.

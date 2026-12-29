@@ -263,8 +263,20 @@ pub fn read(json: &str, rules: Rules) -> Result<World, serde_json::Error> {
             hunters: r.hunters,
         })
         .collect();
-    w.niches = saved.niches.iter().map(|(role, water, dna, line)| (*role, *water, split(dna), kind(*line))).collect();
-    w.fossils = saved.fossils.into_iter().map(|(_, f)| f.name.as_str().into()).collect();
+    w.niches = saved.niches.iter().map(|(role, water, dna, line)| (*role, *water, split(dna), kind(*line), saved.lines[*line].0)).collect();
+    // Of the fossils only their names matter here, and of the family tree that everyone is in it.
+    let nameless = crate::living::Role::Plant;
+    let someone = Creature::new(0, split(&rules.starters.first_cells), None, &rules);
+    let fossil = |f: Fossil| crate::museum::Fossil {
+        species: f.name.as_str().into(),
+        ..crate::museum::Fossil::new(&someone, nameless, "", "".into(), 0)
+    };
+    w.fossils = saved.fossils.into_iter().map(|(_, f)| Arc::new(fossil(f))).collect();
+    let mut alive: Vec<(u64, i64, Arc<str>)> = w.bodies.iter().map(|c| (c.id, w.tick - c.age, c.species.clone())).collect();
+    alive.sort_by_key(|c| c.0);
+    for (id, born, species) in alive {
+        w.family.add(id, 0, born, &species, || "0.1".into());
+    }
     for (body, types) in &saved.types {
         for (label, dna) in types.as_object().into_iter().flatten() {
             w.species.remember(body, label, split(&serde_json::from_value::<Vec<f64>>(dna.clone())?));

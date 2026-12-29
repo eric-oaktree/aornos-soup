@@ -23,6 +23,18 @@ pub enum Role {
 }
 
 impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Plant => "plant",
+            Role::Mixed => "mixed",
+            Role::Grazer => "grazer",
+            Role::Hunter => "hunter",
+            Role::Scavenger => "scavenger",
+            Role::Soaker => "soaker",
+            Role::Fruiter => "fruiter",
+        }
+    }
+
     pub fn lives_on_light(self) -> bool {
         matches!(self, Role::Plant | Role::Mixed)
     }

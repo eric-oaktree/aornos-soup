@@ -9,6 +9,7 @@ use crate::living::{Creature, Link, Mark, Remains, Role, Source, Thing};
 use crate::maths::{cos, direction, hypot, pow, side, sin, wrap, TAU};
 use crate::mating::{chance, likeness, mix};
 use crate::mersenne::Mersenne;
+use crate::museum::{spare, Family, Fossil, MOST_FOSSILS, PRUNE_EVERY};
 use crate::names::{body_of, name, Species};
 use crate::nerves::{first_wires, inherit, innate_go, reflex, SENSES};
 use crate::rules::Rules;
@@ -46,8 +47,8 @@ impl Grid {
     }
 }
 
-/// The latest of a way of life to raise two children: its role and whether it lives in water, its DNA and its species.
-pub type Niche = (Role, bool, Dna, Arc<str>);
+/// The latest of a way of life to raise two children: its role and whether it lives in water, its DNA, its species and its id.
+pub type Niche = (Role, bool, Dna, Arc<str>, u64);
 
 #[derive(Clone)]
 pub struct World {
@@ -73,8 +74,9 @@ pub struct World {
     /// For each patch of ground, how much it is worn for each kind, by the first word of its name.
     pub wear: Vec<BTreeMap<Arc<str>, f64>>,
     pub species: Species,
-    /// The names of the fossils there are, oldest first.
-    pub fossils: Vec<Arc<str>>,
+    /// Those there are, by when they died.
+    pub fossils: Vec<Arc<Fossil>>,
+    pub family: Family,
     pub niches: Vec<Niche>,
     // These follow from the settings and the tick.
     origins: bool,
@@ -195,6 +197,7 @@ impl World {
             wear: vec![BTreeMap::new(); ((width / r.wear_patch).ceil() * (height / r.wear_patch).ceil()) as usize],
             species: Species::default(),
             fossils: vec![],
+            family: Family::default(),
             niches: vec![],
             origins,
             most: (r.max_population * width * height / medium).round_ties_even() as usize,
@@ -292,8 +295,8 @@ impl World {
         self.next_id - 1
     }
 
-    /// Place a new creature somewhere random that suits it, if there is anywhere.
-    pub fn add(&mut self, dna: Dna, parent: Option<Arc<str>>) -> usize {
+    /// Place a new creature somewhere random that suits it, if there is anywhere. `parent` is the species and id of the one it takes after.
+    pub fn add(&mut self, dna: Dna, parent: Option<(Arc<str>, u64)>) -> usize {
         let rules = self.rules.clone();
         let mut c = Creature::new(self.new_id(), dna, Some(1.0), &rules);
         c.facing = self.rng.between(0.0, 360.0);
@@ -304,7 +307,11 @@ impl World {
                 break;
             }
         }
-        c.species = self.species.classify(&c.design, parent.as_deref(), &rules).into();
+        c.species = self.species.classify(&c.design, parent.as_ref().map(|p| &*p.0), &rules).into();
+        let (role, water) = self.niche(&c);
+        let place = if water { "water" } else { "land" };
+        let origin = || if role == Role::Soaker { "broth feeders".into() } else { format!("{place} {}s", role.name()) };
+        self.family.add(c.id, parent.as_ref().map_or(0, |p| p.1), self.tick, &c.species, origin);
         if parent.is_none() && c.vitals().light > 0.0 {
             self.lit = true; // it was put here, so nothing alive found out how to live on light
         }
@@ -327,20 +334,20 @@ impl World {
     fn raise(&mut self, slot: usize, dna: Dna) {
         let c = &self.bodies[slot];
         let (role, water) = self.niche(c);
-        let species = c.species.clone();
+        let (species, id) = (c.species.clone(), c.id);
         match self.niches.iter_mut().find(|n| (n.0, n.1) == (role, water)) {
-            Some(known) => (known.2, known.3) = (dna, species),
-            None => self.niches.push((role, water, dna, species)),
+            Some(known) => (known.2, known.3, known.4) = (dna, species, id),
+            None => self.niches.push((role, water, dna, species, id)),
         }
     }
 
     /// If a way of life has died out, a few of its last successful kind arrive.
     fn wander_in(&mut self) {
         let alive: Vec<(Role, bool)> = self.living.iter().map(|i| self.niche(&self.bodies[*i])).collect();
-        for (role, water, dna, species) in self.niches.clone() {
+        for (role, water, dna, species, id) in self.niches.clone() {
             if !alive.contains(&(role, water)) {
                 for _ in 0..self.rules.world.wanderers as usize {
-                    self.add(dna.clone(), Some(species.clone()));
+                    self.add(dna.clone(), Some((species.clone(), id)));
                 }
             }
         }
@@ -545,8 +552,16 @@ impl World {
         }
         if self.tick % rules.chronicle.every as i64 == 0 {
             let names: HashSet<&str> =
-                self.living.iter().map(|i| &*self.bodies[*i].species).chain(self.fossils.iter().map(|f| &**f)).collect();
+                self.living.iter().map(|i| &*self.bodies[*i].species).chain(self.fossils.iter().map(|f| &*f.species)).collect();
             self.species.keep(&names);
+        }
+        if self.tick % PRUNE_EVERY == 0 {
+            let mut needed: HashSet<u64> =
+                self.living.iter().map(|i| self.bodies[*i].id).chain(self.fossils.iter().map(|f| f.id)).collect();
+            if !self.origins {
+                needed.extend(self.niches.iter().map(|n| n.4)); // more like them may wander in
+            }
+            self.family.prune(&needed);
         }
     }
 
@@ -633,15 +648,49 @@ impl World {
         if (c.age as f64) < r.min_age {
             return;
         }
-        let mut chance = r.dry_chance + (r.wet_chance - r.dry_chance) * self.terrain.moisture[self.tile(c.x, c.y)];
-        if !c.role(&self.rules).lives_on_light() {
+        let (tile, role) = (self.tile(c.x, c.y), c.role(&self.rules));
+        let moisture = self.terrain.moisture[tile];
+        let mut chance = r.dry_chance + (r.wet_chance - r.dry_chance) * moisture;
+        if !role.lives_on_light() {
             chance *= r.animal_bonus;
         }
         if self.museum_rng.unit() < chance {
+            let found = match self.terrain.depth[tile] {
+                depth if depth > 0.5 => "deep water",
+                depth if depth > 0.0 => "shallow water",
+                _ if self.terrain.rock[tile] != 0.0 => "rock",
+                _ if moisture > 0.5 => "damp ground",
+                _ => "dry ground",
+            };
+            let fossil = Arc::new(Fossil::new(c, role, found, self.cause_of_death(c, self.terrain.depth[tile]), self.tick));
+            if self.own_dice {
+                self.fossils.push(fossil);
+                if self.fossils.len() > MOST_FOSSILS {
+                    self.fossils.remove(spare(&self.fossils, self.tick));
+                }
+                return;
+            }
             if self.fossils.len() >= r.max_fossils as usize {
                 self.fossils.remove(self.museum_rng.below(self.fossils.len()));
             }
-            self.fossils.push(c.species.clone());
+            self.fossils.push(fossil);
+        }
+    }
+
+    fn cause_of_death(&self, c: &Creature, depth: f64) -> String {
+        if c.energy <= 0.0 {
+            return "starved".into();
+        }
+        if c.health > 0.0 {
+            return "old age".into();
+        }
+        match c.bitten_by {
+            Some(link) => match self.follow(link) {
+                Some(killer) => format!("killed by {}", killer.species),
+                None => "died of a bite".into(), // from something that is gone too
+            },
+            None if c.choking > 0.1 => if depth > 0.0 { "drowned" } else { "suffocated on land" }.into(),
+            None => "died of its wounds".into(),
         }
     }
 
@@ -1773,6 +1822,7 @@ impl World {
         let kin = parents.iter().copied().find(|p| body_of(&self.bodies[*p].species) == body).unwrap_or(i);
         child.habit = Some(self.bodies[kin].role(&rules));
         child.species = self.species.classify(&child.design, Some(&self.bodies[kin].species), &rules).into();
+        self.family.add(child.id, self.bodies[kin].id, self.tick, &child.species, || "unknown".into());
         child.parentage = parents.iter().map(|p| self.bodies[*p].id).collect();
         let slot = self.vacancy(child);
         let me = self.link(slot);

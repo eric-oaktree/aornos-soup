@@ -56,9 +56,13 @@ fn a_damaged_save_is_an_error() {
     let mut w = World::new(usual(1), false, Rules::usual());
     w.step_together();
     let saved = String::from_utf8(w.to_json()).unwrap();
-    for (from, to) in
-        [("\"tick\":1,", ""), ("\"slot\":1,", "\"slot\":0,"), ("\"slot\":1,", "\"slot\":99999,"), ("\"wear\":[{}", "\"wear\":[")]
-    {
+    for (from, to) in [
+        ("\"tick\":1,", ""),
+        ("\"slot\":1,", "\"slot\":0,"),
+        ("\"slot\":1,", "\"slot\":99999,"),
+        ("\"wear\":[{}", "\"wear\":["),
+        ("\"lines\":[[1,", "\"lines\":[[0,"),
+    ] {
         assert!(saved.contains(from), "{from}");
         assert!(World::from_json(saved.replacen(from, to, 1).as_bytes()).is_err(), "{from} -> {to}");
     }

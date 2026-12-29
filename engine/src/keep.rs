@@ -4,6 +4,7 @@
 use crate::genome::Dna;
 use crate::living::{Creature, Link, Mark, Remains, Role};
 use crate::mersenne::Mersenne;
+use crate::museum::{Family, Fossil};
 use crate::nerves::Memory;
 use crate::partmap::Map;
 use crate::rules::Rules;
@@ -16,7 +17,7 @@ use std::sync::Arc;
 
 /// Raise this when a change to the logic of the simulation means that older saves would go on differently. The numbers in the rules are
 /// part of a save, so a change to those doesn't matter.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// Makes `Life`, which has all that a creature is made of but its design and form. Those follow from its DNA and size.
 macro_rules! life {
@@ -126,8 +127,9 @@ struct Kept {
     wear: Vec<BTreeMap<String, f64>>,
     /// For each body, the names of the species with it, each with the DNA of its first member.
     species: BTreeMap<String, Vec<(String, Dna)>>,
-    fossils: Vec<String>,
-    niches: Vec<(Role, bool, Dna, String)>,
+    fossils: Vec<Arc<Fossil>>,
+    family: Family,
+    niches: Vec<Niche>,
 }
 
 impl World {
@@ -152,8 +154,9 @@ impl World {
             remains: self.remains.clone(),
             wear: self.wear.iter().map(|patch| patch.iter().map(|(kind, worn)| (kind.to_string(), *worn)).collect()).collect(),
             species: self.species.known().map(|(body, types)| (body.clone(), types.clone())).collect(),
-            fossils: self.fossils.iter().map(|name| name.to_string()).collect(),
-            niches: self.niches.iter().map(|(role, water, dna, name)| (*role, *water, dna.clone(), name.to_string())).collect(),
+            fossils: self.fossils.clone(),
+            family: self.family.clone(),
+            niches: self.niches.clone(),
         };
         serde_json::to_vec(&kept).expect("it is all plain data")
     }
@@ -169,6 +172,10 @@ impl World {
             if slot >= slots || std::mem::replace(&mut filled[slot], true) {
                 return Err("its creatures are not where they should be".into());
             }
+        }
+        let placed = |id: u64| kept.family.line(id).is_some();
+        if !kept.family.sound() || !kept.creatures.iter().map(|c| c.id).chain(kept.fossils.iter().map(|f| f.id)).all(placed) {
+            return Err("its family tree has gaps".into());
         }
         if kept.creatures.iter().any(|c| c.dna.is_empty()) {
             return Err("a creature has no DNA".into());
@@ -187,8 +194,7 @@ impl World {
                 w.species.remember(&body, &name, first);
             }
         }
-        w.fossils = kept.fossils.into_iter().map(Arc::from).collect();
-        w.niches = kept.niches.into_iter().map(|(role, water, dna, name)| -> Niche { (role, water, dna, name.into()) }).collect();
+        (w.fossils, w.family, w.niches) = (kept.fossils, kept.family, kept.niches);
         w.living = kept.creatures.iter().map(|c| c.slot).collect();
         // Nothing has id 0, so nobody takes what stands in an empty place for someone they knew.
         let mut nobody = Creature::new(0, crate::genome::split(&rules.starters.first_cells), Some(1.0), &rules);
