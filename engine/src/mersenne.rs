@@ -1,4 +1,4 @@
-//! Python's dice, so that whole worlds can be compared with its own. They can't be shared between threads, so 0.2.0 uses `Dice` instead.
+//! The dice that maps, weather and the museum are made with, which came from 0.1. They can't be shared between threads, so creatures use `Dice` instead.
 use crate::chance::Chance;
 use crate::maths::{cos, ln, sin, TAU};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ impl From<(u32, Vec<u32>, Option<f64>)> for Mersenne {
 }
 
 impl From<Mersenne> for (u32, Vec<u32>, Option<f64>) {
-    /// As Python has it, with the number of its own version.
+    /// The first number is always 3. It is left from 0.1, and saves have it.
     fn from(mut m: Mersenne) -> Self {
         m.state.push(m.at as u32);
         (3, m.state, m.spare)
@@ -37,7 +37,7 @@ impl Mersenne {
         Self::from_key(if key[1] == 0 { &key[..1] } else { &key })
     }
 
-    /// `random.Random(text)`
+    /// Seeded with text.
     pub fn from_text(text: &str) -> Self {
         // The text and its digest, read as one big number, lowest word first.
         let bytes = [text.as_bytes(), Sha512::digest(text).as_slice()].concat();
@@ -91,7 +91,7 @@ impl Mersenne {
         y ^ (y >> 18)
     }
 
-    /// `random.sample(range(n), count)`
+    /// This many different numbers below `n`.
     pub fn sample(&mut self, n: usize, count: usize) -> Vec<usize> {
         let mut few = 21;
         if count > 5 {
@@ -120,7 +120,7 @@ impl Mersenne {
         found
     }
 
-    /// Everything about its state, for comparing it with Python's.
+    /// Everything about its state, to compare worlds with.
     pub fn state(&self) -> Vec<f64> {
         let words = self.state.iter().map(|w| *w as f64);
         words.chain([self.at as f64, self.spare.unwrap_or(0.0)]).collect()

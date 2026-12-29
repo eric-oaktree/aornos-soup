@@ -1,5 +1,11 @@
 //! Nervous systems: a small neural network, part of it innate and the rest grown from DNA.
 //!
+//! Everything is born with one neuron, "mood", which says whether things are getting better or worse, and one habit: carry on gently while
+//! they get better, and hurry and tumble about when they don't. That is how bacteria find food, and needs no idea of where the food is.
+//!
+//! Two kinds of nerve gene build on that. A neuron gene adds a hidden neuron, with its own bias and activation, or retunes mood. A wire gene
+//! connects a sense or neuron to a neuron or action, with a weight, and adds to whatever is wired there already.
+//!
 //! Neurons sit in numbered slots and fire in order. A wire to a later slot acts at once, and one to the same or an earlier slot
 //! arrives on the next tick, which is how memory forms. `inherit` makes a child's DNA, and keeps its nerves in step with its body.
 use crate::body::{grow, kind_of, on_both_sides, Kind, Kinds};
@@ -9,15 +15,51 @@ use crate::maths::tanh;
 use crate::place;
 use crate::rules::Rules;
 
-/// Related senses sit side by side, because small mutations move to a neighbor. What each means is told in nerves.py.
+/// Related senses sit side by side, because small mutations move to a neighbor.
 #[rustfmt::skip]
 pub const SENSES: [&str; 40] = [
-    "always", "noise", "hunger", "pain", "touch", "taste", "bitter", "still near", "still side", "moving near", "moving side",
-    "moving size", "family near", "family side", "danger near", "danger side", "young near", "young side", "young hungry",
-    "young hurt", "attacker side", "parent near", "parent side", "smell", "smell change", "smell side", "sound near", "sound side",
-    "alarm", "echo near", "echo side", "daylight", "choking", "in water", "deeper ahead", "shallower ahead", "current",
-    "upstream side", "rock ahead", "gaining",
+    "always",           // constantly 1, so a wire from it gives an action a bias
+    "noise",            // random, different every tick
+    "hunger",           // 0 full to 1 starving
+    "pain",             // health lost recently
+    "touch",            // 1 when touching a creature that isn't family
+    "taste",            // how well I could eat what I'm touching, 0 to 1
+    "bitter",           // how bitter it is, 0 to 1. Poison is, but so are bluffs
+    "still near",       // nearest stranger that hasn't moved lately: closeness, 0 to 1
+    "still side",       // and its direction: negative left, positive right, 0 ahead
+    "moving near",      // nearest moving stranger
+    "moving side",
+    "moving size",      // -1 much smaller than me, 1 much bigger
+    "family near",      // nearest creature of my own color
+    "family side",
+    "danger near",      // nearest poison bloom: closeness of its edge, 0 to 1, and 1 inside
+    "danger side",      // and the direction of its middle
+    "young near",       // my nearest young child: closeness, 0 to 1
+    "young side",
+    "young hungry",     // how hungry it is, 0 to 1
+    "young hurt",       // 1 if any of my young was just bitten
+    "attacker side",    // direction of whatever last bit me or my young
+    "parent near",      // my parent, while I am young
+    "parent side",
+    "smell",            // strength of scent, 0 to 1, or below 0 if it is foul
+    "smell change",     // whether it is getting stronger or weaker
+    "smell side",       // where most of it comes from, for antennae on both sides
+    "sound near",       // loudest stranger I can hear, moving or making a noise: closeness, 0 to 1
+    "sound side",
+    "alarm",            // how loudly my family is calling, 0 to 1
+    "echo near",        // nearest animal, alive or dead, if I clicked last tick. Hiding and stillness don't help it
+    "echo side",
+    "daylight",         // 0 at midnight to 1 at noon
+    "choking",          // 0 breathing well to 1 not at all
+    "in water",         // depth here, 0 to 1
+    "deeper ahead",     // how much deeper the water is in front
+    "shallower ahead",  // how much shallower
+    "current",          // how fast the water flows here, 0 to 1
+    "upstream side",    // and the direction it comes from
+    "rock ahead",       // 1 if the ground in front is rock
+    "gaining",          // whether food or light is coming in faster than it was, -1 to 1
 ];
+/// A call warns the family, and tells everyone else where its owner is. A click listens for echoes, which everyone hears too.
 pub const ACTIONS: [&str; 9] = ["turn", "go", "bite", "bite family", "feed young", "defend", "call", "click", "tumble"];
 /// Neurons there can be. The first is mood, which everything is born with.
 pub const SLOTS: usize = 21;

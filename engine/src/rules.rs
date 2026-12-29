@@ -1,4 +1,4 @@
-//! Every number in the rules. Written by `export.py` from the Python source, so change it there and not here.
+//! What every number in the rules means. Their values are in `rules.json`, so change them there. A new one goes in both.
 use serde::{Deserialize, Serialize};
 
 /// The rules. They can be changed for one world, so they are passed around instead of being built in.
@@ -55,7 +55,7 @@ pub struct Genome {
     pub drift_size: f64,
     /// Genes whose 'kind' is below this build the nervous system instead of the body.
     pub nerve_below: f64,
-    /// And those from there to here set how the body runs instead of adding to it (see metabolism.py).
+    /// And those from there to here set how the body runs instead of adding to it (see `metabolism.rs`).
     pub metabolism_below: f64,
     pub wiring_rate: f64,
     pub nerve_run_rate: f64,

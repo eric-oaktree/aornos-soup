@@ -68,6 +68,8 @@ Not tried yet:
 
 ## Running it
 
+This needs worlds that 0.1 saved, and Python for `export.py`, which is only under the tag `v0.2.0`.
+
     uv run spike/export.py worlds/NAME.json.gz /tmp/world.json      # only reads the save
     cd spike && cargo build --release
     ./target/release/spike check /tmp/world.json

@@ -29,7 +29,7 @@ input[type=checkbox] { accent-color:var(--go) }
 .brand span { display:block; color:var(--dim); font-size:10px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; line-height:1.5 }
 .theme { margin-left:auto }
 
-/* Drawings of nervous systems, which viewer.py makes. */
+/* Drawings of nervous systems, which the app makes. */
 .card svg.brain, #picked svg.brain { width:100%; height:auto; aspect-ratio:auto }
 .brain text { font-size:10px; fill:var(--ink) }
 .brain .neuron { fill:var(--card); stroke:var(--ink); stroke-width:1.5 }

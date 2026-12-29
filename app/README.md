@@ -66,4 +66,4 @@ little: on a desktop with 20 MB of shared cache, four worlds at a time got as mu
 **How it works.** The world runs on a thread of its own (`src/play.rs`), and pages ask how it looks when they are ready for it, so a slow page doesn't hold it back. While it
 skips, creatures are dots. After that their drawings are filled in a few at a time, as thousands at once would hold up the page.
 
-To run the tests, first draw some bodies in Python to compare with: `uv run app/export.py` from the main folder, then `cargo test` here.
+To run the tests: `cargo test`.

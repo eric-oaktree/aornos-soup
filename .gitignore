@@ -1,10 +1,10 @@
 __pycache__/
 .DS_Store
-# Fossils from your own runs
+# Fossils from your own runs of 0.1, which kept them in this folder
 /museum/
 # and worlds saved to go on with
 /worlds/
-# and creatures you kept
+# and creatures you kept in it
 /zoo/
 /.claude/worktrees/
 .venv/
